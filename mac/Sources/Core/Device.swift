@@ -47,9 +47,10 @@ public struct Circle: Codable, Sendable {
         for d in devices {
             let host = Data(d.host.utf8.prefix(255))
             let name = Data(d.name.utf8.prefix(255))
-            out +=
-                [1] + d.id + [d.kind.rawValue] + d.key + d.port.bytes + [UInt8(host.count)] + host
-                + [UInt8(name.count)] + name
+            out += [1] + d.id
+            out += [d.kind.rawValue] + d.key + d.port.bytes
+            out += [UInt8(host.count)] + host
+            out += [UInt8(name.count)] + name
         }
         for id in removed { out += [0] + id }
         return out
