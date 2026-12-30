@@ -1,0 +1,46 @@
+#!/bin/bash
+# Makes build/Shlorp.exe on the Mac. Needs `brew install mingw-w64`. Run: ./build.sh [debug]
+set -euo pipefail
+cd "$(dirname "$0")"
+
+kind=${1:-release}
+out=build/$kind
+gcc=x86_64-w64-mingw32
+files=(*.cpp)
+flags=(
+  -std=c++20 -Wall -Wextra
+  -Wno-missing-field-initializers -Wno-cast-function-type -Wno-misleading-indentation
+  -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DNTDDI_VERSION=0x0A00000B
+)
+link=(
+  -static -municode -mwindows
+  -Wl,--gc-sections,--dynamicbase,--nxcompat,--high-entropy-va
+)
+libs=(
+  d2d1 dwrite ole32 oleaut32 windowscodecs shlwapi bcrypt crypt32 dnsapi winhttp ws2_32
+  dwmapi shcore uiautomationcore gdi32 shell32 uuid advapi32
+)
+if [ "$kind" = debug ]; then
+  flags+=(-DDEBUG -O1 -g)
+  files+=(test/remote.cpp)
+else
+  flags+=(-O2 -ffunction-sections -fdata-sections -fno-ident)
+  link+=(-s)
+fi
+
+rm -rf "$out"
+mkdir -p "$out"
+read -r name number <<<"${SHLORP_VERSION:-$(cat ../VERSION)}"
+printf '#define SHLORP_VERSION "%s"\n#define SHLORP_BUILD %s\n' "$name" "$number" >build/number.h
+
+$gcc-windres shlorp.rc -O coff -o "$out/res.o"
+pids=()
+for f in "${files[@]}"; do
+  $gcc-g++ "${flags[@]}" -c "$f" -o "$out/$(basename "$f" .cpp).o" &
+  pids+=($!)
+done
+for p in "${pids[@]}"; do wait "$p"; done
+$gcc-g++ "${link[@]}" "$out"/*.o -o "$out/Shlorp.exe" "${libs[@]/#/-l}"
+
+[ "$kind" = release ] && cp "$out/Shlorp.exe" build/Shlorp.exe
+stat -f "%z bytes %N" "$out/Shlorp.exe"

@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- your devices, one by one, in the share sheet -->
+    <share-target android:targetClass="app.shlorp.Send">
+        <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+        <category android:name="app.shlorp.DEVICE" />
+    </share-target>
+</shortcuts>

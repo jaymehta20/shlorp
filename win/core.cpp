@@ -1,0 +1,1092 @@
+#include "core.h"
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <utility>
+#ifdef _WIN32
+#include <ws2tcpip.h>
+static bool wouldBlock() {
+  int e = WSAGetLastError();
+  return e == WSAEWOULDBLOCK || e == WSAENOTCONN;
+}
+static void nonBlocking(Sock s) {
+  u_long on = 1;
+  ioctlsocket(s, FIONBIO, &on);
+}
+static void closeSock(Sock s) {
+  closesocket(s);
+}
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <unistd.h>
+static bool wouldBlock() {
+  return errno == EAGAIN || errno == EINPROGRESS || errno == ENOTCONN;
+}
+static void nonBlocking(Sock s) {
+  fcntl(s, F_SETFL, O_NONBLOCK);
+  int on = 1;
+  setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+}
+static void closeSock(Sock s) {
+  ::close(s);
+}
+#endif
+constexpr size_t maxHandshake = 512, maxRoster = 64 << 10, maxFrame = maxClip + 1024;
+enum Msg : uint8_t { Hello = 1, ClipMsg, Ack, Confirm, Ping, Pong, Roster };
+
+// ---- small things
+static Bytes be(uint64_t n, int count) {
+  Bytes b(count, 0);
+  for (int i = count; i--; n >>= 8)
+    b[i] = char(n);
+  return b;
+}
+static uint64_t num(const Bytes &b) {
+  uint64_t n = 0;
+  for (uint8_t c : b)
+    n = n << 8 | c;
+  return n;
+}
+Bytes hex(const Bytes &b) {
+  Bytes o;
+  for (uint8_t c : b) {
+    o += "0123456789abcdef"[c >> 4];
+    o += "0123456789abcdef"[c & 15];
+  }
+  return o;
+}
+Bytes unhex(const Bytes &h) {
+  Bytes o;
+  if (h.size() % 2) return o;
+  auto v = [](char c) {
+    return c >= '0' && c <= '9'   ? c - '0'
+           : c >= 'a' && c <= 'f' ? c - 'a' + 10
+           : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                  : -1;
+  };
+  for (size_t i = 0; i < h.size(); i += 2) {
+    int a = v(h[i]), b = v(h[i + 1]);
+    if (a < 0 || b < 0) return "";
+    o += char(a << 4 | b);
+  }
+  return o;
+}
+struct Reader {
+  const Bytes &b;
+  size_t at = 0;
+  bool done() const { return at == b.size(); }
+  Bytes take(size_t n) {
+    if (b.size() - at < n) throw Bad("too short");
+    at += n;
+    return b.substr(at - n, n);
+  }
+  uint8_t byte() { return uint8_t(take(1)[0]); }
+  Bytes rest() { return take(b.size() - at); }
+};
+/// How many bytes the letter at i takes, or 0 when this is not UTF-8.
+static size_t letter(const char *s, size_t n) {
+  uint8_t c = s[0];
+  size_t k = c < 0x80                ? 1
+             : c >= 0xC2 && c < 0xE0 ? 2
+             : c >= 0xE0 && c < 0xF0 ? 3
+             : c >= 0xF0 && c < 0xF5 ? 4
+                                     : 0;
+  if (!k || k > n) return 0;
+  for (size_t i = 1; i < k; i++)
+    if ((uint8_t(s[i]) & 0xC0) != 0x80) return 0;
+  uint8_t d = k > 1 ? s[1] : 0;
+  if ((c == 0xE0 && d < 0xA0) || (c == 0xED && d > 0x9F) || (c == 0xF0 && d < 0x90) ||
+      (c == 0xF4 && d > 0x8F))
+    return 0;
+  return k;
+}
+static bool isText(const Bytes &b) {
+  for (size_t i = 0; i < b.size();) {
+    size_t k = letter(b.data() + i, b.size() - i);
+    if (!k) return false;
+    i += k;
+  }
+  return true;
+}
+static Bytes firstLetters(const char *s, size_t n, size_t most) {
+  size_t i = 0;
+  while (i < n && most--) {
+    size_t k = letter(s + i, n - i);
+    if (!k) break;
+    i += k;
+  }
+  return Bytes(s, i);
+}
+Bytes tidy(Bytes s) {
+  std::erase_if(s, [](char c) { return c == '\n' || c == '\r'; });
+  s = firstLetters(s.data(), s.size(), 40);
+  return s.empty() ? "Device" : s;
+}
+
+Bytes hkdf(const Bytes &secret, const Bytes &salt, const Bytes &info, size_t count) {
+  auto hmac = [](Bytes key, const Bytes &data) {
+    if (key.size() > 64) key = sha256(key);
+    key.resize(64, 0);
+    Bytes in = key, out = key;
+    for (int i = 0; i < 64; i++) {
+      in[i] ^= 0x36;
+      out[i] ^= 0x5c;
+    }
+    return sha256(out + sha256(in + data));
+  };
+  Bytes prk = hmac(salt, secret), t, all;
+  for (char i = 1; all.size() < count; i++)
+    all += t = hmac(prk, t + info + Bytes(1, i));
+  return all.substr(0, count);
+}
+Bytes pairingCode(const Bytes &shared, const Bytes &transcript) {
+  Bytes s = std::to_string(num(hkdf(shared, transcript, "shlorp2 code", 4)) % 1000000);
+  return Bytes(6 - s.size(), '0') + s;
+}
+
+// ---- time
+int64_t steadyMs() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+int64_t wallMs() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+static std::multimap<int64_t, Do> timers;
+void after(int64_t ms, Do act) {
+  timers.emplace(steadyMs() + ms, std::move(act));
+}
+int64_t runTimers() {
+  int64_t now = steadyMs();
+  while (!timers.empty() && timers.begin()->first <= now) {
+    auto act = std::move(timers.begin()->second);
+    timers.erase(timers.begin());
+    act();
+  }
+  return timers.empty() ? -1 : std::max<int64_t>(1, timers.begin()->first - steadyMs());
+}
+
+// ---- copies
+static bool oneOf(const Bytes &s, size_t at, std::initializer_list<const char *> all) {
+  for (auto a : all)
+    if (!s.compare(at, strlen(a), a)) return true;
+  return false;
+}
+static Look lookOf(const Bytes &s, uint32_t &rgb) {
+  if (s.size() == 7 && s[0] == '#')
+    if (Bytes c = unhex(s.substr(1)); c.size() == 3) {
+      rgb = uint32_t(num(c));
+      return Look::color;
+    }
+  bool spaces = std::any_of(s.begin(), s.end(), [](char c) { return isspace(uint8_t(c)); });
+  if (!spaces) {
+    if ((s.starts_with("http://") && s.size() > 7) || (s.starts_with("https://") && s.size() > 8))
+      return Look::link;
+    size_t slash = s.find('/');  // example.com/page
+    if (slash != Bytes::npos && slash > 3) {
+      Bytes host = s.substr(0, slash);
+      size_t dot = host.rfind('.');
+      bool ok = dot != Bytes::npos && dot > 0 && host.size() - dot > 2 && host[0] != '.' &&
+                host.find("..") == Bytes::npos;
+      for (size_t i = 0; ok && i < host.size(); i++)
+        ok = i > dot ? islower(uint8_t(host[i]))
+                     : islower(uint8_t(host[i])) || isdigit(uint8_t(host[i])) || host[i] == '-' ||
+                           host[i] == '.';
+      if (ok) return Look::link;
+    }
+  }
+  if (s.empty()) return Look::text;
+  for (size_t i = 0; i < s.size(); i++)
+    if (oneOf(s, i, {"=>", "&&", "||", "</", "()"})) return Look::code;
+  if (s.back() == '{' || s.back() == ';') return Look::code;
+  if (oneOf(s, 0, {"npm ", "git ", "cd ", "sudo ", "const ", "let ", "func ", "def ", "import "}))
+    return Look::code;
+  return Look::text;
+}
+Clip::Clip(bool image, Bytes data, Bytes from, Bytes id, int64_t date)
+    : id(id.empty() ? randomBytes(16) : id),
+      image(image),
+      from(std::move(from)),
+      date(date ? date : wallMs()) {
+  if (image) {
+    look = Look::image;
+    title = "Photo";
+  } else {
+    Bytes start = firstLetters(data.data(), data.size(), 400);
+    bool gap = false;
+    for (char c : start)
+      if (isspace(uint8_t(c)))
+        gap = !title.empty();
+      else {
+        if (gap) title += ' ';
+        gap = false;
+        title += c;
+      }
+    size_t a = start.find_first_not_of(" \t\r\n"), z = start.find_last_not_of(" \t\r\n");
+    look = lookOf(a == Bytes::npos ? "" : start.substr(a, z - a + 1), rgb);
+    for (auto p : {"https://", "http://"})
+      if (title.starts_with(p)) {
+        title.erase(0, strlen(p));
+        if (title.starts_with("www.")) title.erase(0, 4);
+        break;
+      }
+  }
+  body = keep(std::move(data));
+}
+bool Clip::same(const Clip &o) const {
+  return image == o.image && (body == o.body || (body->size == o.body->size &&
+                                                 !memcmp(body->data, o.body->data, body->size)));
+}
+Bytes Clip::wire() const {
+  return id + be(uint64_t(std::clamp<int64_t>(wallMs() - date, 0, UINT32_MAX)), 4) +
+         char(image ? 2 : 1) + text();
+}
+Clip Clip::parse(const Bytes &w, const Bytes &from, int64_t began) {
+  if (w.size() <= 21 || (w[20] != 1 && w[20] != 2)) throw Bad("clip");
+  Bytes data = w.substr(21);
+  if (w[20] == 1 && !isText(data)) throw Bad("not text");
+  return Clip(w[20] == 2, std::move(data), from, w.substr(0, 16),
+              began - int64_t(num(w.substr(16, 4))));
+}
+/// Copying the same thing again moves it to the top; one that arrives late takes its place in time.
+void History::add(const Clip &c) {
+  std::erase_if(clips, [&](auto &o) { return o.id == c.id || o.same(c); });
+  clips.insert(std::find_if(clips.begin(), clips.end(), [&](auto &o) { return o.date <= c.date; }),
+               c);
+  size_t bytes = 0, n = 0;
+  while (n < clips.size() && n < maxCount && (bytes += clips[n].body->size) <= maxBytes)
+    n++;
+  clips.resize(std::max<size_t>(1, n));
+}
+std::vector<Clip> History::search(const Bytes &words) const {
+  size_t a = words.find_first_not_of(' '), z = words.find_last_not_of(' ');
+  if (a == Bytes::npos) return clips;
+  Bytes q = words.substr(a, z - a + 1);
+  std::vector<Clip> out;
+  for (auto &c : clips)
+    if (containsText(c.image ? c.title : c.text(), q)) out.push_back(c);
+  return out;
+}
+
+// ---- who is yours
+const Device *Circle::find(const Bytes &id) const {
+  for (auto &d : devices)
+    if (d.id == id) return &d;
+  return nullptr;
+}
+static Bytes shortText(const Bytes &s) {
+  return char(uint8_t(std::min<size_t>(255, s.size()))) + s.substr(0, 255);
+}
+static Bytes entry(const Device &d) {
+  return '\1' + d.id + char(d.kind) + d.key + be(d.port, 2) + shortText(d.host) + shortText(d.name);
+}
+static Device entry(Reader &r) {
+  Device d;
+  d.id = r.take(16);
+  d.kind = Kind(r.byte());
+  d.key = r.take(65);
+  d.port = uint16_t(num(r.take(2)));
+  d.host = r.take(r.byte());
+  d.name = tidy(r.take(r.byte()));
+  return d;
+}
+Bytes Circle::roster() const {
+  Bytes o;
+  for (auto &d : devices)
+    o += entry(d);
+  for (auto &id : removed)
+    o += '\0' + id;
+  return o;
+}
+/// What another device knows. Unknown ones are added, a known id never changes its key, removed
+/// wins for good.
+Circle::News Circle::merge(const Bytes &roster) {
+  Reader r{roster};
+  News n;
+  while (!r.done()) {
+    if (!r.byte()) {
+      Bytes gone = r.take(16);
+      if (gone == id) {
+        n.me = true;
+        continue;
+      }
+      removed.insert(gone);
+      if (std::erase_if(devices, [&](auto &d) { return d.id == gone; })) n.gone.push_back(gone);
+      std::erase_if(n.fresh, [&](auto &d) { return d.id == gone; });
+    } else {
+      Device d = entry(r);
+      if (d.kind < mac || d.kind > phone || d.id == id || removed.count(d.id) || find(d.id) ||
+          devices.size() >= 32)
+        continue;
+      devices.push_back(d);
+      n.fresh.push_back(d);
+    }
+  }
+  return n;
+}
+Bytes Circle::save() const {
+  Bytes o = "shlorp1" + id + key.secret + key.pub + be(port, 2), muted;
+  for (auto &d : devices)
+    if (d.muted) muted += d.id;
+  return o + be(muted.size() / 16, 1) + muted + roster();
+}
+std::optional<Circle> Circle::load(const Bytes &b) {
+  try {
+    Reader r{b};
+    if (r.take(7) != "shlorp1") return {};
+    Circle c;
+    c.id = r.take(16);
+    c.key.secret = r.take(32);
+    c.key.pub = r.take(65);
+    c.port = uint16_t(num(r.take(2)));
+    std::set<Bytes> muted;
+    for (int n = r.byte(); n--;)
+      muted.insert(r.take(16));
+    c.merge(r.rest());
+    for (auto &d : c.devices)
+      d.muted = muted.count(d.id);
+    return c;
+  } catch (Bad &) {
+    return {};
+  }
+}
+
+// ---- one connection: messages with their length in front
+struct Pipe : std::enable_shared_from_this<Pipe> {
+  using P = std::shared_ptr<Pipe>;
+  Sock s;
+  Bytes in, out, host;
+  size_t sentTo = 0, limit = maxHandshake;
+  int64_t heard = steadyMs(), next = 0,
+          began = 0;  // when the coming message, and the one just read, started to come in
+  bool closed = false, last = false;
+  bool greeted = false;  // it has said HELLO, so it has the keys it says it has
+  std::function<void(const Bytes &)> got;
+  Do gone;
+  inline static std::map<Sock, P> all;
+
+  static P adopt(Sock s, Bytes host) {
+    auto p = std::make_shared<Pipe>();
+    p->s = s;
+    p->host = std::move(host);
+    nonBlocking(s);
+    int on = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char *)&on, sizeof on);
+    all[s] = p;
+    watch(s);
+    return p;
+  }
+  static P call(const Bytes &host, uint16_t port) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    if (inet_pton(AF_INET, host.c_str(), &a.sin_addr) != 1) return nullptr;
+    Sock s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == Sock(-1)) return nullptr;
+    auto p = adopt(s, host);
+    connect(s, (sockaddr *)&a, sizeof a);  // how it went shows at the first read
+    return p;
+  }
+  void write(const Bytes &body) {
+    if (closed) return;
+    out += be(body.size(), 4) + body;
+    push();
+  }
+  /// A last word before hanging up.
+  void sayLast(const Bytes &body) {
+    last = true;
+    got = nullptr;
+    write(body);
+  }
+  void push() {
+    while (!closed && sentTo < out.size()) {
+      auto n =
+          ::send(s, out.data() + sentTo, int(std::min<size_t>(out.size() - sentTo, 1 << 20)), 0);
+      if (n > 0)
+        sentTo += size_t(n);
+      else {
+        if (!wouldBlock()) close();
+        return;
+      }
+    }
+    out = {};
+    sentTo = 0;
+    if (last && !closed) {
+      shutdown(s, 1);
+      auto p = shared_from_this();
+      after(1000, [p] { p->close(); });
+      last = false;
+    }
+  }
+  void pull() {
+    char buf[1 << 16];
+    for (int turns = 0; !closed && turns < 64; turns++) {
+      auto n = recv(s, buf, sizeof buf, 0);
+      if (n < 0) {
+        if (!wouldBlock()) close();
+        return;
+      }
+      if (!n) return close();
+      heard = steadyMs();
+      if (!got) continue;  // we have said our last word
+      if (in.empty()) next = wallMs();
+      in.append(buf, size_t(n));
+      while (!closed && got && in.size() >= 4) {
+        size_t size = num(in.substr(0, 4));
+        if (!size || size > limit) return close();
+        if (in.size() < 4 + size) {
+          if (in.capacity() < 4 + size) in.reserve(4 + size + sizeof buf);
+          break;
+        }
+        Bytes body = in.substr(4, size);
+        began = next;
+        next = wallMs();
+        if (in.size() == 4 + size)
+          in = {};
+        else
+          in.erase(0, 4 + size);
+        auto act = got;  // it may put something else in its place while it runs
+        try {
+          act(body);
+        } catch (Bad &) {
+          close();
+        }
+      }
+    }
+  }
+  void close() {
+    if (closed) return;
+    closed = true;
+    auto me = shared_from_this();
+    auto f = std::move(gone);
+    auto g = std::move(got);
+    got = nullptr;
+    gone = nullptr;
+    all.erase(s);
+    closeSock(s);
+    if (f) f();
+  }
+  /// quiet: not while something is still coming in, because an answer can be behind a photo.
+  void closeAfter(int64_t ms, std::function<bool()> unless, int64_t quiet = 0) {
+    after(ms, [w = weak_from_this(), unless, quiet] {
+      auto p = w.lock();
+      if (!p || p->closed || unless()) return;
+      if (steadyMs() - p->heard < quiet) return p->closeAfter(quiet, unless, quiet);
+      p->close();
+    });
+  }
+  void hurryUp() {
+    closeAfter(5000, [this] { return greeted; });
+  }
+};
+struct Session {
+  std::shared_ptr<Pipe> pipe;
+  Bytes sendKey, receiveKey, sending;
+  uint64_t sent = 0, received = 0;
+  Session(std::shared_ptr<Pipe> p, const Bytes &shared, const Bytes &pairSecret,
+          const Bytes &transcript, bool called)
+      : pipe(std::move(p)) {
+    Bytes in = hkdf(shared + pairSecret, transcript, "shlorp2 caller>called"),
+          out = hkdf(shared + pairSecret, transcript, "shlorp2 called>caller");
+    sendKey = called ? out : in;
+    receiveKey = called ? in : out;
+  }
+  void post(Msg kind, const Bytes &body = "") {
+    pipe->write(aesSeal(sendKey, sent++, char(kind) + body));
+  }
+  std::pair<Msg, Bytes> open(const Bytes &b) {
+    Bytes p = aesOpen(receiveKey, received++, b);
+    if (p.empty() || p[0] < Hello || p[0] > Roster) throw Bad("kind");
+    return {Msg(p[0]), p.substr(1)};
+  }
+};
+struct Hi {
+  Kind kind;
+  uint16_t port;
+  Bytes key, name;
+  Hi(const Bytes &b) {
+    Reader r{b};
+    kind = Kind(r.byte());
+    if (kind < mac || kind > phone) throw Bad("kind");
+    port = uint16_t(num(r.take(2)));
+    key = r.take(65);
+    name = tidy(r.rest());
+  }
+};
+
+// ---- listening and looking around
+static Link *listening;
+static Sock listenSock = Sock(-1);
+void Link::start() {
+  for (uint16_t p :
+       {circle.port,
+        uint16_t(
+            0)}) {  // the same port as last time, so the others find us again without searching
+    Sock s = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(p);
+#ifndef _WIN32
+    int on = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+#endif
+    if (!bind(s, (sockaddr *)&a, sizeof a) && !listen(s, 16)) {
+      socklen_t n = sizeof a;
+      getsockname(s, (sockaddr *)&a, &n);
+      listener = listenSock = s;
+      listening = this;
+      nonBlocking(s);
+      watch(s);
+      if (circle.port != ntohs(a.sin_port)) {
+        circle.port = ntohs(a.sin_port);
+        save(circle);
+      }
+      break;
+    }
+    closeSock(s);
+  }
+  if (listener == Sock(-1)) {
+    after(1000, [this] { start(); });
+    return;
+  }
+  announce();
+  for (auto &d : std::vector(circle.devices))
+    keep(d.id);
+}
+void ready(Sock s) {
+  if (listening && s == listenSock) {
+    sockaddr_in a{};
+    socklen_t n = sizeof a;
+    for (Sock c; (c = ::accept(s, (sockaddr *)&a, &n)) != Sock(-1); n = sizeof a)
+      listening->accept(c);
+  } else if (auto i = Pipe::all.find(s); i != Pipe::all.end()) {
+    auto p = i->second;
+    p->push();
+    p->pull();
+  }
+}
+void Link::accept(Sock s) {
+  // somebody who only holds connections open must not keep our own devices out
+  std::erase_if(strangers, [](auto &p) { return p->greeted || p->closed; });
+  if (strangers.size() >= 16) {
+    strangers.front()->close();
+    strangers.erase(strangers.begin());
+  }
+  sockaddr_in a{};
+  socklen_t n = sizeof a;
+  char host[64] = "";
+  getpeername(s, (sockaddr *)&a, &n);
+  inet_ntop(AF_INET, &a.sin_addr, host, sizeof host);
+  auto p = Pipe::adopt(s, host);
+  strangers.push_back(p);
+  std::weak_ptr<Pipe> w = p;
+  p->hurryUp();
+  p->got = [this, w](const Bytes &hi) {
+    auto p = w.lock();
+    if (!p) return;
+    if (hi[0] == 0x11 && hi.size() == 17)
+      answerPair(p, hi.substr(1));
+    else if (hi[0] == 0x12 && hi.size() == 82)
+      answerSession(p, hi.substr(1, 16), hi.substr(17));
+    else {
+      if (hi[0] == 0x13 && hi.size() == 17) {
+        Bytes id = hi.substr(1);
+        auto c = callers.find(id);
+        if (c != callers.end() && c->second.pipe) {
+          c->second.hurry = true;
+          c->second.pipe->closeAfter(300, [this, id, old = c->second.pipe.get()] {
+            auto c = callers.find(id);
+            return c == callers.end() || c->second.pipe.get() != old;
+          });
+        }  // it is back, and a call from just before that is never answered
+        else if (auto old = sessions.find(id); old != sessions.end())
+          ping(old->second);  // it lost this one, and we did not notice
+        else
+          wake(id);
+      }
+      p->close();
+    }
+  };
+}
+void Link::around(std::map<Bytes, Found> all) {
+  all.erase(circle.id);
+  std::vector<Bytes> news;
+  for (auto &[id, f] : all)
+    if (auto o = nearby.find(id); o == nearby.end() || o->second != f) news.push_back(id);
+  bool same = all == nearby;
+  nearby = std::move(all);
+  for (auto &id : news)
+    wake(id);
+  if (!same) changed();
+}
+std::vector<Found> Link::found() const {
+  std::vector<Found> out;
+  for (auto &[id, f] : nearby)
+    if (!circle.find(id)) out.push_back(f);
+  std::sort(out.begin(), out.end(), [](auto &a, auto &b) { return a.name < b.name; });
+  return out;
+}
+
+// ---- pairing
+void Link::set(Pairing p) {
+  pairing = p;
+  changed();
+}
+Bytes Link::hello() const {
+  return char(kind) + be(circle.port, 2) + circle.key.pub +
+         firstLetters(name.data(), name.size(), 40);
+}
+void Link::startPairing() {
+  if (pairing == off) set(looking);
+}
+void Link::stopPairing() {
+  askTurn++;
+  askingId.clear();
+  agree = nullptr;
+  pairing = off;
+  if (auto p = std::move(pairingPipe)) {
+    pairingPipe = nullptr;
+    p->close();
+  }
+  changed();
+}
+void Link::pair(const Bytes &id) {
+  auto f = nearby.find(id);
+  if (pairing != looking || f == nearby.end()) return;
+  askingId = id;
+  askingName = f->second.name;
+  set(asking);
+  ask(f->second, ++askTurn);
+}
+void Link::ask(Found f, int turn) {
+  if (turn != askTurn) return;
+  auto refused = std::make_shared<bool>(false);
+  auto over = [this, f, turn, refused] {
+    if (turn != askTurn) return;
+    if (*refused)
+      return after(1000, [this, f, turn] { ask(f, turn); });  // until it is adding devices too
+    askingId.clear();
+    if (pairing != off) set(looking);
+  };
+  auto p = Pipe::call(f.host, f.port);
+  if (!p) return over();
+  std::weak_ptr<Pipe> w = p;
+  p->hurryUp();
+  p->gone = [this, w, over] {
+    if (pairingPipe && pairingPipe->closed) {
+      pairingPipe = nullptr;
+      agree = nullptr;
+    }
+    over();
+  };
+  auto key = std::make_shared<Key>(newKey());
+  Bytes mine = key->pub + randomBytes(16);
+  p->write('\x11' + circle.id);
+  p->got = [this, w, key, mine, f, refused](const Bytes &commit) {
+    auto p = w.lock();
+    if (commit.size() != 32) {
+      *refused = true;
+      return p->close();
+    }
+    p->write(mine);
+    p->got = [this, w, key, mine, f, commit](const Bytes &theirs) {
+      if (theirs.size() != 97 || theirs.substr(0, 16) != f.id ||
+          sha256(theirs.substr(16)) != commit)
+        throw Bad("commitment");
+      compare(w.lock(), f.id, ecdh(*key, theirs.substr(16, 65)),
+              sha256(circle.id + commit + mine + theirs), false);
+    };
+  };
+}
+void Link::answerPair(P p, Bytes id) {
+  // both people tapped each other: the lower id is the one that asks
+  bool crossed = !askingId.empty() && askingId == id && id < circle.id;
+  if (pairingPipe || guesses >= 5 || (pairing != looking && !crossed))
+    return p->sayLast(Bytes(1, 0));
+  askTurn++;
+  askingId.clear();
+  pairingPipe = p;
+  std::weak_ptr<Pipe> w = p;
+  p->gone = [this] {
+    if (pairingPipe && pairingPipe->closed) {
+      pairingPipe = nullptr;
+      agree = nullptr;
+      if (pairing != off) set(looking);
+    }
+  };
+  auto key = std::make_shared<Key>(newKey());
+  Bytes nonce = randomBytes(16), commit = sha256(key->pub + nonce);
+  p->write(commit);
+  p->got = [this, w, key, nonce, commit, id](const Bytes &theirs) {
+    if (theirs.size() != 81) throw Bad("pair");
+    auto p = w.lock();
+    // whoever hangs up now knows the number, and may try until it fits: five times a minute
+    guesses++;
+    after(60000, [this] { guesses = std::max(0, guesses - 1); });
+    p->write(circle.id + key->pub + nonce);
+    compare(p, id, ecdh(*key, theirs.substr(0, 65)),
+            sha256(id + commit + theirs + circle.id + key->pub + nonce), true);
+  };
+}
+/// The same for both sides: show the number, and remember each other once both people said yes.
+void Link::compare(P p, Bytes id, Bytes shared, Bytes transcript, bool called) {
+  auto s = std::make_shared<Session>(p, shared, hkdf(shared, transcript, "shlorp2 pair"),
+                                     transcript, called);
+  s->post(Hello, hello());
+  p->got = [this, s, id, shared, transcript](const Bytes &b) {
+    auto [k, body] = s->open(b);
+    if (k != Hello) throw Bad("hello");
+    Hi hi(body);
+    auto p = s->pipe;
+    pairingPipe = p;
+    p->greeted = true;
+    p->limit = maxRoster;
+    std::weak_ptr<Pipe> w = p;
+    p->closeAfter(120000, [this, w] { return pairingPipe != w.lock(); });
+    struct Yes {
+      bool mine = false, yours = false;
+    };
+    auto yes = std::make_shared<Yes>();
+    auto both = [this, s, yes] {
+      if (yes->mine && yes->yours) s->post(Roster, circle.roster());
+    };
+    agree = [this, s, yes, both] {
+      if (yes->mine) return;
+      yes->mine = agreed = true;
+      s->post(Confirm);
+      set(comparing);
+      both();
+    };
+    code = pairingCode(shared, transcript);
+    agreed = false;
+    p->got = [this, s, id, hi, yes, both](const Bytes &b) {
+      auto [k, body] = s->open(b);
+      if (k == Confirm && !yes->yours) {
+        yes->yours = true;
+        both();
+      }
+      if (k != Roster || !yes->mine || !yes->yours) return;
+      // one of us was removed while it was away: it has just heard so, and has to come back as
+      // somebody new. Both of us may have removed the other.
+      if (circle.removed.count(id)) {
+        if (Circle(circle).merge(body).me) heard(body);
+        throw Bad("removed");
+      }
+      Bytes old = circle.id;
+      Device d{id, hi.key, hi.kind, hi.name, s->pipe->host, hi.port, false};
+      heard(body);
+      if (old != circle.id) throw Bad("removed");
+      drop(id);
+      circle.devices.push_back(d);
+      askTurn++;
+      askingId.clear();
+      pairingPipe = nullptr;
+      agree = nullptr;
+      guesses = 0;
+      pairing = off;
+      s->pipe->got = [](const Bytes &) {};
+      auto p = s->pipe;
+      after(200, [p] { p->close(); });  // our last word has to get there
+      rosterChanged();
+      keep(id);
+      joined(d);
+    };
+    set(comparing);
+  };
+}
+
+// ---- the devices we know
+void Link::forget(const Bytes &idRef) {
+  Bytes id = idRef;
+  circle.removed.insert(id);
+  std::erase_if(circle.devices, [&](auto &d) { return d.id == id; });
+  S s = sessions.count(id) ? sessions[id] : nullptr;
+  rosterChanged();  // it hears so as well, while it is still connected
+  after(200, [this, s, id] {
+    if (s) s->pipe->close();
+    if (!circle.find(id)) drop(id);
+  });
+}
+void Link::mute(const Bytes &id, bool on) {
+  for (auto &d : circle.devices)
+    if (d.id == id) d.muted = on;
+  save(circle);
+  changed();
+}
+void Link::drop(Bytes id) {
+  callers.erase(id);
+  waiting.erase(id);
+  if (auto i = sessions.find(id); i != sessions.end()) {
+    S s = i->second;
+    sessions.erase(i);
+    s->pipe->close();
+  }
+  std::erase_if(circle.devices, [&](auto &d) { return d.id == id; });
+}
+void Link::rosterChanged() {
+  save(circle);
+  for (auto &[id, s] : std::map(sessions))
+    s->post(Roster, circle.roster());
+  changed();
+}
+void Link::heard(const Bytes &roster) {
+  auto n = circle.merge(roster);
+  if (n.me) {  // removed by another device: start clean, as somebody new
+    for (auto &d : std::vector(circle.devices))
+      drop(d.id);
+    uint16_t port = circle.port;
+    circle = Circle();
+    circle.port = port;
+    save(circle);
+    announce();
+    return changed();
+  }
+  for (auto &id : n.gone)
+    drop(id);
+  if (n.fresh.empty() && n.gone.empty()) return;
+  rosterChanged();
+  for (auto &d : n.fresh) {
+    keep(d.id);
+    joined(d);
+  }
+}
+
+// ---- sessions
+bool Link::weCall(const Device &d) const {
+  return (kind == phone) == (d.kind == phone) ? circle.id < d.id : kind == phone;
+}
+std::optional<std::pair<Bytes, uint16_t>> Link::where(const Bytes &id) const {
+  if (auto f = nearby.find(id); f != nearby.end()) return {{f->second.host, f->second.port}};
+  auto d = circle.find(id);
+  if (!d || d->host.empty() || !d->port) return {};
+  return {{d->host, d->port}};
+}
+/// One caller per device that we have to call. It never gives up, only waits longer.
+void Link::keep(const Bytes &id) {
+  auto d = circle.find(id);
+  if (!d || !weCall(*d) || callers.count(id)) return wake(id);
+  callers[id];
+  call(id);
+}
+void Link::nap(const Bytes &id) {
+  auto i = callers.find(id);
+  if (i == callers.end()) return;
+  auto &c = i->second;
+  c.busy = false;
+  c.pipe = nullptr;
+  if (std::exchange(c.hurry, false)) {
+    c.turn++;
+    return after(0, [this, id] { call(id); });
+  }
+  static const int waits[] = {1, 2, 4, 8, 15, 30, 60};
+  int wait = waits[std::min(c.tries++, 6)], turn = ++c.turn;
+  after(wait * 1000, [this, id, turn] {
+    if (auto i = callers.find(id); i != callers.end() && i->second.turn == turn) call(id);
+  });
+}
+void Link::call(const Bytes &idRef) {
+  Bytes id = idRef;
+  auto d = circle.find(id);
+  auto i = callers.find(id);
+  if (!d || i == callers.end() || i->second.busy) return;
+  auto to = where(id);
+  P p = to ? Pipe::call(to->first, to->second) : nullptr;
+  if (!p) return nap(id);
+  i->second.busy = true;
+  i->second.pipe = p;
+  i->second.turn++;
+  p->hurryUp();
+  p->gone = [this, id] { nap(id); };
+  auto mine = std::make_shared<Key>(newKey());
+  p->write('\x12' + circle.id + mine->pub);
+  std::weak_ptr<Pipe> w = p;
+  Bytes key = d->key;
+  p->got = [this, w, mine, id, key](const Bytes &theirs) {
+    if (theirs.size() != 65) throw Bad("refused");
+    Bytes secret = hkdf(ecdh(circle.key, key), circle.id + id, "shlorp2 pair");
+    run(std::make_shared<Session>(w.lock(), ecdh(*mine, theirs), secret,
+                                  sha256(circle.id + mine->pub + id + theirs), false),
+        id, key, [this, id] {
+          if (auto i = callers.find(id); i != callers.end()) {
+            i->second.tries = 0;
+            i->second.pipe = nullptr;
+            i->second.hurry = false;
+          }
+        });
+  };
+}
+/// Try now instead of later. If it is the other side that calls, ask it to.
+void Link::wake(const Bytes &idRef) {
+  Bytes id = idRef;
+  auto d = circle.find(id);
+  if (sessions.count(id) || !d) return;
+  if (weCall(*d)) return call(id);
+  auto to = where(id);
+  if (!to) return;
+  if (auto p = Pipe::call(to->first, to->second)) {
+    p->closeAfter(5000, [] { return false; });
+    p->sayLast('\x13' + circle.id);
+  }
+}
+void Link::answerSession(P p, Bytes id, Bytes theirs) {
+  auto d = circle.find(id);
+  if (!d) return p->sayLast(Bytes(1, 0));
+  Key mine = newKey();
+  Bytes shared = ecdh(mine, theirs),
+        secret = hkdf(ecdh(circle.key, d->key), id + circle.id, "shlorp2 pair");
+  p->write(mine.pub);
+  run(std::make_shared<Session>(p, shared, secret, sha256(id + theirs + circle.id + mine.pub),
+                                true),
+      id, d->key);
+}
+void Link::run(S s, Bytes id, Bytes key, Do known) {
+  s->post(Hello, hello());
+  s->pipe->got = [this, s, id, key, known](const Bytes &b) {
+    auto [k, body] = s->open(b);
+    if (k != Hello) throw Bad("hello");
+    Hi hi(body);
+    auto d = std::find_if(circle.devices.begin(), circle.devices.end(),
+                          [&](auto &d) { return d.id == id && d.key == key; });
+    if (d == circle.devices.end() || hi.key != key) throw Bad("not who it says");
+    s->pipe->greeted = true;
+    known();
+    s->pipe->limit = maxFrame;
+    Device now = *d;
+    now.name = hi.name;
+    now.host = s->pipe->host;
+    now.port = hi.port;
+    if (now != *d) {
+      *d = now;
+      save(circle);
+    }
+    S old = sessions.count(id) ? sessions[id] : nullptr;
+    sessions[id] = s;
+    if (old) old->pipe->close();
+    auto was = std::move(s->pipe->gone);
+    std::weak_ptr<Session> w = s;
+    s->pipe->gone = [this, was, w, id] {
+      if (auto i = sessions.find(id); i != sessions.end() && i->second == w.lock()) {
+        sessions.erase(i);
+        changed();
+      }
+      if (was) was();
+    };
+    s->pipe->got = [this, s, id, from = hi.name](const Bytes &b) {
+      auto [k, body] = s->open(b);
+      if (auto i = sessions.find(id); i == sessions.end() || i->second != s)
+        return s->pipe->close();
+      switch (k) {
+        case ClipMsg: {
+          Clip c = Clip::parse(body, from, s->pipe->began);
+          s->post(Ack, c.id);
+          if (std::find(seen.begin(), seen.end(), c.id) != seen.end()) break;
+          if (seen.size() > 200) seen.erase(seen.begin());
+          seen.push_back(c.id);
+          arrived(c);
+          break;
+        }
+        case Ack:
+          if (s->sending.empty() || body != s->sending) break;
+          s->sending.clear();
+          std::erase_if(waiting[id], [&](auto &c) { return c.id == body; });
+          changed();
+          flush(id);
+          break;
+        case Ping:
+          s->post(Pong);
+          break;
+        case Roster:
+          heard(body);
+          break;
+        default:
+          break;
+      }
+    };
+    s->post(Roster, circle.roster());
+    changed();
+    flush(id);
+  };
+}
+/// Waiting because a device is away, not because it is on its way right now.
+bool Link::isWaiting(const Clip &c) const {
+  for (auto &[id, all] : waiting)
+    if (!sessions.count(id))
+      for (auto &w : all)
+        if (w.same(c)) return true;
+  return false;
+}
+/// To every device that gets our copies, or only to these. It stays in line until that device says
+/// it has it.
+void Link::send(const Clip &c, const std::vector<Bytes> *to) {
+  if (!c.body->size) return;  // nobody takes an empty one
+  std::vector<Bytes> ids;
+  if (to)
+    ids = *to;
+  else
+    for (auto &d : circle.devices)
+      if (!d.muted) ids.push_back(d.id);
+  for (auto &id : ids) {
+    auto &line = waiting[id];
+    if (std::any_of(line.begin(), line.end(), [&](auto &w) { return w.id == c.id; })) continue;
+    line.push_back(c);
+    sessions.count(id) ? flush(id) : wake(id);
+  }
+  changed();
+}
+/// Only what is still in the history can still leave.
+void Link::keepWaiting(const std::vector<Clip> &kept) {
+  for (auto &[id, line] : waiting) {
+    Bytes sending = sessions.count(id) ? sessions[id]->sending : "";
+    std::erase_if(line, [&](auto &w) {
+      return w.id != sending &&
+             std::none_of(kept.begin(), kept.end(), [&](auto &k) { return k.same(w); });
+    });
+  }
+}
+void Link::flush(const Bytes &id) {
+  auto i = sessions.find(id);
+  auto &line = waiting[id];
+  if (i == sessions.end() || !i->second->sending.empty() || line.empty()) return;
+  S s = i->second;
+  Clip c = line.front();
+  s->sending = c.id;
+  s->post(ClipMsg, c.wire());
+  std::weak_ptr<Session> w = s;
+  auto done = [w, id = c.id] {
+    auto s = w.lock();
+    return !s || s->sending != id;
+  };
+  s->pipe->closeAfter(5000 + 4000 * int64_t(c.body->size >> 20), done, 3000);
+}
+/// Notice a device that left without saying so, and look again for the ones that are away.
+void Link::check() {
+  for (auto &[id, s] : std::map(sessions))
+    ping(s);
+  for (auto &d : std::vector(circle.devices))
+    wake(d.id);
+}
+void Link::ping(S s) {
+  int64_t asked = steadyMs();
+  std::weak_ptr<Session> w = s;
+  s->pipe->heard = asked - 1;
+  s->post(Ping);
+  s->pipe->closeAfter(3000, [w, asked] {
+    auto s = w.lock();
+    return !s || s->pipe->heard >= asked || !s->sending.empty();
+  });
+}
+/// Quitting: tell the others, or they think we are still there.
+void Link::stop() {
+  callers.clear();
+  if (listener != Sock(-1)) {
+    closeSock(listener);
+    listener = listenSock = Sock(-1);
+  }
+  for (auto &[id, s] : std::map(sessions))
+    s->pipe->close();
+}

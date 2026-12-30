@@ -1,0 +1,66 @@
+# Shlorp protocol, version 2
+
+Every device listens on TCP and announces `_shlorp._tcp` over Bonjour: the service name is the device's name,
+TXT `v` = 2, `id` = 32 hex characters, `k` = kind. Kinds: 1 Mac, 2 Windows, 3 phone.
+Every device has a 16-byte id and a P-256 identity key, made once. All your devices know each other's id and
+public key (the roster) and connect directly to each other. There is no server and no main device.
+Every message is a 4-byte big-endian length, then the body. Until the other side has proved who it is,
+512 bytes at most (64 KB while the numbers are compared, for ROSTER). After that, 64 MB of clip plus 1 KB.
+It has 5 seconds to send a HELLO that is right, also while pairing. Of 16 connections that have not, the oldest closes.
+Keys are P-256 (65-byte uncompressed points). HKDF and hashes use SHA-256. Ids and nonces are 16 bytes.
+
+## Who calls whom
+A phone calls a computer. Between two of the same sort, the lower id calls. The one that is called can ask for a
+call by connecting, sending `13 | id` (hex 13) and hanging up. That proves nothing and only makes the other try now.
+If the other still has a session with that id, it sends PING, and closes the session after 3 seconds without a sound.
+
+## Pairing (only while the called device shows its "add a device" screen)
+1. caller: `11 | callerId`
+2. called: `commit = SHA256(calledPub | calledNonce)`, or the single byte `00` if it is not adding devices
+3. caller: `callerPub | callerNonce`
+4. called: `calledId | calledPub | calledNonce`. The caller checks the commitment.
+
+`transcript = SHA256(callerId | commit | callerPub | callerNonce | calledId | calledPub | calledNonce)`
+`pairSecret = HKDF(ecdh, transcript, "shlorp2 pair")`
+`code = HKDF(ecdh, transcript, "shlorp2 code", 4 bytes) mod 1000000`
+
+After step 4 the caller could work out the code, hang up, and try again until it fits. So the called one takes five tries
+in a minute, and then answers `00`.
+
+These are throwaway keys. Both sides send HELLO (which carries the identity key), and both screens show the code.
+Each side sends CONFIRM after its user confirms. A side that has both CONFIRMs sends ROSTER, and remembers the other
+when it has the other's ROSTER. If that says one of the two was removed earlier, nothing is remembered, and the removed
+one starts clean and can pair again; both do if both were removed. Then a session starts. If two devices call each other at once, the call from the lower id counts.
+
+## Session
+1. caller: `12 | callerId | callerEphemeral`
+2. called: `calledEphemeral`, or the single byte `00` if it does not know this device
+
+`transcript = SHA256(callerId | callerEphemeral | calledId | calledEphemeral)`
+`pairSecret = HKDF(ecdh of the two identity keys, callerId | calledId, "shlorp2 pair")`
+
+## Encrypted messages (both modes)
+Keys: `HKDF(ecdh | pairSecret, transcript, "shlorp2 caller>called")` and `"shlorp2 called>caller"`, where `ecdh` is
+of the throwaway keys. AES-256-GCM, nonce = 4 zero bytes and an 8-byte message counter per direction.
+Plaintext is one kind byte and a body:
+
+| Kind | Body |
+|---|---|
+| 1 HELLO | kind (1), listening port (2), identity key (65), device name in UTF-8. Sent first by both sides, proves the key. |
+| 2 CLIP | clip id (16), age in milliseconds (4), type (1 = UTF-8 text, 2 = image file: PNG, JPEG, WebP, HEIC), bytes |
+| 3 ACK | clip id |
+| 4 CONFIRM | empty, pairing only |
+| 5 PING / 6 PONG | empty |
+| 7 ROSTER | entries: `1`, id (16), kind (1), identity key (65), port (2), host length (1), host, name length (1), name; or `0`, id (16) for a removed device |
+
+A clip goes from the device it was copied on straight to each other device; nobody passes it on. It stays queued
+per device until that device's ACK arrives, one at a time and in order. The same id can arrive twice after a lost ACK:
+answer it, but do not add it again. No ACK in 5 seconds plus 4 seconds per MB closes the connection, but not while
+something has come in during the last 3 seconds: the ACK can be behind a big clip. An empty clip is never sent.
+A clip was copied its age before its first byte arrived (not its last: a photo can take seconds).
+A clip that is older than the newest one a device already has goes in its history, not on its clipboard.
+A new session from the same device replaces the old one, but only after its HELLO has been checked.
+
+Both sides send ROSTER when a session starts and whenever theirs changes. Unknown members are added, a known id never
+changes its key, and removed wins for good: a removed id never comes back. A device that reads that it was removed itself
+forgets everyone and takes a new id and key.

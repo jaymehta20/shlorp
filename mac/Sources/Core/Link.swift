@@ -1,0 +1,605 @@
+import CryptoKit
+import Foundation
+import Network
+
+/// A device on this Wi-Fi that is not one of ours yet.
+public struct Found: Identifiable, Equatable, Sendable {
+    public let id: Data, name: String, kind: DeviceKind
+    let endpoint: NWEndpoint
+    public init(id: Data, name: String, kind: DeviceKind, endpoint: NWEndpoint) {
+        (self.id, self.name, self.kind, self.endpoint) = (id, name, kind, endpoint)
+    }
+}
+
+/// Finds your devices, pairs with new ones, stays connected to all of them, and makes sure every
+/// copy arrives.
+@MainActor public final class Link {
+    public enum Pairing: Equatable {
+        case off, looking
+        case asking(String)
+        case code(String, agreed: Bool)
+    }
+
+    public private(set) var circle: Circle
+    public var devices: [Device] { circle.devices }
+    public var found: [Found] {
+        around.values.filter { f in !devices.contains { $0.id == f.id } }.sorted {
+            $0.name < $1.name
+        }
+    }
+    public private(set) var pairing = Pairing.off { didSet { changed() } }
+    public private(set) var port: UInt16 = 0
+    public var changed: () -> Void = {}
+    public var save: (Circle) -> Void = { _ in }
+    public var arrived: (Clip) -> Void = { _ in }
+    /// Paired here, or introduced by another device of yours.
+    public var joined: (Device) -> Void = { _ in }
+
+    private let name: String, kind: DeviceKind, service: String?
+    private var listener: NWListener?, browser: NWBrowser?
+    private var sessions: [Data: Session] = [:]
+    private var waiting: [Data: [Clip]] = [:]
+    private var callers: [Data: Task<Void, Never>] = [:]
+    private var naps: [Data: Task<Void, Never>] = [:]
+    private var calling: [Data: Wire] = [:], hurry: Set<Data> = []
+    private var around: [Data: Found] = [:]
+    private var strangers: [Wire] = []
+    private var seen: [Data] = []
+    private var agree: (() -> Void)?
+    private var pairingPipe: Wire?, asking: (id: Data, task: Task<Void, Never>)?
+    private var guesses = 0
+
+    public init(
+        _ circle: Circle, name: String, kind: DeviceKind = .mac, service: String? = "_shlorp._tcp"
+    ) {
+        (self.circle, self.name, self.kind, self.service) = (circle, name, kind, service)
+    }
+
+    private final class Session {
+        let pipe: Wire
+        var channel: Channel
+        var sending: Data?
+        init(_ pipe: Wire, _ channel: Channel) { (self.pipe, self.channel) = (pipe, channel) }
+        @MainActor func post(_ kind: Kind, _ body: Data = Data()) {
+            guard let sealed = try? channel.seal(kind, body) else { return pipe.close() }
+            pipe.write(sealed)
+        }
+        @MainActor func next() async throws -> (Kind, Data) {
+            try channel.open(try await pipe.read())
+        }
+    }
+
+    // MARK: listening and looking around
+
+    public func start() {
+        listen()
+        browse()
+        for d in devices { keep(d.id) }
+    }
+
+    private func listen() {
+        // the same port as last time, so the others find us again without searching
+        let old = NWEndpoint.Port(rawValue: circle.port).flatMap {
+            circle.port == 0 ? nil : try? NWListener(using: Wire.tcp, on: $0)
+        }
+        guard let l = try? old ?? NWListener(using: Wire.tcp) else { return again() }
+        listener = l
+        l.service = card
+        l.newConnectionHandler = { [weak self] c in MainActor.assumeIsolated { self?.accept(c) } }
+        l.stateUpdateHandler = { [weak self, weak l] state in
+            MainActor.assumeIsolated {
+                guard let self, let l, l === self.listener else { return }
+                switch state {
+                case .ready:
+                    self.port = l.port?.rawValue ?? 0
+                    if self.circle.port != self.port {
+                        self.circle.port = self.port
+                        self.save(self.circle)
+                    }
+                case .failed:
+                    l.cancel()
+                    self.listener = nil
+                    self.circle.port = 0
+                    self.again()
+                default: break
+                }
+            }
+        }
+        l.start(queue: .main)
+    }
+    /// What the others see on the network.
+    private var card: NWListener.Service? {
+        service.map {
+            .init(
+                name: name, type: $0,
+                txtRecord: NWTXTRecord(["v": "2", "id": circle.me.id.hex, "k": "\(kind.rawValue)"]))
+        }
+    }
+    private func again() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if let self, self.listener == nil { self.listen() }
+        }
+    }
+
+    private func browse() {
+        guard let service else { return }
+        let b = NWBrowser(
+            for: .bonjourWithTXTRecord(type: service, domain: nil), using: NWParameters())
+        browser = b
+        b.browseResultsChangedHandler = { [weak self] results, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                var all: [Data: Found] = [:]
+                for r in results {
+                    guard case .service(let name, _, _, _) = r.endpoint,
+                        case .bonjour(let txt) = r.metadata, txt["v"] == "2",
+                        let id = txt["id"].flatMap(Data.init(hex:)), id.count == 16,
+                        id != self.circle.me.id,
+                        let kind = txt["k"].flatMap(UInt8.init).flatMap(DeviceKind.init)
+                    else { continue }
+                    all[id] = Found(id: id, name: name.tidy, kind: kind, endpoint: r.endpoint)
+                }
+                let news = all.filter { self.around[$0.key] == nil }.keys
+                self.around = all
+                news.forEach(self.wake)
+                self.changed()
+            }
+        }
+        b.stateUpdateHandler = { [weak self, weak b] state in
+            guard case .failed = state else { return }
+            b?.cancel()
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                self?.browse()
+            }
+        }
+        b.start(queue: .main)
+    }
+
+    private func accept(_ connection: NWConnection) {
+        // somebody who only holds connections open must not keep our own devices out
+        strangers.removeAll { $0.greeted || $0.closed }
+        if strangers.count >= 16 { strangers.removeFirst().close() }
+        let pipe = Wire(connection)
+        strangers.append(pipe)
+        Task {
+            pipe.close(after: .seconds(5)) { pipe.greeted }
+            do {
+                let hi = try await pipe.read()
+                switch (hi.first, hi.count) {
+                case (0x11, 17): try await answerPair(pipe, Data(hi.dropFirst()))
+                case (0x12, 82):
+                    try await answerSession(pipe, Data(hi[1..<17]), key: Data(hi[17...]))
+                case (0x13, 17):
+                    let id = Data(hi.dropFirst())
+                    // it is back, and a call from just before that is never answered
+                    if let old = calling[id] {
+                        hurry.insert(id)
+                        old.close(after: .milliseconds(300)) { self.calling[id] !== old }
+                    } else if let s = sessions[id] {
+                        ping(s)  // it lost this one, and we did not notice
+                    } else {
+                        wake(id)
+                    }
+                default: break
+                }
+            } catch {}
+            pipe.close()
+        }
+    }
+
+    // MARK: pairing
+
+    public func startPairing() { if pairing == .off { pairing = .looking } }
+    public func stopPairing() {
+        asking?.task.cancel()
+        asking = nil
+        pairingPipe?.close()
+        pairingPipe = nil
+        agree = nil
+        pairing = .off
+    }
+    /// The person here says the numbers match.
+    public func confirm() { agree?() }
+
+    public func pair(with f: Found) {
+        guard pairing == .looking else { return }
+        pairing = .asking(f.name)
+        asking = (
+            f.id,
+            Task { [weak self] in
+                while !Task.isCancelled, let self {
+                    let pipe = Wire(NWConnection(to: f.endpoint, using: Wire.calling))
+                    pipe.close(after: .seconds(5)) { pipe.greeted }
+                    do {
+                        try await self.askPair(pipe, f.id)
+                        break
+                    } catch WireError.refused {
+                        try? await Task.sleep(for: .seconds(1))  // until it is adding devices too
+                    } catch { break }
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.asking = nil
+                if self.pairing != .off { self.pairing = .looking }
+            }
+        )
+    }
+
+    private func askPair(_ pipe: Wire, _ id: Data) async throws {
+        defer {
+            pipe.close()
+            if pairingPipe === pipe { pairingPipe = nil }
+        }
+        let key = P256.KeyAgreement.PrivateKey()
+        let mine = key.publicKey.x963Representation + randomBytes(16)
+        pipe.write([0x11] + circle.me.id)
+        let commit = try await pipe.read()
+        guard commit.count == 32 else { throw WireError.refused }
+        pipe.write(mine)
+        let theirs = try await pipe.read()
+        guard theirs.count == 97, theirs.prefix(16) == id,
+            sha256(Data(theirs.dropFirst(16))) == commit
+        else { throw WireError.badMessage }
+        try await compare(
+            pipe, id, try ecdh(key, Data(theirs[16..<81])),
+            sha256(circle.me.id + commit + mine + theirs), called: false)
+    }
+
+    private func answerPair(_ pipe: Wire, _ id: Data) async throws {
+        // both people tapped each other: the lower id is the one that asks
+        let crossed = asking.map { $0.id == id && id.precedes(circle.me.id) } ?? false
+        guard pairingPipe == nil, guesses < 5, pairing == .looking || crossed else {
+            return await pipe.say(last: Data([0]))
+        }
+        asking?.task.cancel()
+        asking = nil
+        pairingPipe = pipe
+        defer {
+            if pairingPipe === pipe {
+                pairingPipe = nil
+                agree = nil
+                if pairing != .off { pairing = .looking }
+            }
+        }
+        let key = P256.KeyAgreement.PrivateKey()
+        let pub = key.publicKey.x963Representation
+        let nonce = randomBytes(16)
+        let commit = sha256(pub + nonce)
+        pipe.write(commit)
+        let theirs = try await pipe.read()
+        guard theirs.count == 81 else { throw WireError.badMessage }
+        // whoever hangs up now knows the number, and may try until it fits: five times a minute
+        guesses += 1
+        Task {
+            try? await Task.sleep(for: .seconds(60))
+            guesses = max(0, guesses - 1)
+        }
+        pipe.write(circle.me.id + pub + nonce)
+        try await compare(
+            pipe, id, try ecdh(key, theirs.prefix(65)),
+            sha256(id + commit + theirs + circle.me.id + pub + nonce), called: true)
+    }
+
+    /// The same for both sides: show the number, and remember each other once both people said yes.
+    private func compare(_ pipe: Wire, _ id: Data, _ shared: Data, _ transcript: Data, called: Bool)
+        async throws
+    {
+        let s = Session(
+            pipe,
+            Channel(
+                shared: shared, pairSecret: hkdf(shared, salt: transcript, info: "shlorp2 pair"),
+                transcript: transcript, called: called))
+        s.post(.hello, circle.hello(kind, name))
+        let (k, body) = try await s.next()
+        guard k == .hello else { throw WireError.badMessage }
+        let hi = try Hello(body)
+        pairingPipe = pipe
+        pipe.greeted = true
+        pipe.limit = maxRoster  // many devices do not fit in a tiny message
+        pipe.close(after: .seconds(120)) { [weak self] in self?.pairingPipe !== pipe }
+
+        var mine = false
+        var yours = false
+        let both = { [weak self] in if let self, mine, yours { s.post(.roster, self.circle.roster) }
+        }
+        let code = pairingCode(shared, transcript: transcript)
+        agree = { [weak self] in
+            guard !mine else { return }
+            mine = true
+            s.post(.confirm)
+            self?.pairing = .code(code, agreed: true)
+            both()
+        }
+        pairing = .code(code, agreed: false)
+        while true {
+            let (k, body) = try await s.next()
+            if k == .confirm, !yours {
+                yours = true
+                both()
+            }
+            guard k == .roster, mine, yours else { continue }
+            // one of us was removed while it was away: it has just heard so, and has to come back
+            // as somebody new. Both of us may have removed the other.
+            if circle.removed.contains(id) {
+                var copy = circle
+                if try copy.merge(body).me { try heard(body) }
+                throw WireError.badMessage
+            }
+            let old = circle.me.id
+            let device = Device(
+                id: id, key: hi.key, kind: hi.kind, name: hi.name, host: pipe.host, port: hi.port)
+            try heard(body)
+            guard old == circle.me.id else { throw WireError.badMessage }
+            drop(id)
+            circle.devices.append(device)
+            pairingPipe = nil
+            agree = nil
+            guesses = 0
+            pairing = .off
+            rosterChanged()
+            keep(id)
+            joined(device)
+            break
+        }
+        try? await Task.sleep(for: .milliseconds(200))  // our last word has to get there
+    }
+
+    // MARK: the devices we know
+
+    /// Removes it everywhere: the others hear it from us or from each other.
+    public func forget(_ device: Device) {
+        circle.removed.insert(device.id)
+        circle.devices.removeAll { $0.id == device.id }
+        let s = sessions[device.id]
+        rosterChanged()  // it hears so as well, while it is still connected
+        Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            s?.pipe.close()
+            if !self.devices.contains(where: { $0.id == device.id }) { self.drop(device.id) }
+        }
+    }
+    public func mute(_ device: Device, _ on: Bool) {
+        guard let i = devices.firstIndex(where: { $0.id == device.id }) else { return }
+        circle.devices[i].muted = on
+        save(circle)
+        changed()
+    }
+
+    private func drop(_ id: Data) {
+        callers.removeValue(forKey: id)?.cancel()
+        naps.removeValue(forKey: id)?.cancel()
+        waiting[id] = nil
+        sessions.removeValue(forKey: id)?.pipe.close()
+        circle.devices.removeAll { $0.id == id }
+    }
+
+    private func rosterChanged() {
+        save(circle)
+        for (_, s) in sessions { s.post(.roster, circle.roster) }
+        changed()
+    }
+
+    private func heard(_ roster: Data) throws {
+        let (new, gone, me) = try circle.merge(roster)
+        if me {  // removed by another device: start clean, as somebody new
+            for d in devices { drop(d.id) }
+            let port = circle.port
+            circle = Circle()
+            circle.port = port
+            save(circle)
+            listener?.service = card
+            return changed()
+        }
+        gone.forEach(drop)
+        guard !new.isEmpty || !gone.isEmpty else { return }
+        rosterChanged()
+        for d in new {
+            keep(d.id)
+            joined(d)
+        }
+    }
+
+    // MARK: sessions
+
+    private func weCall(_ d: Device) -> Bool {
+        kind.isPhone == d.kind.isPhone ? circle.me.id.precedes(d.id) : kind.isPhone
+    }
+
+    /// One task per device that we have to call. It never gives up, only waits longer.
+    private func keep(_ id: Data) {
+        guard let d = devices.first(where: { $0.id == id }), weCall(d), callers[id] == nil else {
+            return wake(id)
+        }
+        callers[id] = Task { [weak self] in
+            var tries = 0
+            while !Task.isCancelled {
+                guard let self, let d = self.devices.first(where: { $0.id == id }) else { return }
+                if let to = self.around[id]?.endpoint ?? d.endpoint {
+                    let pipe = Wire(NWConnection(to: to, using: Wire.calling))
+                    pipe.close(after: .seconds(5)) { pipe.greeted }
+                    self.calling[id] = pipe
+                    try? await self.call(pipe, d) {
+                        tries = 0
+                        self.calling[id] = nil
+                        self.hurry.remove(id)
+                    }
+                    self.calling[id] = nil
+                    pipe.close()
+                }
+                if Task.isCancelled { return }
+                if self.hurry.remove(id) != nil { continue }
+                let wait = [1, 2, 4, 8, 15, 30, 60][min(tries, 6)]
+                tries += 1
+                let nap = Task { _ = try? await Task.sleep(for: .seconds(wait)) }
+                self.naps[id] = nap
+                await nap.value
+            }
+        }
+    }
+
+    /// Try now instead of later. If it is the other side that calls, ask it to.
+    private func wake(_ id: Data) {
+        guard sessions[id] == nil, let d = devices.first(where: { $0.id == id }) else { return }
+        if weCall(d) {
+            naps[id]?.cancel()
+            return
+        }
+        guard let to = around[id]?.endpoint ?? d.endpoint else { return }
+        let pipe = Wire(NWConnection(to: to, using: Wire.calling))
+        let me = circle.me.id
+        pipe.close(after: .seconds(5)) { false }
+        Task { await pipe.say(last: [0x13] + me) }
+    }
+
+    private func call(_ pipe: Wire, _ d: Device, known: () -> Void) async throws {
+        let key = P256.KeyAgreement.PrivateKey()
+        let pub = key.publicKey.x963Representation
+        pipe.write([0x12] + circle.me.id + pub)
+        let theirs = try await pipe.read()
+        guard theirs.count == 65 else { throw WireError.refused }
+        let secret = hkdf(
+            try ecdh(circle.me.key, d.key), salt: circle.me.id + d.id, info: "shlorp2 pair")
+        let channel = Channel(
+            shared: try ecdh(key, theirs), pairSecret: secret,
+            transcript: sha256(circle.me.id + pub + d.id + theirs), called: false)
+        try await run(Session(pipe, channel), d, known)
+    }
+
+    private func answerSession(_ pipe: Wire, _ id: Data, key theirs: Data) async throws {
+        guard let d = devices.first(where: { $0.id == id }) else {
+            return await pipe.say(last: Data([0]))
+        }
+        let key = P256.KeyAgreement.PrivateKey()
+        let pub = key.publicKey.x963Representation
+        let shared = try ecdh(key, theirs)
+        let secret = hkdf(
+            try ecdh(circle.me.key, d.key), salt: id + circle.me.id, info: "shlorp2 pair")
+        pipe.write(pub)
+        try await run(
+            Session(
+                pipe,
+                Channel(
+                    shared: shared, pairSecret: secret,
+                    transcript: sha256(id + theirs + circle.me.id + pub), called: true)), d)
+    }
+
+    private func run(_ s: Session, _ device: Device, _ known: () -> Void = {}) async throws {
+        let id = device.id
+        s.post(.hello, circle.hello(kind, name))
+        let (k, body) = try await s.next()
+        guard k == .hello,
+            let at = devices.firstIndex(where: { $0.id == id && $0.key == device.key })
+        else { throw WireError.badMessage }
+        let hi = try Hello(body)
+        guard hi.key == device.key else { throw WireError.badMessage }
+        s.pipe.greeted = true
+        known()
+        s.pipe.limit = maxFrame
+        var now = devices[at]
+        (now.name, now.host, now.port) = (hi.name, s.pipe.host, hi.port)
+        if now != devices[at] {
+            circle.devices[at] = now
+            save(circle)
+        }
+        sessions.updateValue(s, forKey: id)?.pipe.close()
+        defer {
+            if sessions[id] === s {
+                sessions[id] = nil
+                changed()
+            }
+        }
+        s.post(.roster, circle.roster)
+        changed()
+        flush(id)
+
+        while true {
+            let (kind, body) = try await s.next()
+            guard sessions[id] === s else { return }
+            switch kind {
+            case .clip:
+                let clip = try Clip(wire: body, from: hi.name, began: s.pipe.began)
+                s.post(.ack, clip.id)
+                if !seen.contains(clip.id) {
+                    seen = seen.suffix(200) + [clip.id]
+                    arrived(clip)
+                }
+            case .ack:
+                guard body == s.sending else { continue }
+                s.sending = nil
+                waiting[id]?.removeAll { $0.id == body }
+                changed()
+                flush(id)
+            case .ping: s.post(.pong)
+            case .roster: try heard(body)
+            default: break
+            }
+        }
+    }
+
+    public func isNear(_ device: Device) -> Bool { sessions[device.id] != nil }
+
+    /// Waiting because a device is away, not because it is on its way right now.
+    public func isWaiting(_ clip: Clip) -> Bool {
+        waiting.contains { id, clips in
+            sessions[id] == nil && clips.contains { $0.body == clip.body }
+        }
+    }
+
+    /// To every device that gets our copies, or only to these. It stays in line until that device
+    /// says it has it.
+    public func send(_ clip: Clip, to chosen: [Device]? = nil) {
+        guard clip.size > 0 else { return }  // nobody takes an empty one
+        for d in chosen ?? devices.filter({ !$0.muted })
+        where waiting[d.id]?.contains(where: { $0.id == clip.id }) != true {
+            waiting[d.id, default: []].append(clip)
+            sessions[d.id] == nil ? wake(d.id) : flush(d.id)
+        }
+        changed()
+    }
+
+    /// Only what is still in the history can still leave.
+    public func keepWaiting(_ kept: [Clip]) {
+        for (id, clips) in waiting {
+            waiting[id] = clips.filter { c in
+                c.id == sessions[id]?.sending || kept.contains { $0.body == c.body }
+            }
+        }
+    }
+
+    private func flush(_ id: Data) {
+        guard let s = sessions[id], s.sending == nil, let clip = waiting[id]?.first else { return }
+        s.sending = clip.id
+        s.post(.clip, clip.wire)
+        let wait = Duration.seconds(5 + 4 * (clip.size >> 20))
+        s.pipe.close(after: wait, quiet: .seconds(3)) { s.sending != clip.id }
+    }
+
+    /// Notice a device that left without saying so, and look again for the ones that are away.
+    public func check() {
+        sessions.values.forEach(ping)
+        devices.forEach { wake($0.id) }
+    }
+    private func ping(_ s: Session) {
+        let asked = ContinuousClock.now
+        s.post(.ping)
+        s.pipe.close(after: .seconds(3)) { s.pipe.lastHeard > asked || s.sending != nil }
+    }
+
+    /// Quitting: tell the others, or they think we are still there.
+    public func stop() {
+        callers.values.forEach { $0.cancel() }
+        browser?.cancel()
+        browser = nil
+        listener?.cancel()
+        listener = nil
+        sessions.values.forEach { $0.pipe.close() }
+    }
+}
+
+extension Data { fileprivate func precedes(_ o: Data) -> Bool { lexicographicallyPrecedes(o) } }
+extension Device {
+    fileprivate var endpoint: NWEndpoint? {
+        host.isEmpty || port == 0 ? nil : .hostPort(host: .init(host), port: .init(rawValue: port)!)
+    }
+}

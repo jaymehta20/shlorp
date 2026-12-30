@@ -1,0 +1,235 @@
+package app.shlorp
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.math.BigInteger
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.security.Signature
+import kotlinx.coroutines.Dispatchers.IO
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val LIST = "https://getshlorp.vercel.app/latest.txt"
+private const val KEY =
+    "043c0f5004693a25088f72762607cdac117379b35826aa1a74961f5eea8fa47e0c59d3c82891f9f62836a3addc89bbbc6f38669773201bae5b6ba8388ec85285e3"
+
+/**
+ * A newer version, from the signed list all three apps read (made by release/release.py): line 1 is
+ * the signature (P-256 over everything after it, hex), then one line per platform: platform build
+ * version size sha256 url
+ */
+class Update(val build: Int, val version: String, val size: Int, val sum: String, val url: String) {
+    fun matches(file: ByteArray) =
+        file.size == size && MessageDigest.getInstance("SHA-256").digest(file).hex() == sum
+
+    companion object {
+        fun newer(list: ByteArray, platform: String, than: Int, key: String = KEY): Update? =
+            runCatching {
+                val end = list.indexOf('\n'.code.toByte())
+                val sign = list.decodeToString(0, end).unhex()
+                val body = list.copyOfRange(end + 1, list.size)
+                require(sign.size == 64)
+                // Java wants the two numbers wrapped (DER), the list has them bare
+                val two =
+                    listOf(sign.copyOf(32), sign.copyOfRange(32, 64))
+                        .map {
+                            BigInteger(1, it).toByteArray().let { n ->
+                                byteArrayOf(2, n.size.toByte()) + n
+                            }
+                        }
+                        .let { it[0] + it[1] }
+                require(
+                    Signature.getInstance("SHA256withECDSA").run {
+                        initVerify(publicKey(key.unhex()))
+                        update(body)
+                        verify(byteArrayOf(0x30, two.size.toByte()) + two)
+                    },
+                )
+                body
+                    .decodeToString()
+                    .lines()
+                    .map { it.split(' ') }
+                    .firstOrNull {
+                        it.size == 6 &&
+                            it[0] == platform &&
+                            it[1].toInt() > than &&
+                            it[5].startsWith("https://")
+                    }
+                    ?.let { Update(it[1].toInt(), it[2], it[3].toInt(), it[4], it[5]) }
+            }
+            .getOrNull()
+    }
+}
+
+/**
+ * Looks for a new version when you open Shlorp, never in the background, so it costs no battery.
+ */
+class Updater(private val app: App) {
+    var ready by mutableStateOf<String?>(null)
+        private set
+
+    private val file = File(app.filesDir, "update.apk").apply { delete() }
+    private var checkedAt = 0L
+    private var busy = false
+    private var asked = false
+
+    fun check(from: String = LIST, key: String = KEY) {
+        if (asked && ready != null) {
+            asked = false
+            if (app.packageManager.canRequestPackageInstalls()) return install()
+        }
+        val now = System.currentTimeMillis()
+        if (
+            busy ||
+                ready != null ||
+                from == LIST && (BuildConfig.TRIAL || now - checkedAt < 6 * 3600_000)
+        )
+            return
+        busy = true
+        checkedAt = now
+        app.scope.launch {
+            ready =
+                withContext(IO) {
+                    runCatching {
+                        val new =
+                            Update.newer(
+                                get(from, 64 shl 10),
+                                "android",
+                                BuildConfig.VERSION_CODE,
+                                key,
+                            ) ?: return@runCatching null
+                        val apk =
+                            get(
+                                if (from == LIST) new.url
+                                else
+                                    from.substringBeforeLast('/') +
+                                        "/" +
+                                        new.url.substringAfterLast('/'),
+                                64 shl 20,
+                            )
+                        if (new.matches(apk)) {
+                            file.writeBytes(apk)
+                            new.version
+                        } else null
+                    }
+                        .getOrNull()
+                }
+            busy = false
+        }
+    }
+
+    private fun get(url: String, most: Int): ByteArray {
+        val c =
+            URL(url).openConnection().apply {
+                connectTimeout = 10_000
+                readTimeout = 20_000
+                useCaches = false
+            }
+        try {
+            if (c is HttpURLConnection) check(c.responseCode == 200)
+            return c.getInputStream().use { from ->
+                val all = ByteArrayOutputStream()
+                val part = ByteArray(1 shl 14)
+                while (true) {
+                    val n = from.read(part)
+                    if (n < 0) break
+                    all.write(part, 0, n)
+                    check(all.size() <= most)
+                }
+                all.toByteArray()
+            }
+        } finally {
+            (c as? HttpURLConnection)?.disconnect()
+        }
+    }
+
+    /**
+     * Android wants to hear once that Shlorp may do this. After that, from Android 12 on, an app
+     * may update itself without a question. Shlorp closes, and is the new one when it opens again.
+     */
+    fun install() {
+        if (!app.packageManager.canRequestPackageInstalls()) {
+            asked = true // the way back goes on by itself: check()
+            app.model.say("Allow this once, and Shlorp can update itself")
+            return app.startActivity(
+                Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + app.packageName),
+                    )
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+        val installer = app.packageManager.packageInstaller
+        app.scope.launch {
+            runCatching {
+                withContext(IO) {
+                    val how =
+                        PackageInstaller.SessionParams(
+                                PackageInstaller.SessionParams.MODE_FULL_INSTALL,
+                            )
+                            .apply {
+                                setAppPackageName(app.packageName)
+                                if (Build.VERSION.SDK_INT >= 31)
+                                    setRequireUserAction(
+                                        PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
+                                    )
+                            }
+                    installer.openSession(installer.createSession(how)).use { s ->
+                        s.openWrite("app", 0, file.length()).use { out ->
+                            file.inputStream().use { it.copyTo(out) }
+                            s.fsync(out)
+                        }
+                        val flags =
+                            PendingIntent.FLAG_UPDATE_CURRENT or
+                                if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                        s.commit(
+                            PendingIntent.getBroadcast(
+                                    app,
+                                    0,
+                                    Intent(app, Installed::class.java),
+                                    flags,
+                                )
+                                .intentSender,
+                        )
+                    }
+                }
+            }
+                .onFailure { failed() }
+        }
+    }
+
+    fun failed() {
+        ready = null
+        file.delete()
+        app.model.say("The update did not work. Shlorp tries again later.")
+    }
+}
+
+/** What Android says about the update. When it worked, this app is already gone. */
+class Installed : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, 0)) {
+            PackageInstaller.STATUS_SUCCESS -> {}
+            PackageInstaller.STATUS_PENDING_USER_ACTION ->
+                @Suppress("DEPRECATION")
+                i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let {
+                    c.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            PackageInstaller.STATUS_FAILURE_ABORTED -> {} // you said no: the row stays
+            else -> c.model.updater.failed()
+        }
+    }
+}

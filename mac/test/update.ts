@@ -1,0 +1,111 @@
+// The whole update: an old app finds a signed list, fetches the new app, swaps itself and starts
+// again. Its own key and its own little website. About 15 s.
+// Run: mac/build.sh debug && bun mac/test/update.ts
+// PLACE=/Applications/shlorp-test tries it where macOS guards the apps.
+import { constants, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'fs'
+import {
+  damaged,
+  mac,
+  macApp,
+  newFolder,
+  ok,
+  poll,
+  run,
+  serveUpdate,
+  shotsIn,
+  sleep,
+  test,
+  updates,
+} from '../../test/kit'
+
+const temp = newFolder()
+const data = temp + '/data'
+const place = process.env.PLACE ?? temp + '/apps'
+const installed = place + '/Shlorp.app'
+mkdirSync(data)
+mkdirSync(place)
+run('ditto', macApp, installed)
+
+const newApp = makeNewApp()
+const { key, list } = updates('mac', 'zip')
+const site = serveUpdate(list(newApp), damaged(newApp))
+const app = mac(
+  'Old Mac',
+  {
+    SHLORP_TEST: data,
+    SHLORP_UPDATES: `http://127.0.0.1:${site.port}/latest.txt`,
+    SHLORP_KEY: key,
+    // How the test hears the new app, which the old one starts: it reads and writes these files.
+    SHLORP_OPEN: [
+      ...['-n', '--env', `SHLORP_TEST=${data}`, '--env', 'SHLORP_NAME=New Mac'],
+      ...['--stdin', temp + '/in', '--stdout', temp + '/out'],
+    ].join('|'),
+  },
+  installed,
+)
+
+function makeNewApp() {
+  const copy = temp + '/new/Shlorp.app'
+  const plist = copy + '/Contents/Info.plist'
+  run('ditto', macApp, copy)
+  run('plutil', '-replace', 'CFBundleVersion', '-string', '99', plist)
+  run('plutil', '-replace', 'CFBundleShortVersionString', '-string', '9.9', plist)
+  run('codesign', '--force', '-s', '-', copy)
+  run('ditto', '-c', '-k', '--keepParent', copy, temp + '/Shlorp.zip')
+  return readFileSync(temp + '/Shlorp.zip')
+}
+const build = () =>
+  run('plutil', '-extract', 'CFBundleVersion', 'raw', installed + '/Contents/Info.plist')
+const output = () => readFileSync(temp + '/out', 'utf8')
+
+await test(
+  async () => {
+    await sleep(1500)
+    ok('a changed file is refused', /update -/.test(await app.say()))
+    await app.quit()
+    ok('and the app is the old one', build() !== '99')
+
+    site.served.file = newApp
+    site.served.list = list(newApp).replace(/^../, '00')
+    app.start()
+    await sleep(1000)
+    ok('a wrong signature is refused', /update -/.test(await app.say()))
+    await app.quit()
+
+    site.served.list = list(newApp)
+    run('mkfifo', temp + '/in')
+    writeFileSync(temp + '/out', '')
+    app.start()
+    await app.until(/update 9\.9/, 'the new version is ready')
+    await app.say('close')
+    await app.say('open')
+    await sleep(500)
+    await app.shot(shotsIn(import.meta.dir) + '/40-update.png')
+    app.tell('install')
+    const clicked = Date.now()
+    await app.exited()
+    ok('the new app is in place', build() === '99', build())
+    const input = openSync(temp + '/in', constants.O_RDWR)
+    await sleep(300)
+    writeSync(input, 'state\n')
+    const state = await poll(async () => output(), /state \|/, 5000)
+    ok('and runs again by itself', state.includes('state |'), state)
+    console.log('     back after', Date.now() - clicked, 'ms')
+    run('codesign', '-v', installed)
+    Bun.spawnSync(['pkill', '-f', installed])
+    await sleep(300)
+
+    rmSync(installed, { recursive: true })
+    run('ditto', macApp, installed)
+    app.start()
+    await app.until(/update 9\.9/, 'ready again')
+    await app.quit()
+    ok('never clicked: quitting puts it in place', build() === '99')
+  },
+  () => {
+    app.kill()
+    Bun.spawnSync(['pkill', '-f', installed])
+    site.stop()
+    rmSync(place, { recursive: true, force: true })
+  },
+)

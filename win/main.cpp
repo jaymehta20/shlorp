@@ -1,0 +1,241 @@
+// Where it starts, and what Windows tells us.
+#include "app.h"
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <windowsx.h>
+
+HWND window;
+
+static void stopEverything() {
+  app->swap();  // who never clicks Restart gets the update the next time
+  app->link.stop();
+  goodbye();
+}
+
+static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+  static UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
+  if (!app) return DefWindowProcW(w, m, wp, lp);
+  if (m == taskbar) {
+    tray(NIM_ADD);
+    return 0;
+  }
+  switch (m) {
+    case WM_DO: {
+      std::unique_ptr<Do> d((Do *)lp);
+      if (*d) (*d)();
+      return 0;
+    }
+    case WM_NET:
+      ready(Sock(wp));
+      return 0;
+    case WM_TIMER:
+      runTimers();
+      if (app->dirty && app->face != Face::idle) app->frame();
+      return 0;
+    case WM_TRAY:
+      if (LOWORD(lp) == NIN_SELECT || LOWORD(lp) == NIN_KEYSELECT) app->trayClicked();
+      if (LOWORD(lp) == WM_CONTEXTMENU) app->menu();
+      return 0;
+    case WM_OPEN:
+      app->openUp(true);
+      return 0;
+    case WM_LEAVE:
+      DestroyWindow(w);
+      return 0;
+    case WM_HOTKEY:
+      app->toggle();
+      return 0;
+    case WM_CLIPBOARDUPDATE:
+      app->board.changed();
+      return 0;
+    case WM_RENDERFORMAT:
+      app->board.render(UINT(wp));
+      return 0;
+    case WM_RENDERALLFORMATS:
+      app->board.renderAll();
+      return 0;
+    case WM_ACTIVATE:
+      if (LOWORD(wp) == WA_INACTIVE && app->face == Face::list && !app->inMenu) {
+        app->lostFocus = steadyMs();
+        app->before = nullptr;
+        app->close();
+      }
+      return 0;
+    case WM_MOUSEACTIVATE:
+      return app->face == Face::list ? MA_ACTIVATE : MA_NOACTIVATE;
+    case WM_MOUSEMOVE:
+      app->mouseMoved(lp);
+      return 0;
+    case WM_MOUSELEAVE:
+      if (app->over >= 0) {
+        app->over = -1;
+        app->dirty = true;
+      }
+      return 0;
+    case WM_LBUTTONDOWN:
+      app->over = app->pressed = app->hitAt(lp);
+      app->dirty = true;
+      SetCapture(w);
+      return 0;
+    case WM_LBUTTONUP:
+      app->mouseUp(lp);
+      return 0;
+    case WM_RBUTTONUP:
+      if (app->face == Face::list) app->rowMenu(lp);
+      return 0;
+    case WM_MOUSEWHEEL:
+      app->scroll -= float(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA * 88;
+      app->dirty = true;
+      return 0;
+    case WM_KEYDOWN:
+      if (app->key(wp)) return 0;
+      break;
+    case WM_CHAR:
+      if (GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_MENU) < 0) app->typed(wchar_t(wp));
+      return 0;
+    case WM_SETTINGCHANGE:
+      if (lp && !lstrcmpW((const wchar_t *)lp, L"ImmersiveColorSet")) tray(NIM_MODIFY);
+      return 0;
+    case WM_DPICHANGED:
+      // also comes when our own window opens on a screen with another scale
+      if (LOWORD(wp) == UINT(app->canvas.scale * 96 + 0.5f)) return 0;
+      [[fallthrough]];
+    case WM_DISPLAYCHANGE:
+      if (app->face == Face::news || app->face == Face::list) app->close(false);
+      return 0;
+    case WM_POWERBROADCAST:
+      if (wp == PBT_APMRESUMEAUTOMATIC) {
+        app->browseAgain();
+        app->link.check();
+      }
+      return TRUE;
+    case WM_GETOBJECT:
+      return describeWindow(wp, lp);
+    case WM_QUERYENDSESSION:
+      return TRUE;
+    case WM_ENDSESSION:
+      if (wp) stopEverything();
+      return 0;
+    case WM_CLOSE:
+      return 0;
+    case WM_DESTROY:
+      tray(NIM_DELETE);
+      stopEverything();
+      Sleep(100);  // the goodbye has to leave first
+      PostQuitMessage(0);
+      return 0;
+  }
+  return DefWindowProcW(w, m, wp, lp);
+}
+
+/// Another Shlorp is already running: ask that one to show itself.
+static bool handOver(bool quiet) {
+  CreateMutexW(nullptr, FALSE, L"Local\\Shlorp");
+  if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
+  HWND other = nullptr;
+  for (int i = 0; i < 40 && !(other = FindWindowW(L"Shlorp", nullptr)); i++)
+    Sleep(50);
+  if (!other) return false;
+  if (!quiet) {
+    DWORD p;
+    GetWindowThreadProcessId(other, &p);
+    AllowSetForegroundWindow(p);
+    PostMessageW(other, WM_OPEN, 0, 0);
+  }
+  return true;
+}
+
+static void makeWindow(HINSTANCE me) {
+  WNDCLASSW c{};
+  c.lpfnWndProc = proc;
+  c.hInstance = me;
+  c.lpszClassName = L"Shlorp";
+  c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  c.hIcon = LoadIconW(me, MAKEINTRESOURCEW(1));
+  RegisterClassW(&c);
+  window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"Shlorp", L"Shlorp",
+                           WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, me, nullptr);
+}
+
+static Bytes computerName() {
+  wchar_t name[256] = L"PC";
+  DWORD n = 256;
+#ifdef DEBUG
+  if (GetEnvironmentVariableW(L"SHLORP_NAME", name, n)) return narrow(name);
+#endif
+  GetComputerNameExW(ComputerNamePhysicalDnsHostname, name, &n);
+  return narrow(name);
+}
+
+static void everyTenMinutes() {  // rarely: every ping wakes the phone
+  after(600'000, [] {
+    app->link.check();
+    app->checkForUpdate();
+    everyTenMinutes();
+  });
+}
+
+/// Draws while something moves, and sleeps until there is something to do.
+static int loop() {
+  while (true) {
+    MSG m;
+    while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+      if (m.message == WM_QUIT) return 0;
+      TranslateMessage(&m);
+      DispatchMessageW(&m);
+    }
+    int64_t next = runTimers();
+    if (app->face != Face::idle || app->moving) {
+      if (app->dirty || app->moving) app->frame();
+      if (app->moving) {
+        if (FAILED(DwmFlush())) Sleep(8);
+        continue;
+      }
+    }
+    MsgWaitForMultipleObjectsEx(0, nullptr, next < 0 ? INFINITE : DWORD(next), QS_ALLINPUT,
+                                MWMO_INPUTAVAILABLE);
+  }
+}
+
+int WINAPI wWinMain(HINSTANCE me, HINSTANCE, PWSTR line, int) {
+  Wide args = line;
+  auto has = [&](const wchar_t *word) { return args.find(word) != Wide::npos; };
+  bool quiet = has(L"--quiet"), updated = has(L"--updated"), testing = false;
+#ifdef DEBUG
+  testing = GetEnvironmentVariableW(L"SHLORP_TEST", nullptr, 0) > 0;
+#endif
+  if (CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED) < 0) return 1;
+  if (has(L"--uninstall")) return uninstall();
+  if (!testing && !isInstalled()) return moveIn() ? 0 : 1;
+  if (updated) quitOther();
+  if (!testing) {
+    if (handOver(quiet)) return 0;
+    tidyAfterUpdate();
+  }
+
+  WSADATA ws;
+  WSAStartup(0x202, &ws);
+  makeWindow(me);
+  static App it(load(), computerName());
+  app = &it;
+  tray(NIM_ADD);
+  if (!testing && !RegisterHotKey(window, 1, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 'V'))
+    RegisterHotKey(window, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V');
+  app->board.start();
+  app->browseAgain();
+  app->link.start();
+  everyTenMinutes();
+  if (!testing || GetEnvironmentVariableW(L"SHLORP_UPDATES", nullptr, 0))
+    after(testing ? 0 : 15'000, [] { app->checkForUpdate(); });
+
+  if (app->link.circle.devices.empty())
+    app->link.startPairing();
+  else if (updated)
+    app->tell("Shlorp " SHLORP_VERSION, "Up to date");
+  else if (!testing && !quiet)
+    app->openUp(true);
+#ifdef DEBUG
+  if (testing) remoteControl();
+#endif
+  return loop();
+}

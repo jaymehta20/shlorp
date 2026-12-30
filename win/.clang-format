@@ -1,0 +1,11 @@
+BasedOnStyle: Google
+ColumnLimit: 100
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Empty
+AllowShortLambdasOnASingleLine: All
+SortIncludes: Never
+DerivePointerAlignment: false
+PointerAlignment: Right
+InsertBraces: false

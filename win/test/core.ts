@@ -1,0 +1,199 @@
+// The connection code of the Windows app against the real Mac app, and against itself. About 40 s.
+// Run: mac/build.sh debug && bun win/test/core.ts photo.jpg
+import { readFileSync } from 'fs'
+import {
+  type App,
+  mac,
+  newFolder,
+  ok,
+  run,
+  service,
+  sha256,
+  sleep,
+  start,
+  test,
+} from '../../test/kit'
+import { guesses, idlers, network } from '../../test/network'
+import { buildPeer } from './peer'
+
+const photo = process.argv[2]
+const peer = await buildPeer()
+ok('its own small tests', run(peer).includes('self test ok'))
+
+const macbook = mac('Mac')
+const pc = start('PC', [peer, 'PC', newFolder()])
+const studio = start('Studio', [peer, 'Studio', newFolder()])
+const [aMac, aPc] = [1, 2]
+
+/** Puts a PC on Bonjour, where the Mac looks. */
+const announced: Bun.Subprocess[] = []
+async function announce(x: App) {
+  const { id, port } = await x.about()
+  const command = ['dns-sd', '-R', x.name, service, 'local', port, 'v=2', 'id=' + id, 'k=2']
+  announced.push(Bun.spawn(command, { stdout: 'ignore', stderr: 'ignore' }))
+}
+/** The PCs do not look on Bonjour here, so the test tells `x` where `y` is. */
+async function meet(x: App, y: App, kind: number) {
+  const { id, port } = await y.about()
+  await x.say(`meet ${id} ${port} ${kind} ${y.name}`)
+}
+async function pair(x: App, y: App) {
+  await x.until(new RegExp(`found \\[[^\\]]*"${y.name}"`), `${x.name} finds ${y.name}`)
+  await x.say('tap ' + y.name)
+  const codeIn = /(?:code\("|pairing 3 )(\d{6})/
+  const state = await x.until(codeIn, 'a code on ' + x.name)
+  ok('the same code on ' + y.name, (await y.say()).includes(state.match(codeIn)![1]))
+  await y.say('yes')
+  await x.say('yes')
+}
+
+async function pcAndMac() {
+  await Promise.all([announce(pc), announce(studio)])
+  await meet(pc, macbook, aMac)
+  await pc.say('pair')
+  await pair(macbook, pc)
+  await pc.until(/devices \["Mac" \]/, 'the PC knows the Mac')
+  await macbook.until(/devices \["PC"\]/, 'and the Mac knows the PC')
+  await macbook.say('copy From the Mac')
+  await pc.until(/board From the Mac/, 'a copy reaches the PC')
+  await pc.say('copy नमस्ते from the PC')
+  await macbook.until(/board नमस्ते from the PC/, 'and back, in any script')
+  await pc.say('copyimage ' + photo)
+  await macbook.until(/rows \["Photo"/, 'a photo reaches the Mac')
+}
+
+async function threeDevices() {
+  await meet(pc, studio, aPc)
+  await studio.say('pair')
+  await pc.say('pair')
+  await pair(pc, studio)
+  await studio.until(/devices \[(?=[^\]]*"PC")(?=[^\]]*"Mac")/, 'Studio is connected to both')
+  await macbook.until(/devices \[(?=[^\]]*"PC")(?=[^\]]*"Studio")/, 'and the Mac knows Studio')
+  await studio.say('copyimage ' + photo)
+  const sum = sha256(readFileSync(photo)).slice(0, 12)
+  await pc.until(new RegExp('board image ' + sum), 'a photo from PC to PC, byte for byte')
+  await macbook.say('copy To everyone')
+  await pc.until(/board To everyone/, 'one copy to the PC')
+  await studio.until(/board To everyone/, 'and to Studio')
+}
+
+async function awayAndBack() {
+  await studio.quit()
+  await macbook.until(/Studio away/, 'the Mac sees Studio leave')
+  await pc.until(/Studio away/, 'the PC too')
+  await pc.say('copy While you slept')
+  await pc.until(/waiting 1/, 'it waits')
+  await macbook.say('copy Newer')
+  await pc.until(/board Newer/, 'a newer one')
+  studio.start()
+  await studio.until(/board Newer/, 'Studio is back, with the newest on its clipboard', 15000)
+  await studio.until(/rows \["Newer" "While you slept"/, 'and both in order', 12000)
+}
+
+async function onlySome() {
+  await pc.say('mute Mac')
+  await pc.say('copy Not for the Mac')
+  await studio.until(/board Not for the Mac/, 'switched off for the Mac')
+  ok('the Mac does not get it', !/Not for/.test(await macbook.say()))
+  await pc.say('sendto Mac')
+  await macbook.until(/board Not for the Mac/, 'sent there by hand')
+  await pc.say('mute Mac')
+  await macbook.say('remove Studio')
+  await pc.until(/devices \["Mac" \]/, 'removed on the PC too')
+  await studio.until(/devices \[\]/, 'Studio starts clean')
+  await pc.say('remove Mac')
+  await macbook.until(/devices \[\]/, 'the PC can remove the Mac')
+}
+
+/** Two PCs of their own, with a network between them that the test can spoil. */
+const left = start('Left', [peer, 'Left', newFolder()])
+const right = start('Right', [peer, 'Right', newFolder()])
+let networks: Awaited<ReturnType<typeof network>>[] = []
+async function introduce() {
+  const [toLeft, toRight] = networks
+  const [aboutLeft, aboutRight] = [await left.about(), await right.about()]
+  await left.say(`meet ${aboutRight.id} ${toRight.port} ${aPc} Right`)
+  await right.say(`meet ${aboutLeft.id} ${toLeft.port} ${aPc} Left`)
+  await right.say('pair')
+  await left.say('pair')
+  await pair(left, right)
+}
+const connected = (name: string) => new RegExp(`devices \\["${name}" \\]`)
+
+async function badNetwork() {
+  networks = [await network((await left.about()).port), await network((await right.about()).port)]
+  await introduce()
+  await left.until(connected('Right'), 'Left and Right')
+  const connections = () => networks[0].connections() + networks[1].connections()
+  const before = connections()
+  for (const n of networks) n.slow(250_000)
+  await left.say('copyimage ' + photo)
+  await sleep(1000)
+  await right.say('copy Meanwhile')
+  await right.until(/rows \["Meanwhile" "Photo"/, 'a slow photo and a copy the other way', 25000)
+  await left.until(/board Meanwhile/, 'both arrive')
+  ok('without connecting again', connections() === before, connections() - before)
+  for (const n of networks) n.slow(Infinity)
+
+  // whoever has to call depends on the ids, so both of them get their turn
+  for (const [x, y] of [
+    [left, right],
+    [right, left],
+  ]) {
+    for (const n of networks) n.cut()
+    await x.kill(9)
+    x.start()
+    await x.until(connected(y.name), `${x.name} is back, ${y.name} noticed nothing`, 9000)
+  }
+}
+
+async function bothRemoved() {
+  await right.quit()
+  await left.until(/Right away/, 'Right leaves')
+  await left.say('remove Right')
+  await left.quit()
+  right.start()
+  await right.say('remove Left')
+  left.start()
+  await introduce()
+  const clean = /pairing 1 .*devices \[\]/
+  await left.until(clean, 'they removed each other: Left starts clean')
+  await right.until(clean, 'and Right too')
+  await introduce()
+  await left.until(connected('Right'), 'and then they can pair again')
+}
+
+async function strangers() {
+  const { port } = await left.about()
+  const stop = idlers(port)
+  await right.quit()
+  right.start()
+  await right.until(connected('Left'), 'idle strangers keep nobody out')
+  stop()
+  await left.say('pair')
+  const tries = await guesses(port)
+  ok('a stranger gets five tries at the number', tries === 5, tries)
+  await left.until(/pairing 1/, 'and you can still add a device')
+}
+
+await test(
+  async () => {
+    const friendly = async () => {
+      await pcAndMac()
+      await threeDevices()
+      await awayAndBack()
+      await onlySome()
+    }
+    const unfriendly = async () => {
+      await badNetwork()
+      await bothRemoved()
+      await strangers()
+    }
+    await Promise.all([friendly(), unfriendly()])
+  },
+  () => {
+    for (const app of [macbook, pc, studio, left, right]) app.kill()
+    for (const service of announced) service.kill()
+    for (const n of networks) n.stop()
+  },
+)

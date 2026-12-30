@@ -1,0 +1,220 @@
+// The trial app on a phone or an emulator, against the real Mac app over the network. 1 to 2 min.
+// Run: android/gradlew -p android assembleTrial && mac/build.sh debug &&
+// [SERIAL=emulator-5554] bun android/test/drive.ts [photo.jpg]. Pictures go to shots/.
+import { mac, ok, shotsIn, sleep, test } from '../../test/kit'
+import { adb, anyDevice, packageName, phone } from './phone'
+
+const photo = process.argv[2]
+const photoThere = '/data/local/tmp/shlorp-trial.jpg'
+const shots = shotsIn(import.meta.dir)
+const device = phone(anyDevice())
+if (device.isInUse()) {
+  console.log('someone is using the phone, try again later')
+  process.exit(2)
+}
+const macbook = mac('MacBook')
+
+const megabytes = (kind: string, report: string) =>
+  Math.round(Number(report.match(new RegExp(kind + ':\\s+(\\d+)'))?.[1] ?? 0) / 1024)
+function memory() {
+  const report = device.shell('dumpsys meminfo ' + packageName)
+  const kinds = ['Java Heap', 'Native Heap', 'Graphics', 'TOTAL PSS']
+  const words = kinds.map((kind) => `${kind} ${megabytes(kind, report)}`).join(', ') + ' MB'
+  return { words, total: megabytes('TOTAL PSS', report) }
+}
+
+/** How much of the big card is not paper, in percent: an empty card is a bug we once had. */
+function inkOnCard(shot: string) {
+  const card = 'crop=iw*0.8:ih*0.24:iw*0.1:ih*0.15,scale=200:-1'
+  const output = ['-f', 'rawvideo', '-pix_fmt', 'gray', '-']
+  const { stdout } = Bun.spawnSync([
+    ...['ffmpeg', '-v', 'error', '-i', `${shots}/${shot}.png`, '-vf', card],
+    ...output,
+  ])
+  const pixels = [...stdout].sort((a, b) => a - b)
+  const paper = pixels[pixels.length >> 1]
+  return (pixels.filter((p) => Math.abs(p - paper) > 60).length / pixels.length) * 100
+}
+
+async function pairing() {
+  await device.install()
+  await sleep(900)
+  const { id, port } = await macbook.about()
+  await macbook.say('icon')
+  await device.say()
+  await sleep(1200)
+  await device.shot('01-looking')
+  await device.say(`pair ${id} ${device.thisMac()} ${port}`)
+  await sleep(800)
+  await device.shot('02-asking')
+  await macbook.say('connect')
+  const state = await device.until(/Code\(/, 'a code on the phone', 8000)
+  const code = state.match(/code=(\d+)/)![1]
+  ok('the same code on the Mac', (await macbook.say()).includes(code), state)
+  await device.shot('03-code')
+  device.press('^Connect"|Connect')
+  await sleep(300)
+  await device.shot('04-agreed')
+  await macbook.say('yes')
+  await device.until(/devices \[MacBook\]/, 'paired and connected')
+  await sleep(400)
+  await device.shot('05-empty')
+}
+
+async function toTheMac() {
+  await device.say('light on')
+  await device.say('copy Order 40-2291')
+  await macbook.until(/board Order 40-2291/, 'a new copy goes by itself when Shlorp opens')
+  await sleep(1100)
+  await device.shot('06-on-mac')
+  await device.until(/shown null.*gone Order.*left 0/, 'and the card has left')
+  await device.say('look K7Q 2LM')
+  await sleep(500)
+  await device.shot('07-light')
+  ok('an old copy waits for you', !/K7Q/.test(await macbook.say()))
+  await device.say('light off')
+  device.press('Send to MacBook')
+  await macbook.until(/board K7Q 2LM/, 'the button sends it')
+  await device.say('look https://github.com/emilkowalski/skills')
+  await sleep(400)
+  device.swipe(540, 700, 540, 350, 120)
+  await macbook.until(/board https:\/\/github/, 'a swipe up too')
+}
+
+async function fromTheMac() {
+  for (const text of [
+    'Oat milk, coriander, eggs, the good bread',
+    'npm run build && npm run preview',
+    '#2F6FED',
+    'नमस्ते, कल मिलते हैं 👋',
+    'Moved to 4:30, same room. Bring the charger please',
+  ]) {
+    await macbook.say('copy ' + text)
+    await sleep(450)
+  }
+  const inOrder = /(?=.*board Moved).*clips \[Moved.*नमस्ते.*#2F6FED.*npm.*Oat/
+  await device.until(inOrder, 'five copies, in order, the last one on the clipboard')
+  await sleep(700)
+  await device.shot('09-from-mac')
+  device.press('2F6FED')
+  await sleep(500)
+  await device.until(/board #2F6FED/, 'a tap on a row copies it')
+  await device.shot('10-colour')
+  device.press('npm run')
+  await sleep(500)
+  await device.shot('11-code')
+}
+
+async function photos(photo: string) {
+  adb(device.serial, 'push', photo, photoThere)
+  device.shell('chmod 644 ' + photoThere)
+  await device.say('image ' + photoThere)
+  await macbook.until(/board public\.(jpeg|png)/, 'a photo on the Mac', 10000)
+  await device.until(/gone Photo sent 1 left 0/, 'the phone knows it arrived')
+  await sleep(600)
+  await macbook.say('copyimage ' + photo)
+  await device.until(/shown Photo/, 'a photo from the Mac', 10000)
+  await sleep(800)
+  await device.shot('13-photo-back')
+}
+
+async function smoothness() {
+  device.shell(`dumpsys gfxinfo ${packageName} reset`)
+  for (let i = 0; i < 4; i++) {
+    await macbook.say('copy Smooth ' + i)
+    await sleep(700)
+  }
+  for (let i = 0; i < 4; i++) {
+    await device.say('copy Up ' + i)
+    await sleep(900)
+  }
+  const wanted = 'Total frames|Janky frames:|50th|90th|99th'
+  const report = device.shell(`dumpsys gfxinfo ${packageName} | grep -E "${wanted}"`)
+  console.log('     ' + report.trim().replace(/\n\s*/g, ', '))
+}
+
+async function fromOtherApps() {
+  const words = "-t text/plain --es android.intent.extra.PROCESS_TEXT 'From any app'"
+  const send = `${packageName}/app.shlorp.Send`
+  device.shell(`am start -a android.intent.action.PROCESS_TEXT -n ${send} ${words}`)
+  await macbook.until(/board From any app/, 'the text menu sends')
+  await device.say('board From the tile')
+  device.shell('input keyevent KEYCODE_HOME')
+  await sleep(500)
+  const tile = `${packageName}/app.shlorp.Tile`
+  device.shell('cmd statusbar add-tile ' + tile)
+  await sleep(1500)
+  device.shell('cmd statusbar click-tile ' + tile)
+  await macbook.until(/board From the tile/, 'the quick settings button sends')
+  device.shell(`cmd statusbar remove-tile ${tile}; cmd statusbar collapse`)
+}
+
+async function inTheBackground() {
+  await device.say()
+  console.log('     on the screen: ' + memory().words)
+  device.shell('input keyevent KEYCODE_HOME')
+  const left = Date.now()
+  const seconds = () => Math.round((Date.now() - left) / 1000)
+  const letGo = () => /Activities:\s+0/.test(device.shell('dumpsys meminfo ' + packageName))
+  await sleep(20000)
+  while (!letGo() && seconds() < 40) await sleep(500)
+  ok('lets go of its screen within half a minute', letGo() && seconds() <= 30, seconds() + ' s')
+  console.log(`     ${seconds()} s after leaving: ${memory().words}`)
+  if (photo) {
+    await macbook.say('copyimage ' + photo)
+    await sleep(1500)
+  }
+  await macbook.say('copy While you were away')
+  await sleep(2500)
+  let after = memory()
+  for (let i = 0; i < 10 && after.total >= 50; i++) {
+    await sleep(500) // Android tidies up when it has time for it
+    after = memory()
+  }
+  console.log('     after a photo and a text: ' + after.words)
+  ok('gives the memory of a photo back', after.total < 50, after.total)
+  await device.until(
+    /(?=.*devices \[MacBook\]).*shown While you were away.*clips \[While you were away/,
+    'received while closed',
+  )
+  await sleep(1200)
+  await device.shot('18-back')
+  const ink = inkOnCard('18-back')
+  ok('the big card is there again', ink > 1, ink + '%')
+  if (photo) {
+    device.press('Photo')
+    await sleep(900)
+    await device.until(/board Photo/, 'a photo from the history')
+  }
+}
+
+async function macLeaves() {
+  await macbook.quit()
+  await device.until(/MacBook away/, 'notices that the Mac is gone')
+  await device.say('copy Flight lands 18:20, terminal 2')
+  await sleep(900)
+  await device.until(/waiting 1/, 'a copy waits')
+  await device.shot('16-waiting')
+  await device.say('forget MacBook')
+  await sleep(400)
+  await device.until(/devices \[\]/, 'without devices it starts over')
+  await device.shot('17-setup')
+}
+
+await test(
+  async () => {
+    await pairing()
+    await toTheMac()
+    await fromTheMac()
+    if (photo) await photos(photo)
+    await smoothness()
+    await fromOtherApps()
+    await inTheBackground()
+    await macLeaves()
+  },
+  () => {
+    macbook.kill()
+    device.leave()
+    device.shell('rm -f ' + photoThere)
+  },
+)

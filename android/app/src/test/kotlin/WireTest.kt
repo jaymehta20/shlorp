@@ -1,0 +1,142 @@
+package app.shlorp
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.*
+import org.junit.Test
+
+class WireTest {
+    private fun b(n: Int, count: Int) = ByteArray(count) { n.toByte() }
+
+    /** The same numbers come out of Crypto.swift: CoreTests.testSameNumbersAsAndroid. */
+    @Test
+    fun sameNumbersAsTheMac() {
+        assertEquals(
+            "6443f94780f62200f7c136208eeba59324fd60e7bd2e278b65aa6b43107a76c8",
+            hkdf(b(1, 32), b(2, 32), "shlorp2 pair").hex(),
+        )
+        assertEquals("229202", pairingCode(b(1, 32), b(2, 32)))
+        assertEquals(
+            "0ad6441ee1d390a51f65b5dc0c4e5bfb0e508b9a292e",
+            Secure(b(1, 32), b(3, 32), b(2, 32)).seal(Kind.HELLO, "Pixel".toByteArray()).hex(),
+        )
+    }
+
+    @Test
+    fun bothSidesAgree() {
+        val a = Key()
+        val c = Key()
+        val s = a.shared(c.public)
+        assertArrayEquals(s, c.shared(a.public))
+        assertEquals(32, s.size)
+        val phone = Secure(s, b(3, 32), b(2, 32))
+        val computer = Secure(s, b(3, 32), b(2, 32), called = true)
+        repeat(3) {
+            val m = computer.open(phone.seal(Kind.CLIP, b(it, 100_000)))
+            assertEquals(Kind.CLIP, m.kind)
+            assertArrayEquals(b(it, 100_000), m.body)
+        }
+        assertThrows(Exception::class.java) {
+            computer.open(phone.seal(1, b(0, 4)).also { it[0]++ })
+        }
+        assertThrows(BadMessage::class.java) { a.shared(c.public.also { it[40]++ }) }
+    }
+
+    /** The same list as CoreTests.testUpdates on the Mac. */
+    @Test
+    fun updates() {
+        val folder = File(System.getProperty("user.dir")!!, "../../release")
+        val list = File(folder, "test.txt").readBytes()
+        val key = File(folder, "test.key").readText()
+        assertEquals("0.2", Update.newer(list, "android", 1, key)?.version)
+        assertNull(Update.newer(list, "android", 2, key))
+        assertNull(Update.newer(list, "windows", 1, key))
+        assertNull(Update.newer(list, "android", 1))
+        assertNull(Update.newer(list.copyOf().also { it[it.size - 5]++ }, "android", 1, key))
+        for (n in listOf(0, 1, 40, 128, 129, 140)) assertNull(
+            Update.newer(list.copyOf(n), "android", 1, key),
+        )
+    }
+
+    @Test
+    fun looks() {
+        fun look(s: String) = Clip.of(s).look
+        assertEquals(Clip.Look.Color, look("#2F6FED"))
+        assertEquals(Clip.Look.Link, look("github.com/x"))
+        assertEquals(Clip.Look.Code, look("npm run build && x"))
+        assertEquals(Clip.Look.Text, look("Order 40-2291"))
+        assertEquals(Clip.Look.Text, look("e.g. this/that"))
+        assertEquals("two lines", Clip.of("  two\n\tlines ").title)
+        assertEquals("a.b/c", Clip.of("https://www.a.b/c").title)
+        val c =
+            Clip.fromMessage(
+                Clip.of("hé 👋").message(at = System.currentTimeMillis() - 90_000),
+                File("x"),
+                "Mac",
+            )
+        assertEquals("hé 👋", c.text)
+        assertEquals("Mac", c.from)
+        assertEquals(90.0, (System.currentTimeMillis() - c.at) / 1000.0, .5)
+    }
+
+    @Test
+    fun pictures() {
+        val folder = Files.createTempDirectory("shlorp").toFile()
+        try {
+            val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + b(7, 300_000)
+            val sent = Clip.picture(jpg.inputStream(), folder)!!
+            assertEquals("jpg", sent.file!!.extension)
+            assertEquals(jpg.size, sent.size)
+            val got = Clip.fromMessage(sent.message(), File(folder, "other"), "Mac")
+            assertArrayEquals(jpg, got.file!!.readBytes())
+            assertEquals(sent.id, got.id)
+            assertTrue(got.same(sent))
+            assertFalse(got.same(Clip.picture(b(7, 9).inputStream(), folder)!!))
+            assertNull(
+                Clip.picture(
+                    object : java.io.InputStream() {
+                        override fun read() = 1
+
+                        override fun read(b: ByteArray) = b.size
+
+                        override fun read(b: ByteArray, o: Int, n: Int) = n
+                    },
+                    folder,
+                ),
+            )
+            assertEquals(
+                3,
+                folder.list()!!.size,
+            ) // two pictures and the other folder: nothing half saved stays
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun whoIsOurs() {
+        val a = Circle(port = 1234)
+        val b = Circle()
+        val c = Circle()
+        fun Circle.asDevice(name: String) =
+            Device(id.hex(), key.public, MAC, name, "192.168.1.9", 65000)
+        a.devices += listOf(b.asDevice("Büro"), c.asDevice("Studio"))
+        assertEquals(a.key.public.hex(), Key.load(a.key.save()).public.hex())
+        assertEquals(1234, Hello(a.hello("Pixel")).port)
+        b.merge(a.roster()).let {
+            assertFalse(it.me)
+            assertEquals(listOf("Studio"), it.new.map { d -> d.name })
+            assertEquals(65000, it.new[0].port)
+            assertEquals("192.168.1.9", it.new[0].host)
+        }
+        assertTrue(b.merge(a.roster()).new.isEmpty())
+        a.removed += c.id.hex()
+        a.devices.removeAt(1)
+        assertEquals("Studio", b.merge(a.roster()).gone.single().name)
+        assertTrue(b.devices.isEmpty())
+        b.merge(Circle().apply { devices += c.asDevice("Studio") }.roster())
+        assertTrue("removed wins for good", b.devices.isEmpty())
+        assertTrue(c.merge(a.roster()).me)
+        assertThrows(BadMessage::class.java) { b.merge(byteArrayOf(1, 2, 3)) }
+    }
+}

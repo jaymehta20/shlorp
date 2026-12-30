@@ -1,0 +1,69 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// one version for all three apps
+val (name, build) =
+    (System.getenv("SHLORP_VERSION") ?: rootDir.resolve("../VERSION").readText().trim()).split(" ")
+
+// Our own key, only on the Mac that makes the releases. Anywhere else the debug key does, for
+// trying things out.
+val keys = File(System.getProperty("user.home"), ".shlorp-release")
+
+android {
+    namespace = "app.shlorp"
+    compileSdk = 36
+    defaultConfig {
+        applicationId = "app.shlorp"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = build.toInt()
+        versionName = name
+        buildConfigField("boolean", "TRIAL", "false")
+    }
+    buildFeatures { buildConfig = true }
+    signingConfigs {
+        if (keys.resolve("android.jks").exists())
+            create("own") {
+                storeFile = keys.resolve("android.jks")
+                keyAlias = "shlorp"
+                storePassword = keys.resolve("password").readText()
+                keyPassword = storePassword
+            }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "small.pro")
+            signingConfig = signingConfigs.findByName("own") ?: signingConfigs.getByName("debug")
+        }
+        // The same code as release, next to the real app, driven by test/drive.ts. It never touches
+        // the phone's clipboard.
+        create("trial") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".trial"
+            buildConfigField("boolean", "TRIAL", "true")
+        }
+    }
+    androidResources { localeFilters += "en" } // the app is in English, so the libraries can be too
+    packaging {
+        resources.excludes +=
+            listOf(
+                "META-INF/**",
+                "kotlin/**",
+                "**/*.kotlin_builtins",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+            )
+    }
+    dependenciesInfo { includeInApk = false }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2026.02.00"))
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.activity:activity-compose:1.12.2")
+    testImplementation("junit:junit:4.13.2")
+}

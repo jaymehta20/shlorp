@@ -1,0 +1,167 @@
+# Notes
+
+How Shlorp works, and why it is the way it is. How the devices talk to each other is in
+[`PROTOCOL.md`](PROTOCOL.md).
+
+## The idea
+
+Copy on one device, paste on all the others. Fast, reliable, about 1 to 2 MB, easy to set up, and
+nothing to pay for, by anyone: there is no server.
+
+The camera hole of the phone and the notch of the Mac are two ends of one tube, and the husky
+carries things through it.
+
+- **Mac:** the notch is the whole app. It grows to say that something arrived, and grows further
+  into a list you can search. On a Mac without a notch the same shape hangs from the menu bar.
+- **Windows:** the same shape, from the top edge of the screen.
+- **Phone:** the big card is always what is on the clipboard. Its button sends it, and so does a
+  swipe up. A tap on a row puts that one on the clipboard, so it becomes the big card.
+- One history, the same everywhere.
+- On a computer the list is as tall as what is in it, up to seven copies.
+- Colour comes from the copies themselves. Green is only for the main button and good news.
+- Nothing animates that people do a hundred times a day: opening with the shortcut is instant.
+  Everything else springs or eases out, and stands still when the system asks for less motion.
+- One font, Google Sans Flex, and one icon set, Phosphor. Other scripts come from the system.
+
+## Decisions
+
+- **Native everywhere:** Swift on the Mac, Kotlin and Compose on Android, C++ on Windows. Three
+  small apps instead of one big framework.
+- **No server and no account.** Devices find each other with Bonjour and talk over TCP on the same
+  Wi-Fi. When one is away, copies wait for it.
+- **Pairing is comparing six digits** on two screens. No QR code, because two computers have no
+  camera to scan it with.
+- **A copy goes to all your devices.** Each device has a switch for that, and a single copy can go
+  to a single device. Add a new device to any one of yours and all the others know it. Removing
+  works the same way, and a removed device starts clean.
+- **From a computer everything is automatic. From a phone it takes one tap,** because Android does
+  not let apps read the clipboard in the background: the text menu, the share sheet, the quick
+  settings button, or opening the app. An Accessibility service could do it without the tap, but
+  some banking apps refuse to run next to one.
+- **Passwords are never sent.** Password managers mark them, and all three apps respect the mark.
+- **What comes in through Apple's Universal Clipboard stays on that Mac,** or two Macs would answer
+  each other forever. So a copy from an iPhone does not travel on to Android.
+- **A copy that waited while something newer was copied** goes in the history, not on the clipboard.
+- **The history is gone when the app quits.** It holds 100 copies or 128 MB, and one copy can be
+  64 MB.
+
+## Mac (`mac/`)
+
+- `Sources/Core` is keys, connections, pairing, the waiting line and the history. `Device.swift` is
+  who is yours, `Link.swift` the connections. `Sources/Shlorp` is the clipboard, the notch and the
+  views. `Sources/PhoneSide` and `fakephone` are a pretend phone for the tests.
+- The window server animates the shape (`Notch.swift`); what is in it is SwiftUI. Everything but
+  photo work runs on the main thread, which rules out races.
+- macOS asks before an app may read the clipboard, and again at every copy unless it is set to
+  Allow. So setup has a step for it, and Shlorp reads nothing before that.
+- macOS does not tell when something is copied. The app looks at a counter every 0.25 s, every
+  second when nobody has touched the Mac for a minute, and not at all while the screens sleep.
+- The settings menu opens on mouse **up**. On the way down it swallows the way up, and AppKit then
+  waits for that forever.
+- Photos over 256 KB sit in a mapped file that is deleted at once, so they cost no memory.
+- The husky in the menu bar is a template picture, so macOS makes it black or white.
+
+## Android (`android/`)
+
+- `Wire.kt` is keys and messages, `Device.kt` who is yours, `Link.kt` the connections, `Model.kt`
+  the history and the clipboard, `Hole.kt` the camera hole, `Look.kt` colours and cards, `Main.kt`
+  and `Parts.kt` the screens, `Send.kt` and `Tile.kt` sending from other apps, `App.kt` the service
+  that keeps it alive.
+- `targetSdk` is 36 on purpose: 37 needs a new permission for the local network.
+- Memory: photos are files in private storage, a big picture is only decoded while it is on the
+  screen, and the screen itself is closed 20 s after you leave.
+- Battery: it looks for devices for 20 s when you open it, and in the background at most 8 s in
+  10 minutes, or when it joins another network.
+
+## Windows (`win/`)
+
+- Plain Win32, and Direct2D in a layered window. No GPU, which would cost 40 MB, and no packages.
+- `core.cpp` is the Core of the Mac again. It has nothing of Windows in it, so it also builds on a
+  Mac, where the tests run it against the real Mac app.
+- The rest: `app` is what it does, `shape` how big it is and where, `view` what is in it, `input`
+  and `menu` the mouse and the keys, `voice` Narrator, `install` moving in and updating, `board` the
+  clipboard, `net` Bonjour and downloads, `draw`, `pictures`, `system` and `main`.
+- One exe that installs itself: opened from Downloads it moves to `%LOCALAPPDATA%\Programs\Shlorp`,
+  adds itself to the Start menu and to login, and can be removed in Settings.
+- The shortcut is Win Alt V, or Ctrl Alt V when that is taken.
+
+## Website (`site/`)
+
+- Vite, with React only for the parts that move. The words are plain HTML in `index.html`.
+- `kit/` has the parts we use of Stageshow, by Benji Taylor (MIT).
+- The page has a notch of its own that reacts when you copy something, and the list on it works.
+- `art/land.py` draws the landscapes. `release/window.py` uses the same one for the window of the
+  disk image, which has to look right with and without the bars at the bottom of Finder.
+
+## Updates (`release/`)
+
+- `release.py 0.2` raises `VERSION`, tests, builds and signs all three, and puts them in
+  `site/public`. `site/publish.sh` puts them online, and from then on everybody's app updates.
+- The keys are in `~/.shlorp-release`: `update.pem` signs the list of versions, `mac.*` is the
+  certificate for the Mac, `android.jks` the Android key. **Without them nobody can be updated any
+  more.**
+- `latest.txt` has a signature and a line for each platform. An app takes only what this key has
+  signed, only something newer, and only a file that is the same byte for byte.
+- Mac and Windows look 15 s after starting and every 6 hours, and fetch quietly. Who never clicks
+  Restart gets the update when the app quits. Android looks only when you open the app.
+- The certificates are our own. The Mac keeps its clipboard permission across updates that way, but
+  macOS and Windows say once that they do not know the maker. The website explains what to click.
+
+## Tests
+
+The apps are tested whole: a script starts the real app, tells it things through a door that only
+test builds have, and looks at the answer and at the screen. In those builds the app has its own
+folder and its own clipboard, never yours. The scripts share `test/kit.ts` and run with
+[Bun](https://bun.sh). `photo.jpg` can be any photo.
+
+| | |
+|---|---|
+| `cd mac && swift test` | The Core |
+| `bun mac/test/drive.ts photo.jpg` | Everything in the Mac app, with a pretend phone |
+| `bun mac/test/many.ts` | Three Macs that find each other |
+| `bun mac/test/update.ts` | An update, from the list to the new app |
+| `bun mac/test/speed.ts` | Opening time, memory, processor |
+| `android/gradlew -p android testDebugUnitTest` | The same numbers as on the Mac |
+| `bun android/test/drive.ts photo.jpg` | Everything in the Android app, with the real Mac app |
+| `bun android/test/many.ts emulator-5554 emulator-5556` | Two phones and two Macs |
+| `bun android/test/network.ts small.jpg` | Android on a bad network, and among strangers |
+| `bun android/test/update.ts` | An update on Android |
+| `bun win/test/core.ts photo.jpg` | The Windows Core on a Mac, with the real Mac app and on a bad network |
+| `bun win/test/again.ts` | 48 restarts, connected again every time |
+| `win/test/wine.sh`, then `bun win/test/drive.ts photo.jpg` | The Windows app in Wine |
+| `bun win/test/update.ts` | Moving in and updating, in Wine |
+| `cd site && node check.mjs` | The website, used like a visitor |
+
+- They need test builds: `mac/build.sh debug`, `win/build.sh debug` and
+  `android/gradlew -p android assembleTrial`.
+- Do not run the Mac and the Android `drive.ts` at the same time: they fight over the focus.
+- `SERIAL=emulator-5554` picks a device. An emulator is best started with `-read-only
+  -no-snapshot-save -no-window`, and fresh: Android is sometimes slow with the quick settings button
+  after the app was removed and installed again. On a real phone the test stops when somebody uses
+  it.
+- A picture has to come from the screen itself. When the app drew its own test pictures, the list
+  was once outside its window for a day and every test passed.
+- Wine cannot show Bonjour, soft shadows, Hindi letters, or a window that hangs over the edge of
+  the screen, such as the list next to the clock. A photo of 12 megapixels copied as a bitmap
+  crashes it. Those need a real PC.
+- On a Mac, Rosetta sometimes ends a program in Wine with "invalid gdt selector": the app then does
+  not answer. That is not ours, so run the test again.
+
+## Numbers
+
+Release builds, Apple silicon and a Pixel 7.
+
+| | Mac | Android |
+|---|---|---|
+| Size | 0.9 MB | 1.8 MB |
+| Opens in | 13 ms | 0.15 to 0.4 s, from nothing |
+| Memory at rest | 31 MB | 11 MB, or 35 after you have opened it |
+| Processor at rest | 0.01 s in 6 s | nothing until something happens |
+
+## Not done yet
+
+- Not tried on real devices: a day of use with several of them, phones other than the Pixel 7, a Mac
+  without a notch, and Windows on a real PC.
+- The keys of a device are in a file that only its user can read. With an Apple certificate they can
+  move to the Keychain, which now would ask again after every update.
+- The Mac app is for Apple silicon only.

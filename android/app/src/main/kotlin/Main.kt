@@ -1,0 +1,450 @@
+package app.shlorp
+
+import android.content.Intent
+import android.os.Bundle
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+class Main : ComponentActivity() {
+    override fun onCreate(saved: Bundle?) {
+        super.onCreate(saved)
+        enableEdgeToEdge()
+        if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        setContent {
+            CompositionLocalProvider(
+                Now provides
+                    if (isSystemInDarkTheme() && !(BuildConfig.TRIAL && Model.trialLight)) Dark
+                    else Light,
+            ) {
+                Root(model)
+            }
+        }
+        obey(intent)
+    }
+
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        obey(i)
+    }
+
+    /**
+     * Everything worth keeping is in the Model, and opening again takes 0.15 s. So a screen nobody
+     * sees is not kept.
+     */
+    private val leave = Runnable {
+        finish()
+        model.rest()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        window.decorView.removeCallbacks(leave)
+        model.link.visible = true
+        model.link.check()
+        model.updater.check()
+        Stay.start(this)
+    }
+
+    override fun onStop() {
+        model.link.visible = false
+        if (!isFinishing) window.decorView.postDelayed(leave, 20_000) else model.rest()
+        super.onStop()
+    }
+
+    /**
+     * Android takes its time to really destroy a hidden screen, and only then can its memory be
+     * given back.
+     */
+    override fun onDestroy() {
+        super.onDestroy()
+        if (!model.link.visible) model.rest()
+    }
+
+    override fun onWindowFocusChanged(has: Boolean) {
+        super.onWindowFocusChanged(has)
+        if (has && model.link.devices.isNotEmpty()) model.read()
+    }
+
+    /** test/drive.ts talks to the trial build. The real app has none of this. */
+    private fun obey(i: Intent) {
+        if (!BuildConfig.TRIAL) return
+        val say = i.getStringExtra("do") ?: return
+        val word = say.substringBefore(' ')
+        val rest = say.substringAfter(' ', "")
+        val m = model
+        when (word) {
+            "pair" ->
+                rest.split(' ').let { (id, host, port) ->
+                    m.link.pair(Found(id, "Trial Mac", MAC, host, port.toInt(), ""))
+                }
+            "add" -> m.link.startPairing()
+            // a phone behind an emulator cannot be reached where the others think it is
+            "at" ->
+                rest.split(' ').let { (id, host, port) ->
+                    m.link.devices
+                        .filter { it.id == id }
+                        .forEach {
+                            it.host = host
+                            it.port = port.toInt()
+                        }
+                    m.link.nudge()
+                }
+            "confirm" -> m.link.confirm()
+            "copy" -> m.copied(Clip.of(rest), true)
+            "look" -> m.copied(Clip.of(rest), false) // there already when Shlorp started
+            "board" -> Model.trialBoard = rest
+            "image" -> m.load(android.net.Uri.fromFile(java.io.File(rest))) { m.copied(it, true) }
+            "light" -> Model.trialLight = rest == "on"
+            "update" -> rest.split(' ').let { (url, key) -> m.updater.check(url, key) }
+            "install" -> m.updater.install()
+            "mute" ->
+                m.link.devices.filter { it.name == rest }.forEach { m.link.mute(it, !it.muted) }
+            "clear" -> m.clear()
+            "forget" -> m.link.devices.filter { it.name == rest }.forEach(m.link::forget)
+        }
+        Log.i(
+            "shlorp-trial",
+            listOf(
+                    word,
+                    m.link.pairing,
+                    "id ${m.link.me} port ${m.link.port}",
+                    "devices " +
+                        m.link.devices.map {
+                            it.name +
+                                (if (it.muted) " muted" else "") +
+                                if (it.near) "" else " away"
+                        },
+                    "shown ${m.shown?.clip?.title}",
+                    "gone ${m.gone?.title} sent ${m.gone?.sent?.size} left ${m.gone?.left?.size}",
+                    "clips ${m.clips.map { it.title }}",
+                    "waiting ${m.clips.count { it.left.isNotEmpty() }}",
+                    "files ${java.io.File(filesDir, "copies").list()?.size}",
+                    "board ${Model.trialBoard}",
+                    "version ${BuildConfig.VERSION_NAME} update ${m.updater.ready}",
+                    "found ${m.link.found.map { it.name }}",
+                )
+                .joinToString(" | "),
+        )
+    }
+}
+
+@Composable
+fun Root(m: Model) =
+    Box(Modifier.fillMaxSize().background(Now.current.surface), Alignment.TopCenter) {
+        if (m.link.devices.isEmpty() || m.link.pairing != Pairing.Off) Setup(m.link) else Home(m)
+    }
+
+// MARK: every day
+
+private const val PULL = -80 // dp: let go above this and it is sent
+
+@Composable
+private fun Home(m: Model) {
+    val c = Now.current
+    val here = LocalContext.current
+    val density = LocalDensity.current
+    val dp = density.density
+    val scope = rememberCoroutineScope()
+    val feel = LocalHapticFeedback.current
+    val hole = rememberHole()
+    var sheet by remember { mutableStateOf(false) }
+    var choose by remember { mutableStateOf<Clip?>(null) }
+    val all = m.link.devices
+    val targets = m.link.targets
+    var rest by remember { mutableStateOf(Rect.Zero) }
+    val high = (LocalConfiguration.current.screenHeightDp * .29f).coerceIn(170f, 264f).dp
+    val pad = with(density) { 24.dp.roundToPx() }
+
+    val shown = m.shown
+    val flight = remember(shown) { shown?.let { Flight(it.clip, show = 0f) } }
+    val leaving = remember { mutableStateListOf<Flight>() }
+    if (flight != null && rest.width > 0)
+        flight.card =
+            remember(flight, rest.size, c, flight.clip.big, flight.clip.thumb) {
+                paint(
+                    here,
+                    flight.clip,
+                    rest.width.roundToInt(),
+                    rest.height.roundToInt(),
+                    pad,
+                    dp,
+                    c,
+                )
+            }
+    /** The card leaves: into the camera hole, or it fades when nobody is near. */
+    fun take(f: Flight, swallow: Boolean, speed: Float = 0f, then: () -> Unit) {
+        leaving += f
+        then()
+        scope.launch {
+            if (swallow) {
+                f.y.animateTo(
+                    hole.y - rest.bottom - 2 * pad,
+                    bounce(.5f, 1f),
+                    minOf(speed, -520 * dp),
+                ) {
+                    if (rest.bottom + value + pad < hole.y) scope.launch { leaving -= f }
+                }
+                feel.performHapticFeedback(HapticFeedbackType.Confirm)
+            } else f.show.animateTo(0f, tween(150, easing = Out))
+            leaving -= f
+        }
+    }
+    LaunchedEffect(flight) { flight?.let { m.enlarge(it.clip) } }
+    LaunchedEffect(flight) {
+        if (flight == null) return@LaunchedEffect
+        snapshotFlow { rest.width }
+            .first {
+                it > 0
+            } // not a key: the first layouts change it, and that would cut the entrance short
+        if (shown!!.fell) { // out of the hole, onto the clipboard
+            flight.y.snapTo(hole.y - rest.bottom - pad)
+            flight.show.snapTo(1f)
+            flight.y.animateTo(0f, bounce(.5f, .76f), 900 * dp)
+        } else flight.show.animateTo(1f, tween(220, easing = Out))
+        if (shown.leaves) { // it is already on its way: show what happened
+            delay(160)
+            take(flight, flight.clip.sent.any { it.near }) { m.left(shown) }
+        }
+    }
+
+    LaunchedEffect(Unit) { m.read() } // right after pairing
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(8000)
+            if (m.link.visible) m.link.check()
+        }
+    } // "Connected" has to be true while you look at it
+
+    fun send(speed: Float = 0f, to: List<Device> = m.link.targets) {
+        val f = flight ?: return
+        if (to.isEmpty()) {
+            choose = f.clip
+            return
+        }
+        take(f, to.any { it.near }, speed) { m.send(f.clip, to) }
+    }
+
+    Column(Modifier.widthIn(max = 480.dp).statusBarsPadding().padding(horizontal = 16.dp)) {
+        Head(all) { sheet = true }
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().height(high + 66.dp)) {
+            Box(Modifier.fillMaxWidth().height(high).onPlaced { rest = it.boundsInRoot() })
+            if (flight != null && shown != null)
+                Column {
+                    val ready = flight.clip.from == null && !shown.leaves
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .height(high)
+                            .semantics {
+                                contentDescription = "On your clipboard: " + flight.clip.title
+                            }
+                            .then(
+                                if (!ready) Modifier
+                                else
+                                    Modifier.pointerInput(flight) {
+                                        var raw = 0f
+                                        val pace = VelocityTracker()
+                                        fun back(v: Float = 0f) = scope.launch {
+                                            flight.y.animateTo(0f, bounce(.36f, .82f), v)
+                                        }
+                                        detectVerticalDragGestures(
+                                            onDragStart = {
+                                                raw = flight.y.value
+                                                pace.resetTracking()
+                                            },
+                                            onDragEnd = {
+                                                val v = pace.calculateVelocity().y
+                                                if (raw < -8 * dp && raw + v * .18f < PULL * dp)
+                                                    send(v)
+                                                else back(v)
+                                            },
+                                            onDragCancel = { back() },
+                                            onVerticalDrag = { at, by ->
+                                                pace.addPosition(at.uptimeMillis, at.position)
+                                                val was = raw
+                                                raw += by
+                                                if ((was < PULL * dp) != (raw < PULL * dp))
+                                                    feel.performHapticFeedback(
+                                                        HapticFeedbackType.GestureThresholdActivate,
+                                                    )
+                                                scope.launch {
+                                                    flight.y.snapTo(
+                                                        if (raw > 0)
+                                                            20 * dp * (1 - exp(-raw / (90 * dp)))
+                                                        else raw,
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    },
+                            ),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    if (ready) {
+                        val pulled by
+                            remember(flight) { derivedStateOf { flight.y.value < PULL * dp } }
+                        val go = targets.isEmpty() || targets.any { it.near }
+                        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                Modifier.weight(1f)
+                                    .height(56.dp)
+                                    .press { send() }
+                                    .background(if (go) c.go else c.ink, CircleShape),
+                                Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
+                                Alignment.CenterVertically,
+                            ) {
+                                val on = if (go) c.onGo else c.surface
+                                Glyph(if (go) R.drawable.ic_up else R.drawable.ic_clock, on)
+                                Say(
+                                    if (!go) "Send when it’s back"
+                                    else if (pulled) "Let go to send"
+                                    else if (targets.isEmpty()) "Send to"
+                                    else if (all.size > 1 && targets.size == all.size) "Send to all"
+                                    else "Send to " + names(targets),
+                                    17,
+                                    Modifier.weight(1f, false),
+                                    color = on,
+                                    weight = 500,
+                                    lines = 1,
+                                )
+                            }
+                            if (all.size > 1)
+                                Box(
+                                    Modifier.size(56.dp)
+                                        .press("Choose devices") { choose = flight.clip }
+                                        .background(c.fill, CircleShape)
+                                        .semantics { contentDescription = "Choose devices" },
+                                    Alignment.Center,
+                                ) {
+                                    Glyph(R.drawable.ic_down, c.ink)
+                                }
+                        }
+                    } else if (!shown.leaves)
+                        Row(
+                            Modifier.fillMaxWidth().height(56.dp).semantics {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                            Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
+                            Alignment.CenterVertically,
+                        ) {
+                            Glyph(R.drawable.ic_check, c.go)
+                            Say(
+                                if (all.size > 1 && flight.clip.from != null)
+                                    "Ready to paste, from " + flight.clip.from
+                                else "Ready to paste",
+                                17,
+                                Modifier.weight(1f, false),
+                                color = c.go,
+                                weight = 500,
+                                lines = 1,
+                            )
+                        }
+                }
+            else
+                m.gone.let { g ->
+                    when {
+                        g == null ->
+                            Calm(
+                                "Copy something",
+                                "Then open Shlorp and it’s on " +
+                                    if (all.size == 1) all[0].name else "all your devices",
+                            )
+                        g.left.isEmpty() ->
+                            Calm(
+                                if (g.sent.size > 1 && g.sent.size == all.size)
+                                    "On all your devices"
+                                else "On " + names(g.sent),
+                                "Paste it anywhere",
+                            )
+                        g.left.any { it.near } ->
+                            Calm(
+                                "On its way",
+                                if (g.file != null) "Big photos take a moment" else "Almost there",
+                            )
+                        else ->
+                            Calm(
+                                "Waiting for " + names(g.left),
+                                if (g.left.size < g.sent.size) "The others have it already"
+                                else "It goes by itself when it’s back",
+                                asleep = true,
+                            )
+                    }
+                }
+        }
+        Spacer(Modifier.height(10.dp))
+        val now by
+            produceState(System.currentTimeMillis()) {
+                while (true) {
+                    delay(20_000)
+                    value = System.currentTimeMillis()
+                }
+            }
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding =
+                    PaddingValues(
+                        bottom =
+                            24.dp +
+                                WindowInsets.navigationBars
+                                    .asPaddingValues()
+                                    .calculateBottomPadding(),
+                    ),
+            ) {
+                m.updater.ready?.let { v -> item("update") { Fresh(v) { m.updater.install() } } }
+                items(m.clips.filter { it !== shown?.clip }, key = { it.id }) {
+                    Line(it, now, { choose = it }) { m.pick(it) }
+                }
+            }
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp).drawBehind {
+                    drawRect(Brush.verticalGradient(listOf(c.surface.copy(alpha = 0f), c.surface)))
+                },
+            )
+        }
+    }
+    Canvas(Modifier.fillMaxSize()) {
+        flight?.let { fly(it, rest, hole, tone(it.clip, c)) }
+        for (f in leaving) if (f !== flight) fly(f, rest, hole, tone(f.clip, c))
+    }
+    Box(Modifier.fillMaxSize()) { Devices(sheet, { sheet = false }, m) }
+    Box(Modifier.fillMaxSize()) {
+        Chooser(choose, { choose = null }, m) { clip, to ->
+            if (clip === m.shown?.clip) send(to = to) else m.sendRow(clip, to)
+        }
+    }
+}

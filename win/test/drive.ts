@@ -1,0 +1,159 @@
+// The real Windows app in Wine: two PCs, and the real Mac app. About 40 s.
+// Run: win/test/wine.sh once, then: win/build.sh debug && mac/build.sh debug &&
+// bun win/test/drive.ts photo.jpg (a small one). Pictures go to shots/.
+// Wine cannot show Bonjour, the real taskbar, soft shadows or Hindi letters: those need a real PC.
+import { copyFileSync, rmSync } from 'fs'
+import { type App, mac, ok, shotsIn, sleep, test } from '../../test/kit'
+import { shell, thisMac, windowsApp } from './wine'
+
+const photo = process.argv[2]
+const shots = shotsIn(import.meta.dir)
+copyFileSync(import.meta.dir + '/../build/debug/Shlorp.exe', shots + '/run.exe')
+copyFileSync(photo, shots + '/photo.jpg')
+const inWine = (file: string) => 'Z:/w/test/shots/' + file
+
+shell('pkill -f [r]un.exe; rm -rf /tmp/shl-*')
+const pcCalled = (name: string, display: number) => {
+  const [prefix, folder] = ['/tmp/wine-' + name, '/tmp/shl-' + name]
+  shell(`mkdir -p ${folder}; [ -d ${prefix} ] || cp -r /root/.wine ${prefix}`)
+  const env = { SHLORP_SERVICE: 'none', SHLORP_TEST: 'Z:' + folder }
+  return windowsApp(name, '/w/test/shots/run.exe', { prefix, display, env })
+}
+const pc = pcCalled('PC', 9)
+const studio = pcCalled('Studio', 8)
+const macbook = mac('Mac')
+const [aMac, aPc] = [1, 2]
+
+/** There is no Bonjour in Wine, so the test tells `x` where `y` is. */
+async function meet(x: App, y: App, kind: number, host = '127.0.0.1') {
+  const { id, port } = await y.about()
+  await x.say(`meet ${id} ${host} ${port} ${kind} ${y.name}`)
+}
+const shot = (name: string) => pc.shot(inWine(name + '.png'), 20)
+const code = (state: string) => state.match(/code (\d+)/)![1]
+
+async function pairing() {
+  await Promise.all([pc.about(), studio.about()])
+  await sleep(500)
+  await shot('1-start')
+  await meet(pc, studio, aPc)
+  await meet(pc, macbook, aMac, thisMac)
+  await pc.until(/looking.*found \["Mac" "Studio"/, 'the others are found')
+  await sleep(500)
+  await shot('2-found')
+  await pc.say('tap Studio')
+  const state = await pc.until(/code \d+/, 'a number')
+  ok('the same on both', (await studio.say()).includes(code(state)))
+  await sleep(500)
+  await shot('3-code')
+  await studio.say('yes')
+  await pc.say('click 1')
+  await pc.until(/news.*devices \["Studio" \]/, 'a click on Connect pairs them')
+  await sleep(500)
+  await shot('4-connected')
+}
+
+async function copies() {
+  await pc.say('copy नमस्ते, 14 Hill Road, second floor')
+  await studio.until(/board नमस्ते, 14 Hill Road/, 'a copy lands on the other clipboard')
+  await studio.shot(inWine('5-arrived.png'), 20)
+  await studio.say('copyimage ' + inWine('photo.jpg'))
+  await pc.until(/rows \["Photo".*board image/, 'a picture arrives and can be pasted')
+  await sleep(500)
+  await shot('6-photo')
+  await pc.say('secret hunter2')
+  await sleep(200)
+  await pc.say('local hunter2')
+  await sleep(200)
+  const here = await pc.say()
+  const there = await studio.say()
+  ok('passwords stay here', !/rows \[[^\]]*hunter2/.test(here) && !/hunter2/.test(there), here)
+  for (const text of [
+    '#2F6FED',
+    'npm run build',
+    'https://github.com/emilkowalski/skills',
+    'A much longer line that does not fit in the list and has to end in three dots somewhere',
+  ]) {
+    await pc.say('copy ' + text)
+    await sleep(150)
+  }
+  await sleep(3300)
+}
+
+async function list() {
+  const [arrowDown, enter, escape] = ['key 40', 'key 13', 'key 27']
+  await pc.say('open')
+  await pc.until(/list/, 'the list opens')
+  await sleep(500)
+  await shot('7-list')
+  await pc.say(arrowDown)
+  await pc.say(arrowDown)
+  await pc.until(/at 2/, 'arrow keys')
+  await pc.say('type hill')
+  await pc.until(/rows \["नमस्ते, 14 Hill Road, second floor" \]/, 'typing searches')
+  await pc.until(/tall 148 /, 'the list is as tall as what is in it')
+  await sleep(500)
+  await shot('8-search')
+  await pc.say(enter)
+  await pc.until(/idle.*board नमस्ते/, 'Enter copies and closes')
+  await pc.say('icon')
+  await pc.until(/list/, 'the list opens next to the clock')
+  await sleep(400)
+  await shot('9-icon')
+  await pc.say('update 0.2')
+  await sleep(100)
+  await shot('10-update')
+  await pc.say(escape)
+  await pc.until(/idle/, 'Esc closes')
+  await pc.say('speed')
+  console.log('     ' + pc.lines.findLast((line) => line.startsWith('speed open')))
+  await pc.say('close')
+}
+
+/** The keys that Windows makes have to work with the ones of the Mac. */
+async function withTheMac() {
+  await pc.say('pair')
+  await macbook.say('pair')
+  await meet(pc, macbook, aMac, thisMac)
+  await sleep(200)
+  await pc.say('tap Mac')
+  const state = await pc.until(/code \d+/, 'a number with the Mac')
+  ok('the same on the Mac', (await macbook.say()).includes(code(state)))
+  await macbook.say('yes')
+  await pc.say('yes')
+  await pc.until(/"Mac"/, 'Windows and Mac are paired')
+  await macbook.say('copy From the Mac')
+  await pc.until(/board From the Mac/, 'Mac to Windows')
+  await pc.say('copy From Windows')
+  await macbook.until(/board From Windows/, 'Windows to Mac')
+}
+
+async function awayAndBack() {
+  await studio.quit()
+  await pc.until(/Studio away/, 'Studio left')
+  await pc.say('copy While you slept')
+  await pc.until(/waiting 1/, 'it waits')
+  await pc.say('open')
+  await sleep(500)
+  await shot('11-waiting')
+  await pc.say('close')
+  studio.start()
+  await meet(pc, studio, aPc)
+  await meet(studio, pc, aPc)
+  await studio.until(/board While you slept/, 'and arrives when Studio is back', 20000)
+}
+
+await test(
+  async () => {
+    await pairing()
+    await copies()
+    await list()
+    await withTheMac()
+    await awayAndBack()
+  },
+  () => {
+    for (const app of [macbook, pc, studio]) app.kill()
+    shell('pkill -f [r]un.exe')
+    for (const file of ['run.exe', 'photo.jpg']) rmSync(`${shots}/${file}`, { force: true })
+  },
+)

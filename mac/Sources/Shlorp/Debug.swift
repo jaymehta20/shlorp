@@ -1,0 +1,172 @@
+#if DEBUG
+    import AppKit
+    import Core
+
+    /// Lets the test script drive the real app through stdin. Not in the released app.
+    extension App {
+        func remoteControl() {
+            Thread.detachNewThread {
+                while let line = readLine() {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { (NSApp.delegate as? App)?.obey(line) }
+                    }
+                }
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+        }
+
+        private func obey(_ line: String) {
+            let word = line.prefix { $0 != " " }
+            let rest = String(line.dropFirst(word.count + 1))
+            let board = NSPasteboard(name: .init(Saved.folder.lastPathComponent))
+            switch word {
+            case "open": model.openUp()
+            case "hotkey": model.toggle(animated: false)
+            case "speed":  // how long the main thread needs, from key press to a finished picture
+                var all: [Duration] = []
+                for _ in 0..<40 {
+                    model.close(animated: false)
+                    notch.window.displayIfNeeded()
+                    CATransaction.flush()
+                    all.append(
+                        ContinuousClock().measure {
+                            model.toggle(animated: false)
+                            notch.window.layoutIfNeeded()
+                            notch.window.displayIfNeeded()
+                            CATransaction.flush()
+                        })
+                }
+                all.sort()
+                print("speed open: middle \(all[20]), worst \(all[39])")
+            case "icon": model.iconClicked()
+            case "click":  // a real click on the menu bar icon: "click left", "click right"
+                guard let b = item.button, let w = b.window else { break }
+                for t in rest == "right"
+                    ? [NSEvent.EventType.rightMouseDown, .rightMouseUp]
+                    : [.leftMouseDown, .leftMouseUp]
+                {
+                    NSApp.postEvent(
+                        .mouseEvent(
+                            with: t,
+                            location: b.convert(
+                                NSPoint(x: b.bounds.midX, y: b.bounds.midY), to: nil),
+                            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                            windowNumber: w.windowNumber, context: nil, eventNumber: 0,
+                            clickCount: 1, pressure: 1)!, atStart: false)
+                }
+            case "rowmenu":  // a real right click on the first row: says what is in the menu
+                let w = notch.window
+                let y = w.frame.height - NotchView.head(CGSize(width: 0, height: 32)) - 70
+                nonisolated(unsafe) var watch: NSObjectProtocol?
+                watch = NotificationCenter.default.addObserver(
+                    forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
+                ) { n in
+                    nonisolated(unsafe) let n = n
+                    MainActor.assumeIsolated {
+                        guard let m = n.object as? NSMenu else { return }
+                        print("menu \(m.items.map(\.title)) key \(w.isKeyWindow)")
+                        fflush(stdout)
+                        let pick = m.items.firstIndex { $0.title == rest }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                            MainActor.assumeIsolated {  // once it is really open
+                                m.cancelTracking()
+                                if let pick { m.performActionForItem(at: pick) }
+                            }
+                        }
+                        NotificationCenter.default.removeObserver(watch!)
+                    }
+                }
+                for t in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+                    NSApp.postEvent(
+                        .mouseEvent(
+                            with: t, location: NSPoint(x: w.frame.width / 2, y: y),
+                            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                            windowNumber: w.windowNumber, context: nil, eventNumber: 0,
+                            clickCount: 1, pressure: 1)!, atStart: false)
+                }
+            case "menuoff":
+                print("menu open \(shownMenu != nil)")
+                shownMenu?.cancelTracking()
+            case "connect": model.addDevice()
+            case "reopen": _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+            case "iconshot":
+                let r = NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: 36, pixelsHigh: 36, bitsPerSample: 8,
+                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                    bytesPerRow: 0, bitsPerPixel: 0)!
+                r.size = NSSize(width: 18, height: 18)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: r)
+                item.button?.image?.draw(in: NSRect(x: 0, y: 0, width: 18, height: 18))
+                NSGraphicsContext.restoreGraphicsState()
+                try? r.representation(using: .png, properties: [:])?.write(
+                    to: URL(fileURLWithPath: rest))
+            case "close": model.close()
+            case "yes": model.link.confirm()
+            case "pair": model.link.startPairing()
+            case "tap": model.link.found.first { $0.name == rest }.map(model.link.pair)
+            case "sendto":
+                if let clip = model.rows.first {
+                    model.send(clip, to: model.link.devices.filter { $0.name == rest })
+                }
+            case "mute":
+                model.link.devices.filter { $0.name == rest }.forEach {
+                    model.link.mute($0, !$0.muted)
+                }
+            case "remove": model.link.devices.filter { $0.name == rest }.forEach(model.link.forget)
+            case "remote":
+                board.clearContents()
+                board.setString(rest, forType: .string)
+                board.setString("", forType: .init("com.apple.is-remote-clipboard"))
+            case "clear": model.clear()
+            case "install": model.installUpdate()
+            case "find": model.query = rest
+            case "copy":
+                board.clearContents()
+                board.setString(rest, forType: .string)
+            case "secret":
+                board.clearContents()
+                board.setString(rest, forType: .string)
+                board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+            case "copyimage":
+                board.clearContents()
+                board.setData(try! Data(contentsOf: URL(fileURLWithPath: rest)), forType: .tiff)
+            case "key":
+                let e = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: notch.window.windowNumber,
+                    context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                    keyCode: UInt16(rest)!)!
+                notch.window.sendEvent(e)
+            case "shot": print("solid \(notch.picture(to: rest))")
+            default: break
+            }
+            let f = notch.window.frame
+            let i = notch.icon() ?? .zero
+            let link = model.link
+            let devices = link.circle.devices.map {
+                $0.name + ($0.muted ? " muted" : "") + (link.isNear($0) ? "" : " away")
+            }
+            let selected = model.rows.firstIndex { $0.id == model.selected } ?? -1
+            let copied = board.string(forType: .string) ?? board.types?.first?.rawValue ?? "-"
+            let state = [
+                word,
+                "port \(link.port)",
+                "\(model.face)",
+                "id \(link.circle.me.id.hex)",
+                "found \(link.found.map(\.name))",
+                "devices \(devices)",
+                "rows \(model.rows.map(\.title))",
+                "at \(selected)",
+                "tall \(Int(model.listHeight))",
+                "waiting \(model.waiting.count)",
+                "update \(model.update ?? "-")",
+                "board \(copied)",
+                "window \(Int(f.width))x\(Int(f.height)) key \(notch.window.isKeyWindow)",
+                "middle \(Int(f.midX)) top \(Int(f.maxY)) icon \(Int(i.midX)) \(Int(i.minY))",
+            ]
+            print(state.joined(separator: " | "))
+            fflush(stdout)
+        }
+    }
+#endif

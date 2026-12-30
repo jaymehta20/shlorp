@@ -1,0 +1,505 @@
+import CryptoKit
+import Network
+import PhoneSide
+import XCTest
+
+@testable import Core
+
+@MainActor final class CoreTests: XCTestCase {
+    var link: Link!, clips: [Clip] = []
+    var here: NWEndpoint { .hostPort(host: "127.0.0.1", port: .init(rawValue: link.port)!) }
+
+    func start() async {
+        link = Link(Circle(), name: "Test Mac", service: nil)
+        link.arrived = { [unowned self] in clips.append($0) }
+        link.start()
+        await until("listening") { self.link.port != 0 }
+    }
+    func until(_ what: String, _ seconds: Double = 8, _ done: @escaping @MainActor () -> Bool) async
+    {
+        let end = Date.now + seconds
+        while !done() {
+            if .now > end { return XCTFail("timed out: \(what)") }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+    func paired(_ name: String = "Pixel 7") async throws -> Phone {
+        let p = Phone(name)
+        link.startPairing()
+        let (code, finish) = try await p.pair(here)
+        await until("code") { self.link.pairing == .code(code, agreed: false) }
+        link.confirm()
+        try await finish()
+        await until("saved") {
+            self.link.pairing == .off && self.link.devices.contains { $0.id == p.id }
+        }
+        return p
+    }
+    func online(_ p: Phone) async throws {
+        try await p.connect(here)
+        Task { await p.listen() }
+        await until("online") {
+            self.link.devices.contains { $0.id == p.id && self.link.isNear($0) }
+        }
+    }
+
+    func testPairSendBothWays() async throws {
+        await start()
+        let p = try await paired()
+        XCTAssertEqual(p.computer, "Test Mac")
+        try await online(p)
+        link.send(Clip(.text("hé 👋")))
+        await until("to phone") { p.got.first?.2 == Data("hé 👋".utf8) }
+        let photo = randomBytes(20 << 20)
+        try p.send(2, photo)
+        await until("20 MB photo to the computer") { self.clips.first?.body == .image(photo) }
+        link.send(Clip(.image(photo)))
+        await until("20 MB photo to the phone") { p.got.last?.2 == photo }
+        XCTAssertEqual(clips.first?.from, "Pixel 7")
+    }
+
+    func testWaitsWhileAwayAndKeepsOrder() async throws {
+        await start()
+        let p = try await paired()
+        let list = (1...5).map { Clip(.text("\($0)")) }
+        list.forEach { link.send($0) }
+        XCTAssertTrue(link.isWaiting(list[0]))
+        try await online(p)
+        await until("all five") { p.got.count == 5 }
+        XCTAssertEqual(
+            p.got.map { String(decoding: $0.2, as: UTF8.self) }, ["1", "2", "3", "4", "5"])
+        await until("none waiting") { !self.link.isWaiting(list[4]) }
+    }
+
+    func testLostAnswerSendsAgainAndNeverTwice() async throws {
+        await start()
+        let p = try await paired()
+        p.answers = false
+        try await online(p)
+        link.send(Clip(.text("once")))
+        await until("first try") { p.got.count == 1 }
+        await until("gives up on silence", 9) { !self.link.isNear(self.link.devices[0]) }
+        p.answers = true
+        try await online(p)
+        await until("second try") { p.got.count == 2 }
+        XCTAssertEqual(p.got[0].0, p.got[1].0)
+        let id = randomBytes(16)
+        try p.send(1, Data("twice".utf8), id: id)
+        try p.send(1, Data("twice".utf8), id: id)
+        await until("both answered") { p.acked.filter { $0 == id }.count == 2 }
+        XCTAssertEqual(clips.count, 1)
+    }
+
+    /// A photo takes longer than an answer may take, and the answer is behind it.
+    func testSlowPhotoAndACopyTheOtherWay() async throws {
+        await start()
+        let p = try await paired()
+        try await online(p)
+        p.answers = false
+        link.send(Clip(.image(Data())))  // nobody takes this, so it must not hold up the rest
+        link.send(Clip(.text("meanwhile")))
+        await until("on its way") { p.got.count == 1 }
+        link.check()
+        let photo = randomBytes(4 << 20)
+        try await p.sendSlowly(photo, over: .seconds(9))
+        try p.post(.ack, p.got[0].0)
+        await until("the photo") { self.clips.first?.body == .image(photo) }
+        XCTAssertTrue(link.isNear(link.devices[0]))
+    }
+
+    func testTwoPhones() async throws {
+        await start()
+        let a = try await paired("A")
+        let b = try await paired("B")
+        try await online(a)
+        try await online(b)
+        link.send(Clip(.text("all")))
+        await until("both") { a.got.count == 1 && b.got.count == 1 }
+        link.forget(link.devices[0])
+        XCTAssertEqual(link.devices.map(\.name), ["B"])
+        await until("the line is cut") { !a.listening }
+        do {
+            try await a.connect(here)
+            XCTFail("a forgotten phone got in")
+        } catch { XCTAssertEqual(error as? WireError, .refused) }
+    }
+
+    func testStrangersStayOut() async throws {
+        await start()
+        do {
+            _ = try await Phone("x").pair(here)
+            XCTFail("paired with the screen closed")
+        } catch { XCTAssertEqual(error as? WireError, .refused) }
+        let p = try await paired()
+        try await online(p)
+        // knows the id but not the secret: must not get in, and must not push the real phone out
+        let real = p.them!
+        let device = link.devices[0]
+        let thief = NWConnection(to: here, using: Wire.tcp)
+        let pipe = Wire(thief)
+        pipe.write(Data([0x12]) + device.id + randomBytes(65))
+        do {
+            _ = try await pipe.read()
+            XCTFail("bad key accepted")
+        } catch {}
+        XCTAssertTrue(link.isNear(device))
+        p.them = (real.id, P256.KeyAgreement.PrivateKey().publicKey.x963Representation)
+        do {
+            try await p.connect(here)
+            XCTFail("wrong secret accepted")
+        } catch {}
+        p.them = real
+        // a stranger cannot make us read a huge message
+        let big = Wire(NWConnection(to: here, using: Wire.tcp))
+        big.write(Data(count: 4096))
+        do {
+            _ = try await big.read()
+            XCTFail("answered")
+        } catch {}
+    }
+
+    /// Whoever sees the number and hangs up may be guessing. And nobody can keep the place taken.
+    func testNobodyCanTryNumbers() async throws {
+        await start()
+        link.startPairing()
+        for i in 1...6 {
+            let thief = Wire(NWConnection(to: here, using: Wire.tcp))
+            thief.write([0x11] + randomBytes(16))
+            let commit = try await thief.read()
+            XCTAssertEqual(commit.count, i < 6 ? 32 : 1, "try \(i)")
+            if i == 6 { break }
+            let key = P256.KeyAgreement.PrivateKey().publicKey
+            thief.write(key.x963Representation + randomBytes(16))
+            _ = try await thief.read()
+            if i > 1 {
+                thief.close()
+                try await Task.sleep(for: .milliseconds(100))
+            } else {  // the first one just stays there
+                _ = try await thief.read()  // our HELLO, and then we hang up
+                let more = try? await thief.read()
+                XCTAssertNil(more)
+            }
+        }
+        XCTAssertEqual(link.pairing, .looking)
+    }
+
+    func testIdleStrangersKeepNobodyOut() async throws {
+        await start()
+        let p = try await paired()
+        try await Task.sleep(for: .milliseconds(300))  // the one that paired has left
+        let idle = (0..<40).map { _ in Wire(NWConnection(to: here, using: Wire.tcp)) }
+        try await Task.sleep(for: .milliseconds(200))
+        try await online(p)
+        idle.forEach { $0.close() }
+    }
+
+    /// The phone lost the network and is back, and this side still believes in the old connection.
+    func testBackWhileTheOldLineLooksAlive() async throws {
+        await start()
+        let p = try await paired()
+        try await online(p)
+        p.answers = false
+        Wire(NWConnection(to: here, using: Wire.tcp)).write([0x13] + p.id)
+        await until("the old one is gone", 5) { !self.link.isNear(self.link.devices[0]) }
+    }
+
+    func testNoticesASilentPhone() async throws {
+        await start()
+        let p = try await paired()
+        try await online(p)
+        link.check()
+        try await Task.sleep(for: .seconds(3.4))
+        XCTAssertTrue(link.isNear(link.devices[0]), "a phone that answers stays")
+        p.answers = false
+        link.check()
+        await until("gone") { !self.link.isNear(self.link.devices[0]) }
+    }
+
+    func testHistory() {
+        var h = History(maxCount: 3, maxBytes: 100)
+        for t in ["a", "b", "a", "c", "d"] { h.add(Clip(.text(t))) }
+        XCTAssertEqual(h.clips.map(\.title), ["d", "c", "a"])
+        h.add(Clip(.image(Data(count: 99))))
+        XCTAssertEqual(h.clips.count, 2)
+        h.add(Clip(.image(Data(count: 500))))
+        XCTAssertEqual(h.clips.count, 1, "one big photo is still kept")
+        h.add(Clip(.text("https://www.Example.com/x")))
+        XCTAssertEqual(h.search("example").first?.title, "Example.com/x")
+    }
+
+    /// Forty photos of 2 MB wait in the history without costing 80 MB, and leave no file behind.
+    func testPhotosStayOutOfMemory() throws {
+        func memory() -> Int {
+            var info = task_vm_info_data_t()
+            var n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / 4)
+            _ = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) {
+                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n)
+                }
+            }
+            return Int(info.phys_footprint)
+        }
+        let before = memory()
+        var clips: [Clip] = []
+        for i in 0..<40 {
+            autoreleasepool {
+                clips.append(Clip(.image(Data(repeating: UInt8(i), count: 2 << 20))))
+            }
+        }
+        XCTAssertLessThan(memory() - before, 20 << 20)
+        for (i, c) in clips.enumerated() {
+            XCTAssertEqual(c.body, .image(Data(repeating: UInt8(i), count: 2 << 20)))
+        }
+        XCTAssertFalse(
+            try FileManager.default.contentsOfDirectory(
+                atPath: FileManager.default.temporaryDirectory.path
+            ).contains { $0.hasPrefix("shlorp-") && $0.count == 43 })
+    }
+    func testLooks() {
+        for (text, look) in [
+            ("#2F6FED", Clip.Look.color(0x2F6FED)), ("https://a.b/c", .link),
+            ("github.com/x", .link), ("npm run build && x", .code),
+            ("Order 40-2291", .text), ("e.g. this/that", .text), ("Moved to 4:30.", .text),
+        ] { XCTAssertEqual(Clip(.text(text)).look, look, text) }
+        XCTAssertEqual(Clip(.text("  two\n\tlines ")).title, "two lines")
+        XCTAssertLessThanOrEqual(
+            Clip(.text(String(repeating: "x", count: 1 << 20))).title.count, 400)
+    }
+}
+
+/// Real devices with each other: the same code on every side.
+@MainActor final class ManyDevices: XCTestCase {
+    final class Node {
+        let link: Link
+        var got: [Clip] = [], saved = Circle(), joined: [String] = []
+        @MainActor init(_ name: String, _ kind: DeviceKind = .mac, _ circle: Circle = Circle()) {
+            link = Link(circle, name: name, kind: kind, service: nil)
+            link.arrived = { [unowned self] in got.append($0) }
+            link.save = { [unowned self] in saved = $0 }
+            link.joined = { [unowned self] in joined.append($0.name) }
+            link.start()
+        }
+        var texts: [String] { got.map(\.title) }
+        @MainActor var names: [String] { link.devices.map(\.name).sorted() }
+        @MainActor var near: Int { link.devices.filter(link.isNear).count }
+        @MainActor var found: Found {
+            Found(
+                id: link.circle.me.id, name: "x", kind: .mac,
+                endpoint: .hostPort(host: "127.0.0.1", port: .init(rawValue: link.port)!))
+        }
+        @MainActor func device(_ n: String) -> Device { link.devices.first { $0.name == n }! }
+    }
+    var all: [Node] = []
+    func node(_ name: String, _ kind: DeviceKind = .mac, _ circle: Circle = Circle()) async -> Node
+    {
+        let n = Node(name, kind, circle)
+        all.append(n)
+        await until("\(name) listens") { n.link.port != 0 }
+        return n
+    }
+    override func tearDown() async throws {
+        await MainActor.run {
+            all.forEach { $0.link.stop() }
+            all = []
+        }
+    }
+    func until(_ what: String, _ seconds: Double = 8, _ done: @escaping @MainActor () -> Bool) async
+    {
+        let end = Date.now + seconds
+        while !done() {
+            if .now > end { return XCTFail("timed out: \(what)") }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+    func pair(_ a: Node, _ b: Node) async {
+        a.link.startPairing()
+        b.link.startPairing()
+        a.link.pair(with: b.found)
+        await until("codes") {
+            if case .code(let x, _) = a.link.pairing, case .code(let y, _) = b.link.pairing {
+                x == y
+            } else {
+                false
+            }
+        }
+        b.link.confirm()
+        a.link.confirm()
+        await until("paired") { a.link.pairing == .off && b.link.pairing == .off }
+    }
+    /// Two Macs, a Windows laptop and two phones, each one connected only once.
+    func five() async -> [Node] {
+        let n = [
+            await node("Mac A"), await node("Mac B"), await node("Windows", .windows),
+            await node("Pixel 7", .phone), await node("Pixel 8", .phone),
+        ]
+        await pair(n[3], n[0])
+        await pair(n[1], n[0])
+        await pair(n[2], n[3])
+        await pair(n[4], n[1])
+        await until("everybody is connected to everybody") { n.allSatisfy { $0.near == 4 } }
+        return n
+    }
+
+    func testOnePairingReachesEverybody() async {
+        let n = await five()
+        XCTAssertEqual(n[2].names, ["Mac A", "Mac B", "Pixel 7", "Pixel 8"])
+        for (i, from) in n.enumerated() { from.link.send(Clip(.text("from \(i)"))) }
+        await until("all copies everywhere") { n.allSatisfy { $0.got.count == 4 } }
+        for (i, to) in n.enumerated() {
+            XCTAssertEqual(Set(to.texts), Set((0..<5).filter { $0 != i }.map { "from \($0)" }))
+        }
+        // the ones you choose
+        n[3].link.mute(n[3].device("Windows"), true)
+        n[3].link.send(Clip(.text("not for Windows")))
+        n[3].link.send(Clip(.text("only Windows")), to: [n[3].device("Windows")])
+        await until("chosen ones") {
+            n[0].texts.last == "not for Windows" && n[1].texts.last == "not for Windows"
+                && n[4].texts.last == "not for Windows" && n[2].texts.last == "only Windows"
+        }
+        XCTAssertFalse(n[2].texts.contains("not for Windows"))
+        XCTAssertFalse(n[0].texts.contains("only Windows"))
+    }
+
+    func testRemovedEverywhereAndCanComeBack() async {
+        let n = await five()
+        let old = n[2].link.circle.me.id
+        n[2].link.stop()  // the laptop is closed when it is removed
+        await until("away") { n[4].near == 3 }
+        n[4].link.forget(n[4].device("Windows"))
+        await until("gone everywhere") {
+            [0, 1, 3, 4].allSatisfy { !n[$0].names.contains("Windows") }
+        }
+        let back = await node("Windows", .windows, n[2].saved)
+        try? await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(back.near, 0, "nobody lets it in")
+        back.link.startPairing()
+        n[0].link.startPairing()
+        back.link.pair(with: n[0].found)
+        await until("code") { if case .code = n[0].link.pairing { true } else { false } }
+        n[0].link.confirm()
+        back.link.confirm()
+        await until("it starts clean") {
+            back.link.circle.me.id != old && back.link.devices.isEmpty
+                && back.link.pairing == .looking && n[0].link.pairing == .looking
+        }
+        await pair(back, n[0])
+        await until("back with everybody") { back.near == 4 }
+    }
+
+    func testBothRemovedEachOther() async {
+        var n = [await node("A"), await node("B")]
+        await pair(n[0], n[1])
+        n.forEach { $0.link.stop() }
+        await until("apart") { n.allSatisfy { $0.near == 0 } }
+        n.forEach { $0.link.forget($0.link.devices[0]) }
+        n = [await node("A", .mac, n[0].saved), await node("B", .mac, n[1].saved)]
+        let old = n.map(\.link.circle.me.id)
+        n[0].link.startPairing()
+        n[1].link.startPairing()
+        n[0].link.pair(with: n[1].found)
+        await until("code") { if case .code = n[1].link.pairing { true } else { false } }
+        n.forEach { $0.link.confirm() }
+        await until("both start clean") {
+            !zip(n, old).contains { $0.link.circle.me.id == $1 }
+                && n.allSatisfy { $0.link.pairing == .looking }
+        }
+        await pair(n[0], n[1])
+        await until("connected") { n.allSatisfy { $0.near == 1 } }
+    }
+
+    func testBothTapEachOther() async {
+        let a = await node("A")
+        let b = await node("B")
+        a.link.startPairing()
+        b.link.startPairing()
+        a.link.pair(with: b.found)
+        b.link.pair(with: a.found)
+        await until("one code") {
+            if case .code(let x, _) = a.link.pairing, case .code(let y, _) = b.link.pairing {
+                x == y
+            } else {
+                false
+            }
+        }
+        a.link.confirm()
+        b.link.confirm()
+        await until("connected") { a.near == 1 && b.near == 1 }
+    }
+
+    func testComesBackByItself() async {
+        let n = [await node("Mac A"), await node("Pixel", .phone)]
+        await pair(n[1], n[0])
+        await until("connected") { n[0].near == 1 }
+        // the phone restarts; the Mac is the one that is called, and copies meanwhile
+        n[1].link.stop()
+        await until("away") { n[0].near == 0 }
+        let phone = await node("Pixel", .phone, n[1].saved)
+        n[0].link.send(Clip(.text("while away")))
+        await until("arrives", 3) { phone.texts == ["while away"] }
+    }
+
+    func testLateCopyKeepsItsPlace() {
+        var h = History()
+        h.add(Clip(.text("new")))
+        h.add(Clip(.text("old"), date: .now - 60))
+        h.add(Clip(.text("newest")))
+        XCTAssertEqual(h.clips.map(\.title), ["newest", "new", "old"])
+        let late = Clip(.text("x"), date: .now - 90)
+        XCTAssertEqual(
+            try! Clip(wire: late.wire, from: "a").date.timeIntervalSinceNow, -90, accuracy: 0.1)
+        XCTAssertEqual(
+            try! Clip(wire: late.wire, from: "a", began: .now - 5).date.timeIntervalSinceNow, -95,
+            accuracy: 0.1, "five seconds on its way")
+        XCTAssertThrowsError(try Circle().merge2(Data([1, 2, 3])))
+    }
+}
+extension Circle {
+    fileprivate func merge2(_ d: Data) throws {
+        var c = self
+        _ = try c.merge(d)
+    }
+}
+
+final class SameNumbers: XCTestCase {
+    /// The Windows (peer.cpp) and Android (WireTest) tests read the same list.
+    func testUpdates() {
+        let list = Data(contentsOfFile: "release/test.txt")
+        let key = String(decoding: Data(contentsOfFile: "release/test.key"), as: UTF8.self)
+        XCTAssertEqual(Update.newer(in: list, for: "mac", than: 1, key: key)?.version, "0.2")
+        XCTAssertNil(Update.newer(in: list, for: "mac", than: 2, key: key), "not newer")
+        XCTAssertNil(Update.newer(in: list, for: "windows", than: 1, key: key), "not https")
+        XCTAssertNil(Update.newer(in: list, for: "mac", than: 1), "somebody else's key")
+        var bad = list
+        bad[bad.count - 5] ^= 1
+        XCTAssertNil(Update.newer(in: bad, for: "mac", than: 1, key: key), "changed on the way")
+        for n in [0, 1, 40, 128, 129, 140] {
+            XCTAssertNil(Update.newer(in: list.prefix(n), for: "mac", than: 1, key: key))
+        }
+    }
+    /// WireTest.sameNumbersAsTheMac in the Android app checks the same three.
+    func testSameNumbersAsAndroid() throws {
+        let one = Data(repeating: 1, count: 32)
+        let two = Data(repeating: 2, count: 32)
+        let three = Data(repeating: 3, count: 32)
+        var phone = Channel(shared: one, pairSecret: three, transcript: two, called: false)
+        let hex = { (d: Data) in d.map { String(format: "%02x", $0) }.joined() }
+        let got = [
+            hex(hkdf(one, salt: two, info: "shlorp2 pair")), pairingCode(one, transcript: two),
+            hex(try phone.seal(.hello, Data("Pixel".utf8))),
+        ]
+        print("NUMBERS", got.joined(separator: " "))
+        XCTAssertEqual(
+            got,
+            [
+                "6443f94780f62200f7c136208eeba59324fd60e7bd2e278b65aa6b43107a76c8", "229202",
+                "0ad6441ee1d390a51f65b5dc0c4e5bfb0e508b9a292e",
+            ])
+    }
+}
+extension Data {
+    fileprivate init(contentsOfFile path: String) {
+        self = try! Data(
+            contentsOf: URL(fileURLWithPath: #filePath).appending(path: "../../../../" + path)
+                .standardized)
+    }
+}

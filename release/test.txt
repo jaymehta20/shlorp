@@ -1,0 +1,4 @@
+d05fa124936aca7cab023a61773142e44be10bdf6986aa6863c7dbf3e0b7980f6eb284b05478807e248911647a3bdc41d7f32ae2e8fcc0ae77cae556d654634f
+mac 2 0.2 10 abababababababababababababababababababababababababababababababab https://example.com/Shlorp.zip
+windows 2 0.2 10 abababababababababababababababababababababababababababababababab http://example.com/Shlorp.exe
+android 2 0.2 10 abababababababababababababababababababababababababababababababab https://example.com/Shlorp.apk

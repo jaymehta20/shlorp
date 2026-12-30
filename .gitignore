@@ -1,0 +1,26 @@
+# made by the builds
+.build/
+.gradle/
+.kotlin/
+.vite/
+__pycache__/
+build/
+dist/
+node_modules/
+/site/public/Shlorp.*
+/site/public/latest.txt
+
+# pictures the tests make
+shots/
+
+# only on this computer
+.DS_Store
+.env*
+.vercel/
+local.properties
+
+# keys never belong here
+*.jks
+*.keychain-db
+*.p12
+*.pem

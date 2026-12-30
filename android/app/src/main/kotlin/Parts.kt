@@ -1,0 +1,559 @@
+package app.shlorp
+
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.graphics.drawable.Icon
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** "Mac B", or "2 devices". */
+fun names(all: List<Device>) = all.singleOrNull()?.name ?: "${all.size} devices"
+
+/** The new version is here already; a tap puts it in place. */
+@Composable
+fun LazyItemScope.Fresh(version: String, install: () -> Unit) {
+    val c = Now.current
+    Row(
+        Modifier.animateItem()
+            .padding(bottom = 8.dp)
+            .fillMaxWidth()
+            .height(56.dp)
+            .press("Update", .985f, install)
+            .background(c.fill, RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp),
+        Arrangement.SpaceBetween,
+        Alignment.CenterVertically,
+    ) {
+        Say("Shlorp $version is ready", 16, lines = 1)
+        Say("Update", 16, color = c.go, weight = 500)
+    }
+}
+
+@Composable
+fun Head(all: List<Device>, open: () -> Unit) {
+    val c = Now.current
+    val near = all.count { it.near }
+    val one = all.singleOrNull()
+    Row(
+        Modifier.fillMaxWidth().height(64.dp).press("Your devices", .985f, open),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).background(if (near > 0) Green else c.press),
+            Alignment.BottomCenter,
+        ) {
+            Husky(36.dp, near == 0)
+        }
+        Column {
+            Say(names(all), 17, weight = 500, lines = 1)
+            Say(
+                if (one != null) status(one)
+                else if (near == all.size) "All connected"
+                else if (near == 0) "All out of range" else "$near of ${all.size} nearby",
+                14,
+                color = if (one?.forgotten == true) c.wait else c.soft,
+            )
+        }
+    }
+}
+
+private fun status(d: Device) =
+    if (d.near) "Connected" else if (d.forgotten) "It forgot this phone" else "Out of range"
+
+@Composable
+fun Calm(title: String, more: String, asleep: Boolean = false) {
+    val come = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { come.animateTo(1f, tween(240, 60, Out)) }
+    Column(
+        Modifier.fillMaxSize()
+            .graphicsLayer {
+                alpha = come.value
+                translationY = 8.dp.toPx() * (1 - come.value)
+            }
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        Arrangement.Center,
+        Alignment.CenterHorizontally,
+    ) {
+        Husky(96.dp, asleep)
+        Spacer(Modifier.height(16.dp))
+        Say(title, 21, weight = 500, center = true)
+        Say(more, 15, color = Now.current.soft, center = true)
+    }
+}
+
+@Composable
+fun LazyItemScope.Line(clip: Clip, now: Long, choose: () -> Unit, pick: () -> Unit) {
+    val c = Now.current
+    val touch = remember { MutableInteractionSource() }
+    val down by touch.collectIsPressedAsState()
+    Row(
+        Modifier.animateItem(tween(180), tween(280, easing = Out), tween(100))
+            .fillMaxWidth()
+            .height(56.dp)
+            .combinedClickable(
+                touch,
+                null,
+                onClickLabel = "Copy",
+                onLongClickLabel = "Send to",
+                onLongClick = choose,
+                onClick = pick,
+            )
+            .background(if (down) c.fill else Color.Transparent, RoundedCornerShape(16.dp)),
+        Arrangement.spacedBy(14.dp),
+        Alignment.CenterVertically,
+    ) {
+        val square = RoundedCornerShape(11.dp)
+        Box(
+            Modifier.size(38.dp)
+                .clip(square)
+                .background(if (clip.look == Clip.Look.Color) clip.color else c.fill)
+                .border(1.dp, Color(0x1F808080), square),
+            Alignment.Center,
+        ) {
+            when (clip.look) {
+                Clip.Look.Image ->
+                    clip.thumb?.let {
+                        Image(
+                            remember(it) { it.asImageBitmap() },
+                            null,
+                            Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                Clip.Look.Color -> {}
+                else ->
+                    Glyph(
+                        when (clip.look) {
+                            Clip.Look.Link -> R.drawable.ic_link
+                            Clip.Look.Code -> R.drawable.ic_code
+                            else -> R.drawable.ic_text
+                        },
+                        c.soft,
+                    )
+            }
+        }
+        Say(clip.title, 16, Modifier.weight(1f), lines = 1)
+        val waits = clip.left.any { !it.near }
+        Say(
+            if (waits) "Waiting" else if (clip.flash) "Sent" else ago(now - clip.at),
+            13,
+            color = if (waits) c.wait else c.soft,
+            digits = true,
+        )
+    }
+}
+
+fun ago(ms: Long) =
+    (ms / 60_000).let {
+        if (it < 1) "now"
+        else if (it < 60) "${it}m" else if (it < 1440) "${it / 60}h" else "${it / 1440}d"
+    }
+
+@Composable
+private fun BoxScope.Sheet(
+    open: Boolean,
+    close: () -> Unit,
+    inside: @Composable ColumnScope.() -> Unit,
+) {
+    val c = Now.current
+    val scope = rememberCoroutineScope()
+    val down = remember { Animatable(1f) } // 1 = hidden, 0 = open
+    var tall by remember { mutableFloatStateOf(1000f) }
+    LaunchedEffect(open) {
+        down.animateTo(if (open) 0f else 1f, tween(if (open) 360 else 240, easing = SheetEase))
+    }
+    val there by remember { derivedStateOf { down.value < 1f } }
+    BackHandler(open, close)
+    if (!open && !there) return
+    Box(
+        Modifier.fillMaxSize()
+            .graphicsLayer { alpha = 1 - down.value.coerceIn(0f, 1f) }
+            .background(Color(0x5C000000))
+            .pointerInput(Unit) { detectTapGestures { close() } },
+    )
+    Column(
+        Modifier.align(Alignment.BottomCenter)
+            .widthIn(max = 480.dp)
+            .padding(8.dp)
+            .navigationBarsPadding()
+            .onSizeChanged { tall = it.height + 200f }
+            .graphicsLayer { translationY = down.value * tall }
+            .draggable(
+                rememberDraggableState { by ->
+                    scope.launch { down.snapTo((down.value + by / tall).coerceAtLeast(-.02f)) }
+                },
+                Orientation.Vertical,
+                onDragStopped = { v ->
+                    if (v > 900 || down.value > .3f) close()
+                    else scope.launch { down.animateTo(0f, bounce(.36f, .9f)) }
+                },
+            )
+            .pointerInput(Unit) { detectTapGestures {} }
+            .background(c.card, RoundedCornerShape(30.dp))
+            .padding(horizontal = 12.dp, vertical = 20.dp),
+    ) {
+        inside()
+    }
+}
+
+@Composable
+private fun Title(text: String, more: String) {
+    Say(text, 20, Modifier.padding(horizontal = 12.dp).semantics { heading() }, weight = 500)
+    Say(more, 15, Modifier.padding(12.dp, 1.dp, 12.dp, 10.dp), color = Now.current.soft, lines = 1)
+}
+
+/** One line in a sheet that you can press. */
+@Composable
+private fun Choice(
+    run: () -> Unit,
+    high: Int = 56,
+    hold: (() -> Unit)? = null,
+    inside: @Composable RowScope.() -> Unit,
+) {
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    Row(
+        Modifier.fillMaxWidth()
+            .height(high.dp)
+            .combinedClickable(touch, null, role = Role.Button, onLongClick = hold, onClick = run)
+            .background(
+                if (pressed) Now.current.press else Color.Transparent,
+                RoundedCornerShape(18.dp),
+            )
+            .padding(horizontal = 12.dp),
+        Arrangement.spacedBy(14.dp),
+        Alignment.CenterVertically,
+        inside,
+    )
+}
+
+@Composable
+private fun RowScope.Who(d: Device) {
+    val c = Now.current
+    Box(Modifier.size(40.dp).background(c.fill, CircleShape), Alignment.Center) {
+        Glyph(
+            if (d.kind == PHONE) R.drawable.ic_phone else R.drawable.ic_laptop,
+            if (d.near) c.ink else c.soft,
+        )
+    }
+    Column(Modifier.weight(1f)) {
+        Say(d.name, 17, lines = 1)
+        Say(status(d), 14, color = if (d.forgotten) c.wait else c.soft)
+    }
+}
+
+@Composable
+private fun Switch(on: Boolean, label: String, set: (Boolean) -> Unit) {
+    val c = Now.current
+    val at by animateFloatAsState(if (on) 1f else 0f, tween(180, easing = Out))
+    Box(
+        Modifier.size(56.dp, 48.dp)
+            .toggleable(
+                on,
+                role = Role.Switch,
+                interactionSource = null,
+                indication = null,
+                onValueChange = set,
+            )
+            .semantics { contentDescription = label },
+        Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(50.dp, 30.dp).drawBehind {
+                drawRoundRect(
+                    lerp(c.press, Green, at),
+                    cornerRadius = CornerRadius(size.height / 2),
+                )
+                drawCircle(
+                    Color.White,
+                    12.dp.toPx(),
+                    Offset(15.dp.toPx() + 20.dp.toPx() * at, center.y),
+                )
+            },
+        )
+    }
+}
+
+/** Your devices: who gets your copies, adding and removing. */
+@Composable
+fun BoxScope.Devices(open: Boolean, close: () -> Unit, m: Model) =
+    Sheet(open, close) {
+        val c = Now.current
+        val here = LocalContext.current
+        val all = m.link.devices
+        var chosen by remember(open) { mutableStateOf<Device?>(null) }
+        Title(
+            "Your devices",
+            if (all.size > 1) "Switched on: gets everything you copy here"
+            else "Copies go here by themselves",
+        )
+        for (d in all) {
+            Choice({ chosen = if (chosen === d) null else d }, 68) {
+                Who(d)
+                if (all.size > 1)
+                    Switch(!d.muted, "Send my copies to " + d.name) { m.link.mute(d, !it) }
+            }
+            if (chosen === d)
+                Choice({
+                    if (all.size == 1) close()
+                    m.link.forget(d)
+                }) {
+                    Say(
+                        if (all.size > 1) "Remove from all your devices" else "Remove " + d.name,
+                        17,
+                        Modifier.padding(start = 54.dp),
+                        color = c.wait,
+                    )
+                }
+        }
+        Box(Modifier.padding(12.dp, 8.dp).fillMaxWidth().height(1.dp).background(c.line))
+        Choice({
+            close()
+            m.link.startPairing()
+        }) {
+            Say("Add a device", 17)
+        }
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
+                !remember(open) { here.getSharedPreferences("board", 0).getBoolean("tile", false) }
+        )
+            Choice({
+                close()
+                here.getSystemService(StatusBarManager::class.java).requestAddTileService(
+                    ComponentName(here, Tile::class.java),
+                    "Shlorp",
+                    Icon.createWithResource(here, R.drawable.ic_up),
+                    here.mainExecutor,
+                ) {}
+            }) {
+                Say("Add the quick settings button", 17)
+            }
+        Choice({
+            close()
+            m.clear()
+        }) {
+            Say("Clear history", 17)
+        }
+    }
+
+/** This one copy, only to the device you tap. */
+@Composable
+fun BoxScope.Chooser(clip: Clip?, close: () -> Unit, m: Model, send: (Clip, List<Device>) -> Unit) {
+    var last by remember { mutableStateOf(clip) }
+    if (clip != null) last = clip
+    Sheet(clip != null, close) {
+        val it = last ?: return@Sheet
+        val all = m.link.devices
+        Title("Send to", it.title)
+        if (all.size > 1)
+            Choice(
+                {
+                    close()
+                    send(it, all.toList())
+                },
+                68,
+            ) {
+                Box(Modifier.size(40.dp).background(Green, CircleShape), Alignment.Center) {
+                    Glyph(R.drawable.ic_up, Color.White)
+                }
+                Say("All devices", 17)
+            }
+        for (d in all) Choice(
+            {
+                close()
+                send(it, listOf(d))
+            },
+            68,
+        ) {
+            Who(d)
+        }
+    }
+}
+
+// MARK: first setup
+
+@Composable
+fun Setup(link: Link) {
+    val c = Now.current
+    LaunchedEffect(link.wifi) {
+        while (true) {
+            if (link.visible) link.look(10_000)
+            delay(4_000)
+        }
+    }
+    LaunchedEffect(link.pairing) {
+        if (link.devices.isEmpty()) link.startPairing()
+    } // the first device: nothing to choose
+    val first = link.devices.isEmpty()
+    BackHandler(!first || link.pairing is Pairing.Asking || link.pairing is Pairing.Code) {
+        link.stopPairing()
+    }
+    Column(
+        Modifier.widthIn(max = 420.dp).fillMaxSize().safeDrawingPadding().padding(24.dp),
+        Arrangement.Center,
+        Alignment.CenterHorizontally,
+    ) {
+        when (val p = link.pairing) {
+            Pairing.Off,
+            Pairing.Looking -> {
+                Box(
+                    Modifier.size(104.dp).clip(CircleShape).background(Green),
+                    Alignment.BottomCenter,
+                ) {
+                    Husky(84.dp)
+                }
+                Spacer(Modifier.height(24.dp))
+                val all = link.new
+                Say(
+                    if (link.wifi == null) "Turn on Wi-Fi"
+                    else if (all.isEmpty())
+                        if (first) "Open Shlorp on your computer"
+                        else "Open Shlorp on your other device"
+                    else if (all.size == 1) "Is this yours?" else "Which one is yours?",
+                    26,
+                    Modifier.semantics {
+                        heading()
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                    weight = 500,
+                    center = true,
+                )
+                Spacer(Modifier.height(4.dp))
+                Say(
+                    if (link.wifi == null) "Your devices need the same network"
+                    else if (all.isEmpty())
+                        (if (first) "It will show up here on the same Wi-Fi"
+                        else "Choose Add a device there too")
+                    else "Found on your Wi-Fi",
+                    16,
+                    color = c.soft,
+                    center = true,
+                )
+                Spacer(Modifier.height(28.dp))
+                for (f in all) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(vertical = 5.dp)
+                            .height(76.dp)
+                            .press { link.pair(f) }
+                            .background(c.card, RoundedCornerShape(24.dp))
+                            .border(1.dp, c.line, RoundedCornerShape(24.dp))
+                            .padding(horizontal = 20.dp),
+                        Arrangement.spacedBy(16.dp),
+                        Alignment.CenterVertically,
+                    ) {
+                        Glyph(
+                            if (f.kind == PHONE) R.drawable.ic_phone else R.drawable.ic_laptop,
+                            c.ink,
+                            26.dp,
+                        )
+                        Column {
+                            Say(f.name, 17, weight = 500, lines = 1)
+                            Say("Tap to connect", 14, color = c.soft)
+                        }
+                    }
+                }
+                if (!first) Quiet("Cancel") { link.stopPairing() }
+            }
+            is Pairing.Asking -> {
+                Calm2("Now choose Add a device", "In Shlorp on ${p.name}")
+                Quiet("Cancel") { link.stopPairing() }
+            }
+            is Pairing.Code -> {
+                Say(
+                    "Same number on ${p.name}?",
+                    26,
+                    Modifier.semantics { heading() },
+                    weight = 500,
+                    center = true,
+                )
+                Row(
+                    Modifier.padding(top = 20.dp, bottom = 32.dp).clearAndSetSemantics {
+                        contentDescription = p.code.toList().joinToString(" ")
+                    },
+                    Arrangement.spacedBy(18.dp),
+                ) {
+                    Say(p.code.take(3), 60, weight = 500, digits = true)
+                    Say(p.code.drop(3), 60, weight = 500, digits = true)
+                }
+                if (p.agreed)
+                    Box(Modifier.height(56.dp), Alignment.Center) {
+                        Say(
+                            "Now press Connect on ${p.name}",
+                            16,
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            color = c.soft,
+                        )
+                    }
+                else
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .height(56.dp)
+                            .press { link.confirm() }
+                            .background(c.go, CircleShape),
+                        Alignment.Center,
+                    ) {
+                        Say("Connect", 17, color = c.onGo, weight = 500)
+                    }
+                Quiet(if (p.agreed) "Cancel" else "No") { link.stopPairing() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Calm2(title: String, more: String) {
+    Husky(96.dp)
+    Spacer(Modifier.height(24.dp))
+    Say(title, 26, Modifier.semantics { heading() }, weight = 500, center = true)
+    Spacer(Modifier.height(4.dp))
+    Say(more, 16, color = Now.current.soft, center = true)
+    Spacer(Modifier.height(28.dp))
+}
+
+@Composable
+private fun Quiet(text: String, run: () -> Unit) =
+    Box(
+        Modifier.padding(top = 8.dp).fillMaxWidth().height(56.dp).press(onClick = run),
+        Alignment.Center,
+    ) {
+        Say(text, 17, color = Now.current.soft, weight = 500)
+    }

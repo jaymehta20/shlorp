@@ -1,0 +1,9 @@
+# tables that people read as text
+*.md
+
+# from the Stageshow kit, kept as it came
+site/kit
+site/bun.lock
+build
+.build
+dist
