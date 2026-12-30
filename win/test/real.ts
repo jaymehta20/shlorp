@@ -24,9 +24,13 @@ await test(
     await pc.until(/devices \["Studio" \]/, 'paired')
     await studio.say('copy नमस्ते, 14 Hill Road')
     await pc.until(/rows \["नमस्ते, 14 Hill Road"/, 'a copy arrives')
+    await pc.shot(shots + '/real-news.png')
+    await pc.until(/\| idle/, 'and the news goes away by itself')
     await pc.say('open')
     await sleep(700)
+    const opened = await pc.say()
     await pc.shot(shots + '/real-list.png')
+    ok('the list is open', /\| list/.test(opened), opened)
     await pc.quit()
     await studio.until(/devices \["PC away"/, 'the other one notices that it is gone')
   },
