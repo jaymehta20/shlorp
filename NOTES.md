@@ -127,6 +127,9 @@ carries things through it.
 - `tag.sh 0.4.0-alpha.2` raises it, commits, tags and pushes. `.github/workflows/release.yml` then
   runs the tests, `release.py` (builds and signs all three into `site/public`), makes a release on
   GitHub, and runs `site/publish.sh`. The last two scripts also work by hand on a Mac with the keys.
+- A change in `site/` goes online by itself when it is pushed (`site.yml`), with the downloads that are
+  already there. Vercel does not build anything: the apps are not in the repository, so a page it built
+  would have no downloads. `vercel.json` at the top switches that off.
 - GitHub needs four secrets: `SHLORP_KEYS` (`tar cz -C ~/.shlorp-release . | base64`),
   `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
 - The keys are in `~/.shlorp-release`: `update.pem` signs the list of versions, `mac.*` is the

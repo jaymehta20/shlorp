@@ -1,0 +1,55 @@
+# A change to the website goes online by itself, with the downloads that are there already.
+# Vercel cannot do this alone: the apps are not in the repository (so vercel.json tells it not to).
+name: Site
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/site.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency: site
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+        working-directory: site
+      - name: Wait for a new version that is on its way, or this would put the old one back
+        run: |
+          while true; do
+            busy=$(gh run list --workflow release.yml --limit 10 --json status --jq 'map(select(.status != "completed")) | length')
+            [ "$busy" = 0 ] && break
+            sleep 20
+          done
+      - name: The downloads that are online now
+        run: |
+          for file in latest.txt Shlorp.zip Shlorp.apk Shlorp.exe Shlorp.dmg; do
+            curl -fsS "https://getshlorp.vercel.app/$file" -o "public/$file"
+          done
+          awk 'NR > 1 { n = split($6, path, "/"); print $5 "  public/" path[n] }' public/latest.txt | sha256sum --check --strict
+          awk 'NR == 2 { print $3, $2 }' public/latest.txt >../VERSION
+        working-directory: site
+      - name: Use it like a visitor
+        run: |
+          bun run build
+          bunx vite preview --host 127.0.0.1 --port 5199 &
+          curl -s --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:5199/
+          node check.mjs
+        working-directory: site
+      - name: Put it online
+        run: |
+          npm install --global vercel
+          site/publish.sh
