@@ -108,14 +108,8 @@ assert.deepEqual(
 w.on('download', (file) => file.cancel())
 await w.locator('.buttons a', { hasText: 'Mac' }).first().click()
 await w.waitForTimeout(400)
-await w.locator('.line').click()
-assert.match(
-  (await w.evaluate(() => window.wrote)).at(-1),
-  /^curl .*install\.sh \| sh$/,
-  'the line for Terminal can be copied',
-)
 assert(
-  /press Done, not Move to Bin/.test(await w.locator('.how').first().innerText()),
+  /press Done\.[^]*Open Anyway/.test(await w.locator('.how').first().innerText()),
   'a download says what to press when the computer warns',
 )
 for (const href of await w.locator('.buttons a').evaluateAll((all) => all.map((a) => a.href)))
@@ -135,5 +129,7 @@ assert.deepEqual(
   [],
   'headings fit on a tablet',
 )
+await t.goto(new URL('/privacy', url).href)
+assert.match(await t.locator('h1').innerText(), /We get nothing/, 'the stores link to this page')
 await b.close()
 console.log('page ok')

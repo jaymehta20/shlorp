@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val LIST = "https://getshlorp.vercel.app/latest.txt"
+private const val IN_PLAY = "https://play.google.com/store/apps/details?id=app.shlorp"
 private const val KEY =
     "043c0f5004693a25088f72762607cdac117379b35826aa1a74961f5eea8fa47e0c59d3c82891f9f62836a3addc89bbbc6f38669773201bae5b6ba8388ec85285e3"
 
@@ -76,6 +77,7 @@ class Update(val build: Int, val version: String, val size: Int, val sum: String
 
 /**
  * Looks for a new version when you open Shlorp, never in the background, so it costs no battery.
+ * Not in the version for Google Play: there it only opens the page where Play updates it.
  */
 class Updater(private val app: App) {
     var ready by mutableStateOf<String?>(null)
@@ -92,6 +94,14 @@ class Updater(private val app: App) {
      * connection it tries again the next time.
      */
     fun check(from: String = LIST, key: String = KEY, byHand: Boolean = false) {
+        if (BuildConfig.PLAY) {
+            if (byHand)
+                app.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(IN_PLAY))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            return
+        }
         if (asked && ready != null) {
             asked = false
             if (app.packageManager.canRequestPackageInstalls()) return install()

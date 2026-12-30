@@ -54,6 +54,7 @@ jobs:
           for end in dmg zip apk exe; do
             cp "site/public/Shlorp.$end" "out/Shlorp-$version.$end"
           done
+          cp android/app/build/outputs/bundle/play/app-play.aab "out/Shlorp-$version.aab" # for Google Play
           kind=()
           [[ $version == *-* ]] && kind=(--prerelease)
           gh release create "$GITHUB_REF_NAME" out/* --title "Shlorp $version" --generate-notes \

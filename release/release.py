@@ -53,7 +53,9 @@ def mac(tmp):
 
 
 def android(tmp):
-    run('./gradlew', '-q', 'testDebugUnitTest', 'assembleRelease', at=root / 'android')
+    run(
+        './gradlew', '-q', 'testDebugUnitTest', 'assembleRelease', 'bundlePlay', at=root / 'android'
+    )
     apk = root / 'android/app/build/outputs/apk/release/app-release.apk'
     tools = sorted((Path.home() / 'Library/Android/sdk/build-tools').iterdir())[-1]
     assert f"versionCode='{build}' versionName='{name}'" in run(

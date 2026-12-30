@@ -27,6 +27,7 @@ android {
         versionCode = build.toInt()
         versionName = name
         buildConfigField("boolean", "TRIAL", "false")
+        buildConfigField("boolean", "PLAY", "false")
     }
     buildFeatures { buildConfig = true }
     signingConfigs {
@@ -44,6 +45,12 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "small.pro")
             signingConfig = signingConfigs.findByName("own") ?: signingConfigs.getByName("debug")
+        }
+        // For Google Play, which does the updates itself and forbids an app to do them: without the
+        // permissions for that (src/play). `bundlePlay` makes the file to upload.
+        create("play") {
+            initWith(getByName("release"))
+            buildConfigField("boolean", "PLAY", "true")
         }
         // The same code as release, next to the real app, driven by test/drive.ts. It never touches
         // the phone's clipboard.

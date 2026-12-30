@@ -64,24 +64,20 @@ for (const [id, view] of Object.entries({
 
 // Computers warn about apps they don't know, and a Mac even offers to throw them away. So the page
 // says what to do at the moment it matters.
-const line = 'curl -fsSL https://getshlorp.vercel.app/install.sh | sh'
+const settings = 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security'
 const how: Record<string, string> = {
-  Mac: `<div class="how__line"><p>macOS warns about apps from outside the App Store. Paste this in Terminal instead, and Shlorp installs without a warning.</p>
-    <button class="line"><code>${line}</code><span>Copy</span></button></div>
-    <p class="how__or">With the download: press Done, not Move to Bin. Then open System Settings, Privacy &amp; Security, and press Open Anyway.</p>`,
-  Windows: '<p>If Windows says it doesn’t know Shlorp, choose More info, then Run anyway.</p>',
-  Android: '<p>If your phone asks, let your browser install apps.</p>',
+  Mac: `<ol>
+    <li>Drag Shlorp to Applications.</li>
+    <li>Open it. macOS doesn’t know us yet, so press <b>Done</b>.</li>
+    <li>In <a href="${settings}">Privacy &amp; Security</a>, scroll down and press <b>Open Anyway</b>.</li>
+    </ol><p>Only this once. Updates come by themselves.</p>`,
+  Windows:
+    '<p>If Windows doesn’t know us yet, choose <b>More info</b>, then <b>Run anyway</b>. Only this once.</p>',
+  Android: '<p>If your phone asks, let your browser install apps. Only this once.</p>',
 }
 for (const link of document.querySelectorAll<HTMLElement>('[data-for]'))
   link.addEventListener('click', () => {
     const note = link.closest('.buttons')!.nextElementSibling as HTMLElement
     note.firstElementChild!.innerHTML = how[link.dataset.for!]
     note.dataset.open = ''
-    const button = note.querySelector('button')
-    button?.addEventListener('click', async () => {
-      await navigator.clipboard.writeText(line)
-      say(line)
-      button.lastElementChild!.textContent = 'Copied'
-      setTimeout(() => (button.lastElementChild!.textContent = 'Copy'), 1600)
-    })
   })

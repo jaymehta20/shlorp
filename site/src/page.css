@@ -279,46 +279,46 @@ dd {
   padding-top: 18px;
   text-wrap: balance;
 }
-.how .how__or {
-  padding-top: 14px;
-  font-size: 14px;
-}
-.line {
-  display: inline-flex;
-  align-items: center;
-  gap: 14px;
-  max-width: 100%;
-  height: 44px;
-  margin-top: 14px;
-  padding: 0 16px;
-  border-radius: 12px;
-  border: 0;
-  background: #1c1b1a;
-  color: #fff;
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-  transition: scale 0.16s var(--out);
-}
-.line:active {
-  scale: 0.97;
-}
-@media (pointer: coarse) {
-  /* no Terminal here */
-  .how__line {
-    display: none;
-  }
-}
-.line code {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: ui-monospace, Menlo, Consolas, monospace;
-}
-.line span {
-  width: 6ch; /* Copied is longer than Copy */
+.how b {
   font-weight: 500;
-  color: #6fd08c;
+  color: var(--ink);
+}
+.how ol {
+  list-style: none;
+  counter-reset: step;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 24px 0 0;
+  display: grid;
+  gap: 10px;
+  text-align: left;
+}
+.how li {
+  counter-increment: step;
+  position: relative;
+  padding-left: 36px;
+}
+.how li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 24px;
+  text-align: center;
+}
+.how li a {
+  color: var(--go);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: rgb(20 122 65 / 0.35);
+  text-underline-offset: 3px;
 }
 .button {
   height: 50px;
@@ -573,6 +573,41 @@ details[open]::details-content {
 }
 .how[data-open] + p {
   display: none;
+}
+.end__sky .how > div,
+.end__sky .how p {
+  color: #24465f;
+}
+.end__sky .how li::before {
+  background: rgb(255 255 255 / 0.6);
+}
+.end__sky .how li a {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}
+.end__sky a.quiet {
+  text-decoration: underline;
+  text-decoration-color: rgb(36 70 95 / 0.35);
+  text-underline-offset: 3px;
+}
+
+/* ---- the privacy page ---- */
+.words {
+  max-width: 660px;
+  margin: 0 auto;
+  padding: clamp(120px, 14vw, 180px) 24px 120px;
+}
+.words h1 {
+  font-size: clamp(40px, 6vw, 64px);
+  margin-bottom: 28px;
+}
+.words h2 {
+  font-size: 22px;
+  letter-spacing: -0.015em;
+  margin: 40px 0 8px;
+}
+.words p {
+  color: var(--soft);
 }
 .end__dog {
   position: absolute;
@@ -1706,10 +1741,8 @@ details[open]::details-content {
   .end:has(.how[data-open]) {
     --more: 60px;
   }
-  @media (pointer: fine) {
-    .end:has(.how[data-open] .line) {
-      --more: 190px;
-    }
+  .end:has(.how[data-open] ol) {
+    --more: 170px;
   }
   .alpha {
     display: none; /* the notch is in the way; the version at the end says it too */

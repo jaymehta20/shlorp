@@ -115,6 +115,10 @@ carries things through it.
   looks at once.
 - The certificates are our own. The Mac keeps its clipboard permission across updates that way, but
   macOS and Windows say once that they do not know the maker. The website explains what to click.
+- **Google Play** gets its own build, `bundlePlay`: Play updates the app itself and forbids an app to
+  do it, so that build cannot install anything, and "Check for updates" opens Play. It has the same
+  key and name as the one from the website and installs over it.
+- What Google Play shows and asks is in `release/store/`.
 - `install.sh` on the website installs the Mac app from Terminal, without that warning: macOS only
   stops what a browser downloaded. It takes only an app with our certificate.
 - Opened from Applications, the Mac app ejects the disk image it came in and puts it in the Bin.
