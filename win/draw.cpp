@@ -28,6 +28,12 @@ void Canvas::setup() {
   }
   set->CreateFontSet(&done);
   dw->CreateFontCollectionFromFontSet(done.Get(), &fonts);
+#ifdef DEBUG
+  UINT32 at;
+  BOOL found = FALSE;
+  if (fonts) fonts->FindFamilyName(L"Shlorp UI", &at, &found);
+  if (!found) printf("draw failed: our font is missing\n"), fflush(stdout);
+#endif
   dw->CreateTypography(&tnum);
   tnum->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1});
 }
@@ -60,7 +66,11 @@ void Canvas::begin(int w, int h) {
   t->Clear(D2D1::ColorF(0, 0));
 }
 void Canvas::end(HWND w, POINT at, float opacity) {
-  if (t->EndDraw() == HRESULT(D2DERR_RECREATE_TARGET)) {
+  HRESULT done = t->EndDraw();
+#ifdef DEBUG
+  if (FAILED(done)) printf("draw failed %lx\n", done), fflush(stdout);
+#endif
+  if (done == HRESULT(D2DERR_RECREATE_TARGET)) {
     t.Reset();
     ink.Reset();
     return;
@@ -134,17 +144,16 @@ void Canvas::clipBody(Box b, bool under, float opacity) {
       D2D1::LayerParameters(D2D1::InfiniteRect(), g.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                             D2D1::IdentityMatrix(), opacity),
       nullptr);
-  layers++;
+  clips.push_back(true);
 }
 void Canvas::clip(Box b) {
   t->PushAxisAlignedClip(R(b), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+  clips.push_back(false);
 }
+/// In the wrong order Windows throws the whole picture away, and Wine does not.
 void Canvas::unclip() {
-  if (layers) {
-    layers--;
-    t->PopLayer();
-  } else
-    t->PopAxisAlignedClip();
+  clips.back() ? t->PopLayer() : t->PopAxisAlignedClip();
+  clips.pop_back();
 }
 
 float Canvas::text(const Bytes &s, Box b, float pt, int weight, Color c, Align align, bool wrap,
@@ -260,7 +269,7 @@ void Canvas::fade(Box b, bool under, float from) {
                                stops.Get(), &g);
   clip({b.x, from, b.w, b.bottom() - from});
   t->FillGeometry(shape(b, under).Get(), g.Get());
-  t->PopAxisAlignedClip();
+  unclip();
 }
 void Canvas::press(Box b, bool on) {
   t->SetTransform(on ? D2D1::Matrix3x2F::Scale(.97f, .97f, {b.x + b.w / 2, b.y + b.h / 2})

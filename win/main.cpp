@@ -219,7 +219,8 @@ int WINAPI wWinMain(HINSTANCE me, HINSTANCE, PWSTR line, int) {
   static App it(load(), computerName());
   app = &it;
   tray(NIM_ADD);
-  if (!testing && !RegisterHotKey(window, 1, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 'V'))
+  bool keys = !testing || GetEnvironmentVariableW(L"SHLORP_KEYS", nullptr, 0);
+  if (keys && !RegisterHotKey(window, 1, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 'V'))
     RegisterHotKey(window, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V');
   app->board.start();
   app->browseAgain();

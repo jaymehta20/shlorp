@@ -12,7 +12,7 @@ from PIL import Image
 here = Path(__file__).resolve().parent
 root = here.parent.parent
 
-FAMILY, STYLE, FULL_NAME, POSTSCRIPT_NAME = 1, 2, 4, 6
+FAMILY, STYLE, UNIQUE_NAME, FULL_NAME, POSTSCRIPT_NAME = 1, 2, 3, 4, 6
 OTHER_FAMILY_NAMES = (16, 17, 21, 22, 25)
 WINDOWS_ENGLISH = (3, 1, 0x409)
 
@@ -23,11 +23,13 @@ def make_font(weight, style):
         TTFont(root / 'shared/GoogleSansFlex.ttf'), {'wght': weight, 'opsz': 16}
     )
     font['OS/2'].usWeightClass = weight
+    del font['STAT']  # or Windows calls the family "Shlorp UI 16pt", and does not find it
     names = font['name']
     for name in OTHER_FAMILY_NAMES:  # one family, three weights
         names.removeNames(nameID=name)
     names.setName('Shlorp UI', FAMILY, *WINDOWS_ENGLISH)
     names.setName(style, STYLE, *WINDOWS_ENGLISH)
+    names.setName(f'Shlorp UI {weight}', UNIQUE_NAME, *WINDOWS_ENGLISH)
     names.setName(f'Shlorp UI {weight}', FULL_NAME, *WINDOWS_ENGLISH)
     names.setName(f'ShlorpUI-{weight}', POSTSCRIPT_NAME, *WINDOWS_ENGLISH)
     font.save(here / f'ui-{weight}.ttf')

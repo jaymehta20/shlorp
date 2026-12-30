@@ -157,6 +157,9 @@ folder and its own clipboard, never yours. The scripts share `test/kit.ts` and r
 - Wine cannot show Bonjour, soft shadows, Hindi letters, or a window that hangs over the edge of
   the screen, such as the list next to the clock. A photo of 12 megapixels copied as a bitmap
   crashes it. Those need a real PC.
+- Wine also forgives what a real Windows does not. A clip closed in the wrong order once made the
+  whole list invisible, and a name inside the font hid our font. So look at the pictures of
+  `real.ts`, which GitHub keeps with every run.
 - On a Mac, Rosetta sometimes ends a program in Wine with "invalid gdt selector": the app then does
   not answer. That is not ours, so run the test again.
 

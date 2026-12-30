@@ -54,6 +54,6 @@ struct Canvas {
   HBITMAP bitmap = nullptr;
   void *bits = nullptr;
   SIZE size{};
-  int layers = 0;
+  std::vector<bool> clips;  // what is open, the last one first to close: a layer, or only a clip
   Com<ID2D1Geometry> shape(Box, bool under);
 };

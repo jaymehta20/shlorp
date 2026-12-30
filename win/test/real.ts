@@ -1,14 +1,24 @@
 // The Windows app on a real Windows: two of them pair, share a copy and show it. About 15 s.
 // GitHub runs it. By hand, on a PC with Bun: bun win/test/real.ts
+import { dlopen } from 'bun:ffi'
 import { newFolder, ok, shotsIn, sleep, start, test } from '../../test/kit'
 
 const exe = import.meta.dir + '/../build/debug/Shlorp.exe'
+const { symbols: user32 } = dlopen('user32.dll', {
+  keybd_event: { args: ['u8', 'u8', 'u32', 'usize'], returns: 'void' },
+})
+const [winKey, altKey] = [0x5b, 0x12]
+/** Real keys, pressed together. */
+function press(...keys: number[]) {
+  for (const key of keys) user32.keybd_event(key, 0, 0, 0)
+  for (const key of keys.reverse()) user32.keybd_event(key, 0, 2, 0)
+}
 const shots = shotsIn(import.meta.dir)
-const pcCalled = (name: string) =>
+const pcCalled = (name: string, env = {}) =>
   start(name, [exe], {
-    env: { SHLORP_TEST: newFolder(), SHLORP_NAME: name, SHLORP_SERVICE: 'none' },
+    env: { SHLORP_TEST: newFolder(), SHLORP_NAME: name, SHLORP_SERVICE: 'none', ...env },
   })
-const pc = pcCalled('PC')
+const pc = pcCalled('PC', { SHLORP_KEYS: 'yes' })
 const studio = pcCalled('Studio')
 
 await test(
@@ -26,11 +36,19 @@ await test(
     await pc.until(/rows \["नमस्ते, 14 Hill Road"/, 'a copy arrives')
     await pc.shot(shots + '/real-news.png')
     await pc.until(/\| idle/, 'and the news goes away by itself')
-    await pc.say('open')
+    press(winKey, altKey, 'V'.charCodeAt(0))
     await sleep(700)
     const opened = await pc.say()
     await pc.shot(shots + '/real-list.png')
-    ok('the list is open', /\| list/.test(opened), opened)
+    ok('Win Alt V opens the list', /\| list.*key 1/.test(opened), opened)
+    for (const row of ['Oat milk', 'npm run build', '#2F6FED', 'J', 'K', 'L', 'M', 'N']) {
+      await pc.say('copy ' + row)
+      await sleep(150)
+    }
+    await pc.until(/rows \["N" "M"/, 'more than fit')
+    await sleep(500)
+    await pc.shot(shots + '/real-long-list.png')
+    ok('Windows accepts every picture', !pc.lines.some((line) => line.startsWith('draw failed')))
     await pc.quit()
     await studio.until(/devices \["PC away"/, 'the other one notices that it is gone')
   },
