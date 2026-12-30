@@ -56,7 +56,8 @@ class Model(private val app: App) {
         File(app.filesDir, "copies").apply {
             listFiles()?.forEach { if (it.name != lent) it.delete() }
         }
-    val link = Link(app, app.scope, folder, ::arrived)
+    val codes = Codes(app)
+    val link = Link(app, app.scope, folder, ::arrived, codes::listen)
 
     val updater = Updater(app)
     private val board = app.getSystemService(ClipboardManager::class.java)

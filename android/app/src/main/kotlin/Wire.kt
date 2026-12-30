@@ -2,9 +2,12 @@
 // byte.
 package app.shlorp
 
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.math.BigInteger
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -182,9 +185,20 @@ val ByteArray.kind
 val ByteArray.body
     get() = copyOfRange(1, size)
 
-/** Length-prefixed messages. Blocking: only call it off the main thread. */
-class Wire(private val socket: Socket) : AutoCloseable by socket {
-    private val input = DataInputStream(socket.getInputStream().buffered(1 shl 16))
+/**
+ * Length-prefixed messages over the network or, too slow for photos, over Bluetooth. Blocking: only
+ * call it off the main thread.
+ */
+class Wire(
+    line: Closeable,
+    input: InputStream,
+    private val output: OutputStream,
+    val slow: Boolean = false,
+) : AutoCloseable by line {
+    constructor(socket: Socket) : this(socket, socket.getInputStream(), socket.getOutputStream())
+
+    private val socket = if (slow) null else line as Socket
+    private val input = DataInputStream(input.buffered(1 shl 16))
     var limit = MAX_HANDSHAKE
     /** When something came in, also when it was only a part of a message. */
     @Volatile
@@ -194,16 +208,22 @@ class Wire(private val socket: Socket) : AutoCloseable by socket {
     /** The other side has said HELLO, so it has the keys it says it has. */
     @Volatile var greeted = false
     val closed
-        get() = socket.isClosed
+        get() = socket?.isClosed == true
 
     /** When the message that was read last started to come in. */
     var began = 0L
         private set
 
-    var patience by socket::soTimeout
+    /** How long a read may take. Bluetooth has no such thing. */
+    var patience = 0
+        set(ms) {
+            field = ms
+            socket?.soTimeout = ms
+        }
+
     /** Where the other side is. */
     val host
-        get() = socket.inetAddress?.hostAddress?.substringBefore('%')
+        get() = socket?.inetAddress?.hostAddress?.substringBefore('%')
 
     fun read(): ByteArray {
         val n = input.readInt()
@@ -221,13 +241,12 @@ class Wire(private val socket: Socket) : AutoCloseable by socket {
     }
 
     fun write(body: ByteArray) {
-        val out = socket.getOutputStream()
         if (body.size < 1024)
-            out.write(ByteBuffer.allocate(4 + body.size).putInt(body.size).put(body).array())
+            output.write(ByteBuffer.allocate(4 + body.size).putInt(body.size).put(body).array())
         else {
-            out.write(ByteBuffer.allocate(4).putInt(body.size).array())
-            out.write(body)
+            output.write(ByteBuffer.allocate(4).putInt(body.size).array())
+            output.write(body)
         }
-        out.flush()
+        output.flush()
     }
 }

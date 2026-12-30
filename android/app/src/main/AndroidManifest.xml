@@ -7,6 +7,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- text without Wi-Fi: asked for when you switch it on -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <!-- to offer a login code: asked for when you switch that on -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- to update itself -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
@@ -52,6 +60,14 @@
         <!-- behind the quick settings button and the shortcuts -->
         <activity
             android:name=".SendCopy"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:label="Shlorp"
+            android:theme="@style/Shlorp.Over" />
+        <!-- a login code from a text message -->
+        <activity
+            android:name=".SendCode"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""

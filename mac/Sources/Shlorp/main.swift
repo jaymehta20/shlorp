@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Core
+import CoreBluetooth
 import ServiceManagement
 import SystemConfiguration
 
@@ -83,7 +84,14 @@ enum Saved {
         // a menu opened on the way down swallows the way up, and AppKit then waits for it forever
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseUp])
 
+        if !testing { link.overAir = UserDefaults.standard.bool(forKey: "overAir") }
         listenForKeys()
+        var woke = ContinuousClock.now
+        clipboard.used = {  // a phone listens for five minutes at a time
+            guard .now - woke > .seconds(240) else { return }
+            woke = .now
+            link.wakePhones()
+        }
         clipboard.start()
         link.start()
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -173,6 +181,21 @@ enum Saved {
                     link.mute(d, !d.muted)
                 }
                 add("\(d.name), from all my devices", to: out) { link.forget(d) }
+            }
+        }
+        if link.devices.contains(where: \.kind.isPhone) {
+            m.addItem(.separator())
+            add("Connect without Wi-Fi", link.overAir) {
+                if CBManager.authorization == .denied {
+                    let page =
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth"
+                    NSWorkspace.shared.open(URL(string: page)!)
+                }
+                link.overAir.toggle()
+                UserDefaults.standard.set(link.overAir, forKey: "overAir")
+            }
+            if #available(macOS 14.4, *) {
+                m.items.last?.subtitle = "Text goes over Bluetooth. Your phone needs this on too."
             }
         }
         m.addItem(.separator())

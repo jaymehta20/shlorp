@@ -22,6 +22,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         model = Model(this)
+        model.codes.start()
     }
 }
 
@@ -35,7 +36,11 @@ val Context.model
 class Stay : Service() {
     private val screen =
         object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) = model.link.check()
+            override fun onReceive(c: Context, i: Intent) {
+                if (i.action == Intent.ACTION_SCREEN_OFF) return model.link.sleep()
+                model.link.check()
+                model.codes.listen()
+            }
         }
 
     override fun onCreate() {
@@ -64,7 +69,10 @@ class Stay : Service() {
                 .build(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
         )
-        registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_ON))
+        registerReceiver(
+            screen,
+            IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) },
+        )
     }
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int) = START_STICKY

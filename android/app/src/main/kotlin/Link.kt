@@ -15,7 +15,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.io.Closeable
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -77,6 +80,8 @@ class Link(
     private val scope: CoroutineScope,
     private val folder: File,
     private val arrived: (Clip) -> Unit,
+    /** Waits for the next login code. False if nobody wants them. */
+    private val awaitCode: () -> Boolean,
 ) {
     // shortcut: secrets are only protected by Android's private storage, wrap them with a Keystore
     // key if they ever leave it
@@ -145,7 +150,7 @@ class Link(
                                 wifi = null
                                 announce()
                                 found.clear()
-                                devices.forEach { it.session?.wire?.close() }
+                                devices.forEach { if (!it.air) it.session?.wire?.close() }
                             }
                         }
                     }
@@ -286,7 +291,7 @@ class Link(
 
     /** Try now instead of later. If it is the other side that calls, ask it to. */
     private fun wake(d: Device) {
-        if (d.near || wifi == null) return
+        if (d.near && !d.air || wifi == null) return
         if (weCall(d)) {
             d.nudge.trySend(Unit)
             return
@@ -306,7 +311,8 @@ class Link(
     /** Something changed (screen on, new network, app opened). */
     fun nudge() {
         devices.forEach(::wake)
-        if (devices.any { !it.near }) search()
+        if (devices.any { !it.near || it.air }) search()
+        breathe()
     }
 
     /**
@@ -358,7 +364,7 @@ class Link(
     private fun awake() = visible || app.getSystemService(PowerManager::class.java).isInteractive
 
     /** Closes the socket when we stop, which also ends a read that is stuck. */
-    private suspend fun hold(socket: Socket, run: suspend CoroutineScope.() -> Unit) =
+    private suspend fun hold(socket: Closeable, run: suspend CoroutineScope.() -> Unit) =
         coroutineScope {
             launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
@@ -438,6 +444,7 @@ class Link(
     /** The same for both sides, for as long as it lasts. */
     private suspend fun CoroutineScope.talk(d: Device, s: Session, ready: () -> Unit = {}) {
         val wire = s.wire
+        if (wire.slow && d.near) return // the Wi-Fi was faster
         val hello = circle.hello(name)
         val hi =
             withContext(IO) {
@@ -456,6 +463,7 @@ class Link(
         d.session?.wire?.close()
         d.session = s
         d.near = true
+        d.air = wire.slow
         d.forgotten = false
         wire.host?.let {
             if (d.host != it || d.port != hi.port || d.name != hi.name) {
@@ -467,6 +475,7 @@ class Link(
         }
         try {
             s.post(Kind.ROSTER, circle.roster())
+            if (awaitCode()) s.post(Kind.PING, byteArrayOf(1))
             flush(d)
             while (true) {
                 // a clip becomes a Clip right there, so the big message is garbage before the next
@@ -494,12 +503,18 @@ class Link(
                         s.post(Kind.ACK, body)
                     }
                     Kind.ACK ->
-                        if (body.hex() == s.sending?.id) {
-                            s.sending = null
-                            tidy(d.waiting.removeFirst().clip)
-                            flush(d)
-                        }
-                    Kind.PING -> s.post(Kind.PONG)
+                        s.sending
+                            ?.takeIf { it.id == body.hex() }
+                            ?.let {
+                                s.sending = null
+                                d.waiting -= it
+                                tidy(it.clip)
+                                flush(d)
+                            }
+                    Kind.PING -> {
+                        s.post(Kind.PONG)
+                        awaitCode()
+                    }
                     Kind.ROSTER -> heard(body)
                 }
             }
@@ -507,6 +522,8 @@ class Link(
             if (d.session === s) {
                 d.session = null
                 d.near = false
+                d.air = false
+                breathe()
             }
         }
     }
@@ -523,6 +540,7 @@ class Link(
             flush(d)
             wake(d)
         }
+        breathe(asked = true)
         tidy(clip)
     }
 
@@ -534,11 +552,11 @@ class Link(
         val s = d.session ?: return
         if (s.sending != null) return
         d.waiting.removeAll { it.clip.lost }
-        val p = d.waiting.firstOrNull() ?: return
+        val p = d.waiting.firstOrNull { d.takes(it.clip) } ?: return
         s.sending = p
         s.out.trySend { p.clip.message(p.id, p.at) }
         scope.launch {
-            delay(5000L + p.clip.size / 250)
+            delay(5000L + p.clip.size / if (s.wire.slow) 5 else 250)
             // while something still comes in, the answer can be behind it
             while (s.sending === p && System.nanoTime() - s.wire.heard < 3e9) delay(3000)
             if (s.sending === p) s.wire.close()
@@ -561,6 +579,88 @@ class Link(
             delay(3000)
             if (s.wire.heard < asked && s.sending == null) s.wire.close()
         }
+    }
+
+    // MARK: Bluetooth, when there is no Wi-Fi to share
+
+    var overAir by mutableStateOf(store.getBoolean("air", false))
+        private set
+
+    private var breathed = 0L
+    private var breath: Job? = null
+
+    fun useAir(on: Boolean) {
+        overAir = on
+        store.edit().putBoolean("air", on).apply()
+        if (on) breathe(asked = true) else devices.forEach { if (it.air) it.session?.wire?.close() }
+    }
+
+    /**
+     * Looks for Macs that are away: for a few seconds, and only while somebody uses the phone.
+     * Nobody pastes on a phone that is off.
+     */
+    private fun breathe(asked: Boolean = false) {
+        if (!overAir || !awake() || breath?.isActive == true) return
+        fun away() = devices.filter { it.kind == MAC && !it.near }
+        val rest = if (visible || asked) 10_000 else 60_000
+        if (away().isEmpty() || breathed > 0 && now() - breathed < rest) return
+        breathed = now()
+        breath = scope.launch {
+            if (wifi != null) delay(1500) // the Wi-Fi is better, if it works
+            val wanted = away().toMutableList()
+            if (wanted.isNotEmpty())
+                withTimeoutOrNull(6000) {
+                    listenToAir(app, wanted) { d, socket ->
+                        scope.launch {
+                            overAir(d, socket) {
+                                socket.connect()
+                                socket.inputStream to socket.outputStream
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    internal suspend fun overAir(
+        d: Device,
+        line: Closeable,
+        open: () -> Pair<InputStream, OutputStream>,
+    ) {
+        try {
+            hold(line) {
+                var wire: Wire? = null
+                launch {
+                    delay(10_000)
+                    if (wire?.greeted != true) line.close()
+                }
+                val (input, output) = withContext(IO) { open() }
+                wire = Wire(line, input, output, slow = true)
+                call(d, wire) {}
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Refused) {
+            d.forgotten = true
+        } catch (e: Exception) {
+            log(e)
+        }
+    }
+
+    /** The screen is off. A connection over Bluetooth costs a little all the time, so not then. */
+    fun sleep() {
+        scope.launch {
+            delay(30_000)
+            if (!awake()) devices.forEach { if (it.air) it.session?.wire?.close() }
+        }
+    }
+
+    /**
+     * Waiting for a login code: a phone that nobody touches sleeps through it, unless the computer
+     * says something now and then.
+     */
+    fun stayAwake() {
+        for (d in devices) if (d.near && d.kind != PHONE) d.session?.post(Kind.PING, byteArrayOf(1))
     }
 
     // MARK: the devices we know
@@ -929,7 +1029,7 @@ class Link(
         found.removeAll { it.id == f.id }
         found += f
         val d = devices.firstOrNull { it.id == f.id } ?: return
-        if (d.near) return
+        if (d.near && !d.air) return
         d.host = f.host
         d.port = f.port // kept for good once a session proves it is really that device
         wake(d)

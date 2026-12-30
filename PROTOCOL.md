@@ -14,6 +14,15 @@ A phone calls a computer. Between two of the same sort, the lower id calls. The 
 call by connecting, sending `13 | id` (hex 13) and hanging up. That proves nothing and only makes the other try now.
 If the other still has a session with that id, it sends PING, and closes the session after 3 seconds without a sound.
 
+## Over Bluetooth
+A person can switch on a second way, for text only, for when a phone and a computer are near but not on the same Wi-Fi.
+The computer opens an L2CAP channel (LE, without Bluetooth's own encryption, since we have ours) and, while one of its phones is away, advertises one service UUID:
+`"shlorp2a" (8 bytes) | first 6 bytes of SHA256(computerId | day) | PSM (2)`, where `day` is a 4-byte count of days since 1970 in UTC.
+So only somebody who knows the id can recognise the computer, and it has another name every day. The phone accepts yesterday and tomorrow too.
+The phone looks for a few seconds at a time, and calls. The channel then carries a session, the same as over TCP. Pairing and `13` are refused.
+A clip over 64 KB waits until there is Wi-Fi, and smaller ones go past it. No ACK in 5 seconds plus 1 second per 5000 bytes closes the
+connection. An address learned over the network stays as it was. As soon as TCP works again, that session replaces this one.
+
 ## Pairing (only while the called device shows its "add a device" screen)
 1. caller: `11 | callerId`
 2. called: `commit = SHA256(calledPub | calledNonce)`, or the single byte `00` if it is not adding devices
@@ -50,7 +59,7 @@ Plaintext is one kind byte and a body:
 | 2 CLIP | clip id (16), age in milliseconds (4), type (1 = UTF-8 text, 2 = image file: PNG, JPEG, WebP, HEIC), bytes |
 | 3 ACK | clip id |
 | 4 CONFIRM | empty, pairing only |
-| 5 PING / 6 PONG | empty |
+| 5 PING / 6 PONG | empty. PING with one byte `1`, from a phone to a computer: "send me a PING every 4 minutes while somebody uses you" |
 | 7 ROSTER | entries: `1`, id (16), kind (1), identity key (65), port (2), host length (1), host, name length (1), name; or `0`, id (16) for a removed device |
 
 A clip goes from the device it was copied on straight to each other device; nobody passes it on. It stays queued

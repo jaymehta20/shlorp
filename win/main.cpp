@@ -175,6 +175,17 @@ static void everyTenMinutes() {  // rarely: every ping wakes the phone
   });
 }
 
+static void everyMinute(int64_t woke) {  // a phone listens for five minutes at a time
+  after(60'000, [woke] {
+    LASTINPUTINFO last{sizeof last, 0};
+    GetLastInputInfo(&last);
+    int64_t now = steadyMs();
+    bool due = GetTickCount() - last.dwTime < 60'000 && now - woke >= 239'000;
+    if (due) app->link.wakePhones();
+    everyMinute(due ? now : woke);
+  });
+}
+
 /// Draws while something moves, and sleeps until there is something to do.
 static int loop() {
   while (true) {
@@ -226,6 +237,7 @@ int WINAPI wWinMain(HINSTANCE me, HINSTANCE, PWSTR line, int) {
   app->browseAgain();
   app->link.start();
   everyTenMinutes();
+  everyMinute(0);
   if (!testing || GetEnvironmentVariableW(L"SHLORP_UPDATES", nullptr, 0))
     after(testing ? 0 : 15'000, [] { app->checkForUpdate(); });
 

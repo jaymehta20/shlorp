@@ -1,10 +1,67 @@
 import Foundation
 import Network
 
+/// What a Wire runs over: a connection on the network, or one over Bluetooth.
+@MainActor package protocol Line: AnyObject {
+    /// Where the other side is, as an address that works from other devices too, or nothing.
+    var host: String { get }
+    /// Too slow for photos.
+    var slow: Bool { get }
+    /// At most this many bytes, as soon as there are some.
+    func receive(_ count: Int) async throws -> Data
+    func send(_ data: Data)
+    /// Returns once it has left.
+    func send(last data: Data) async
+    func end()
+}
+
+@MainActor private final class NetLine: Line {
+    private let connection: NWConnection
+    init(_ connection: NWConnection, lost: @escaping @MainActor () -> Void) {
+        self.connection = connection
+        // nobody there: macOS would wait for a better network, and we would miss the other side
+        // saying it is back
+        connection.stateUpdateHandler = { state in
+            if case .waiting = state { MainActor.assumeIsolated { lost() } }
+        }
+        connection.start(queue: .main)
+    }
+    var slow: Bool { false }
+    var host: String {
+        guard
+            case .hostPort(let h, _) = connection.currentPath?.remoteEndpoint ?? connection.endpoint
+        else { return "" }
+        let s = "\(h)".split(separator: "%").first.map(String.init) ?? ""
+        return s.hasPrefix("::ffff:") ? String(s.dropFirst(7)) : s
+    }
+    func receive(_ count: Int) async throws -> Data {
+        try await withCheckedThrowingContinuation { go in
+            connection.receive(
+                minimumIncompleteLength: min(count, 64 << 10), maximumLength: count
+            ) { data, _, _, error in
+                if let data, !data.isEmpty {
+                    go.resume(returning: data)
+                } else {
+                    go.resume(throwing: error ?? WireError.closed)
+                }
+            }
+        }
+    }
+    func send(_ data: Data) { connection.send(content: data, completion: .idempotent) }
+    func send(last data: Data) async {
+        await withCheckedContinuation { go in
+            connection.send(
+                content: data, contentContext: .finalMessage, isComplete: true,
+                completion: .contentProcessed { _ in go.resume() })
+        }
+    }
+    func end() { connection.cancel() }
+}
+
 /// Length-prefixed messages over one connection. Everything runs on the main queue: the work per
 /// message is tiny (AES runs at gigabytes a second), and it rules out races.
 @MainActor public final class Wire {
-    private let connection: NWConnection
+    private var line: Line!
     public var limit = maxHandshake
     public private(set) var lastHeard = ContinuousClock.now
     public private(set) var closed = false
@@ -14,23 +71,12 @@ import Network
     private(set) var began = Date.now
 
     public init(_ connection: NWConnection) {
-        self.connection = connection
-        // nobody there: macOS would wait for a better network, and we would miss the other side
-        // saying it is back
-        connection.stateUpdateHandler = { [weak self] state in
-            if case .waiting = state { MainActor.assumeIsolated { self?.close() } }
-        }
-        connection.start(queue: .main)
+        line = NetLine(connection) { [weak self] in self?.close() }
     }
+    package init(_ line: Line) { self.line = line }
 
-    /// Where the other side is, as an address that works from other devices too.
-    var host: String {
-        guard
-            case .hostPort(let h, _) = connection.currentPath?.remoteEndpoint ?? connection.endpoint
-        else { return "" }
-        let s = "\(h)".split(separator: "%").first.map(String.init) ?? ""
-        return s.hasPrefix("::ffff:") ? String(s.dropFirst(7)) : s
-    }
+    var host: String { line.host }
+    var slow: Bool { line.slow }
 
     public static var tcp: NWParameters {
         let tcp = NWProtocolTCP.Options()
@@ -60,40 +106,23 @@ import Network
         var all = Data()
         while all.count < count {
             // in parts, so that a photo on a slow network counts as being heard
-            let left = count - all.count
-            all += try await withCheckedThrowingContinuation { go in
-                connection.receive(
-                    minimumIncompleteLength: min(left, 64 << 10), maximumLength: left
-                ) { data, _, _, error in
-                    if let data, !data.isEmpty {
-                        go.resume(returning: data)
-                    } else {
-                        go.resume(throwing: error ?? WireError.closed)
-                    }
-                }
-            }
+            all += try await line.receive(count - all.count)
             lastHeard = .now
         }
         return all
     }
 
     public func write(_ body: Data) { push(frame(body)) }
-    package func push(_ part: Data) { connection.send(content: part, completion: .idempotent) }
+    package func push(_ part: Data) { line.send(part) }
 
     public func close() {
         guard !closed else { return }
         closed = true
-        connection.cancel()
+        line.end()
     }
 
     /// For a last word before hanging up: returns once it has left.
-    func say(last body: Data) async {
-        await withCheckedContinuation { go in
-            connection.send(
-                content: frame(body), contentContext: .finalMessage, isComplete: true,
-                completion: .contentProcessed { _ in go.resume() })
-        }
-    }
+    func say(last body: Data) async { await line.send(last: frame(body)) }
 
     /// `quiet`: not while something is still coming in, because an answer can be behind a photo.
     public func close(

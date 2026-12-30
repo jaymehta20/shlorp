@@ -78,5 +78,9 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.02.00"))
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.12.2")
+    // tells that a text message with a login code came, without a permission to read them
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.3.1")
+    // it brings one from 2019 that is too old for the rest
+    constraints { implementation("androidx.fragment:fragment:1.8.9") }
     testImplementation("junit:junit:4.13.2")
 }

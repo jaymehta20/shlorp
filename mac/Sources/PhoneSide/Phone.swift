@@ -12,6 +12,7 @@ import Network
     public private(set) var computer = "", got: [(Data, UInt8, Data)] = [], acked: [Data] = [],
         roster = Data()
     public var answers = true
+    public private(set) var pings = 0
     public var pipe: Wire?
     private var channel: Channel?
     let name: String
@@ -73,9 +74,10 @@ import Network
         )
     }
 
-    public func connect(_ to: NWEndpoint) async throws {
+    public func connect(_ to: NWEndpoint) async throws { try await connect(over: open(to)) }
+    package func connect(over p: Wire) async throws {
         guard let them else { throw WireError.refused }
-        let p = open(to)
+        pipe = p
         let key = P256.KeyAgreement.PrivateKey()
         let pub = key.publicKey.x963Representation
         p.write(Data([0x12]) + id + pub)
@@ -100,7 +102,9 @@ import Network
                     (Data(body.prefix(16)), body[body.startIndex + 20], Data(body.dropFirst(21))))
                 if answers { try? post(.ack, Data(body.prefix(16))) }
             case .ack: acked.append(body)
-            case .ping: if answers { try? post(.pong) }
+            case .ping:
+                pings += 1
+                if answers { try? post(.pong) }
             case .roster: roster = body
             default: break
             }

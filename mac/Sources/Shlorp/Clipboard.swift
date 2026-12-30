@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 @MainActor final class Clipboard {
     var copied: (Clip.Body) -> Void = { _ in }
     var tooBig: () -> Void = {}
+    /// Somebody is at the Mac. Called many times a second.
+    var used: () -> Void = {}
     private let board: NSPasteboard
     private var count: Int, seen = 0
     private var timer: Timer?
@@ -52,6 +54,7 @@ import UniformTypeIdentifiers
             board.name == .general
             && CGEventSource.secondsSinceLastEventType(
                 .combinedSessionState, eventType: CGEventType(rawValue: ~0)!) > 60
+        if !away { used() }
         let t = Timer(timeInterval: fresh ? 0.05 : away ? 1 : 0.25, repeats: false) {
             [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }

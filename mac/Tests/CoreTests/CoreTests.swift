@@ -58,6 +58,57 @@ import XCTest
         XCTAssertEqual(clips.first?.from, "Pixel 7")
     }
 
+    /// Streams instead of a network, as Bluetooth gives them: text goes, a photo waits for Wi-Fi.
+    func testOverTheAir() async throws {
+        await start()
+        let p = try await paired()
+        let host = link.devices[0].host
+        func ends() -> (AirLine, AirLine) {
+            var a: (InputStream?, OutputStream?)
+            var b: (InputStream?, OutputStream?)
+            Stream.getBoundStreams(withBufferSize: 200, inputStream: &a.0, outputStream: &b.1)
+            Stream.getBoundStreams(withBufferSize: 200, inputStream: &b.0, outputStream: &a.1)
+            return (AirLine(a.0!, a.1!), AirLine(b.0!, b.1!))
+        }
+        let (here, there) = ends()
+        link.accept(Wire(here))
+        try await p.connect(over: Wire(there))
+        Task { await p.listen() }
+        await until("near") { self.link.isNear(self.link.devices[0]) }
+        XCTAssertEqual(link.devices[0].host, host, "still knows where it is on the Wi-Fi")
+        let photo = Clip(.image(randomBytes(100_000)))
+        let long = String(repeating: "é", count: maxAir / 2)
+        link.send(photo)
+        link.send(Clip(.text(long)))
+        await until("text overtakes the photo") { p.got.map(\.2) == [Data(long.utf8)] }
+        XCTAssertTrue(link.isWaiting(photo))
+        try p.send(1, Data("back".utf8))
+        await until("the other way") { self.clips.first?.title == "back" }
+
+        let air = p.pipe
+        try await p.connect(self.here)
+        Task { await p.listen() }
+        await until("the photo, now on Wi-Fi") { p.got.count == 2 }
+        await until("the air is free again") { air!.closed || !self.link.isWaiting(photo) }
+        XCTAssertTrue(link.isNear(link.devices[0]))
+
+        // nobody can pair that way
+        let (inside, stranger) = ends()
+        link.startPairing()
+        link.accept(Wire(inside))
+        let s = Wire(stranger)
+        s.write([0x11] + randomBytes(16))
+        let answer = try? await s.read()
+        XCTAssertNil(answer)
+    }
+
+    func testNameInTheAir() {
+        let id = Data(0..<16)
+        XCTAssertEqual(
+            airName(id, day: 20817, door: 0x80).hex, "73686c6f72703261fa34196d34bd0080")
+        XCTAssertNotEqual(airName(id, day: 20818, door: 0x80), airName(id, day: 20817, door: 0x80))
+    }
+
     func testWaitsWhileAwayAndKeepsOrder() async throws {
         await start()
         let p = try await paired()
@@ -213,6 +264,22 @@ import XCTest
         p.answers = false
         link.check()
         await until("gone") { !self.link.isNear(self.link.devices[0]) }
+    }
+
+    /// Only a phone that waits for login codes is kept awake: it costs a little.
+    func testWakesPhonesThatAsk() async throws {
+        await start()
+        let a = try await paired("A")
+        let b = try await paired("B")
+        try await online(a)
+        try await online(b)
+        try a.post(.ping, Data([1]))
+        try a.send(1, Data("then".utf8))
+        await until("heard") { !self.clips.isEmpty }
+        link.wakePhones()
+        link.send(Clip(.text("both")))
+        await until("both") { a.got.count == 1 && b.got.count == 1 }
+        XCTAssertEqual([a.pings, b.pings], [1, 0])
     }
 
     func testHistory() {

@@ -160,6 +160,7 @@ struct Link {
   void send(const Clip &, const std::vector<Bytes> *to = nullptr);
   void keepWaiting(const std::vector<Clip> &kept);
   void check();
+  void wakePhones();
 
  private:
   using P = std::shared_ptr<Pipe>;

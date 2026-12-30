@@ -42,6 +42,10 @@ open class Send : ComponentActivity() {
         enableEdgeToEdge()
         window.isNavigationBarContrastEnforced = false
         setContent { clip?.let { Over(it) } }
+        begin(saved)
+    }
+
+    protected open fun begin(saved: Bundle?) {
         val text =
             (intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
                     ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
@@ -77,16 +81,20 @@ open class Send : ComponentActivity() {
 
     private fun go(c: Clip) {
         val id = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
-        val to = if (id == null) model.link.targets else model.link.devices.filter { it.id == id }
+        go(c, if (id == null) model.link.targets else model.link.devices.filter { it.id == id })
+    }
+
+    protected fun go(c: Clip, to: List<Device>) {
         if (to.isEmpty()) {
             model.say(
-                if (id == null) "Every device is switched off in Shlorp"
+                if (!intent.hasExtra(Intent.EXTRA_SHORTCUT_ID))
+                    "Every device is switched off in Shlorp"
                 else "This device was removed from Shlorp",
             )
             return finish()
         }
         model.send(c, to)
-        if (to.any { it.near })
+        if (to.any { it.takes(c) })
             lifecycleScope.launch {
                 model.enlarge(c)
                 clip = c

@@ -113,6 +113,37 @@ class WireTest {
         }
     }
 
+    /** The same as testNameInTheAir on the Mac. */
+    @Test
+    fun nameInTheAir() =
+        assertEquals(
+            "73686c6f72703261fa34196d34bd",
+            airName(ByteArray(16) { it.toByte() }, 20817).hex(),
+        )
+
+    @Test
+    fun loginCodes() {
+        for ((message, code) in
+            listOf(
+                "123456 is your OTP for login. Do not share it." to "123456",
+                "Your Google verification code is G-482913" to "482913",
+                "Your WhatsApp code: 123-456" to "123456",
+                "Use code 7781 to sign in" to "7781",
+                "Rs 24500 debited from a/c XX4321. OTP is 908172 for card ending 7788" to "908172",
+                "INR 15,000.00 at AMAZON, card ending 1234. 553201 is your one time password" to
+                    "553201",
+                "Dear customer, 602214 is the OTP for txn of Rs.1999 on 30-12-2026. Call 18001234567" to
+                    "602214",
+                "Your Steam code is K7XM2" to "K7XM2",
+                "验证码 382910，5分钟内有效" to "382910",
+                "Tu código es 4821." to "4821",
+                "Your code is 1234.\n\n@example.com #998877" to "998877",
+                "Your login code\n550 912\nexpires at 10:45" to "550912",
+                "See you at 10:45 in room 12" to null,
+                "Paid $5000 on 12/12/2026" to null,
+            )) assertEquals(message, code, codeIn(message))
+    }
+
     @Test
     fun whoIsOurs() {
         val a = Circle(port = 1234)

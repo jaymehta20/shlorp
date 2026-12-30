@@ -1,10 +1,19 @@
 package app.shlorp
 
+import android.Manifest
 import android.app.StatusBarManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.ComponentName
+import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -20,9 +29,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,7 +108,8 @@ fun Head(all: List<Device>, open: () -> Unit) {
 }
 
 private fun status(d: Device) =
-    if (d.near) "Connected" else if (d.forgotten) "It forgot this phone" else "Out of range"
+    if (d.air) "Connected over Bluetooth"
+    else if (d.near) "Connected" else if (d.forgotten) "It forgot this phone" else "Out of range"
 
 @Composable
 fun Calm(title: String, more: String, asleep: Boolean = false) {
@@ -172,7 +184,7 @@ fun LazyItemScope.Line(clip: Clip, now: Long, choose: () -> Unit, pick: () -> Un
             }
         }
         Say(clip.title, 16, Modifier.weight(1f), lines = 1)
-        val waits = clip.left.any { !it.near }
+        val waits = clip.left.any { !it.takes(clip) }
         Say(
             if (waits) "Waiting" else if (clip.flash) "Sent" else ago(now - clip.at),
             13,
@@ -231,7 +243,9 @@ private fun BoxScope.Sheet(
             .background(c.card, RoundedCornerShape(30.dp))
             .padding(horizontal = 12.dp, vertical = 20.dp),
     ) {
-        inside()
+        val scroll = rememberScrollState()
+        // only when it does not fit: otherwise a pull closes the sheet
+        Column(Modifier.verticalScroll(scroll, scroll.maxValue > 0)) { inside() }
     }
 }
 
@@ -313,6 +327,70 @@ private fun Switch(on: Boolean, label: String, set: (Boolean) -> Unit) {
     }
 }
 
+/** Something you can switch on, and what it does. */
+@Composable
+private fun Option(on: Boolean, title: String, more: String, set: (Boolean) -> Unit) =
+    Choice({ set(!on) }, 68) {
+        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            Say(title, 17)
+            Say(more, 14, color = Now.current.soft)
+        }
+        Switch(on, title, set)
+    }
+
+/** Text over Bluetooth. Android asks for it only when somebody switches it on. */
+@RequiresApi(31)
+@Composable
+private fun OverAir(m: Model) {
+    val here = LocalContext.current
+    val bluetooth = rememberLauncherForActivityResult(StartActivityForResult()) {}
+    val allow =
+        rememberLauncherForActivityResult(RequestMultiplePermissions()) { got ->
+            if (!got.values.all { it })
+                m.say("Allow Nearby devices for Shlorp in the settings of your phone")
+            else {
+                m.link.useAir(true)
+                if (
+                    here.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == false
+                )
+                    bluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            }
+        }
+    Option(
+        m.link.overAir,
+        "Connect without Wi-Fi",
+        "Text goes over Bluetooth when you are not on the same Wi-Fi. Photos wait. " +
+            "Switch it on in Shlorp on your Mac too.",
+    ) {
+        if (it)
+            allow.launch(
+                arrayOf(
+                    Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                ),
+            )
+        else m.link.useAir(false)
+    }
+}
+
+@Composable
+private fun LoginCodes(m: Model) {
+    val allow =
+        rememberLauncherForActivityResult(RequestPermission()) {
+            if (it) m.codes.set(true)
+            else m.say("Allow notifications for Shlorp in the settings of your phone")
+        }
+    Option(
+        m.codes.on,
+        "Login codes",
+        "When a code comes in a text message, Shlorp offers to put it on your computer. " +
+            "It cannot read your messages, only the one you allow.",
+    ) {
+        if (it && Build.VERSION.SDK_INT >= 33) allow.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else m.codes.set(it)
+    }
+}
+
 /** Your devices: who gets your copies, adding and removing. */
 @Composable
 fun BoxScope.Devices(open: Boolean, close: () -> Unit, m: Model) =
@@ -352,6 +430,8 @@ fun BoxScope.Devices(open: Boolean, close: () -> Unit, m: Model) =
         }) {
             Say("Add a device", 17)
         }
+        if (Build.VERSION.SDK_INT >= 31 && all.any { it.kind == MAC }) OverAir(m)
+        if (all.any { it.kind != PHONE }) LoginCodes(m)
         if (
             Build.VERSION.SDK_INT >= 33 &&
                 !remember(open) { here.getSharedPreferences("board", 0).getBoolean("tile", false) }

@@ -1,6 +1,10 @@
 import CryptoKit
 import Foundation
 import Network
+import os
+
+/// Who came and left, never what was copied.
+private let log = Logger(subsystem: "app.shlorp", category: "link")
 
 /// A device on this Wi-Fi that is not one of ours yet.
 public struct Found: Identifiable, Equatable, Sendable {
@@ -48,6 +52,7 @@ public struct Found: Identifiable, Equatable, Sendable {
     private var agree: (() -> Void)?
     private var pairingPipe: Wire?, asking: (id: Data, task: Task<Void, Never>)?
     private var guesses = 0
+    private var air: Air?
 
     public init(
         _ circle: Circle, name: String, kind: DeviceKind = .mac, service: String? = "_shlorp._tcp"
@@ -59,6 +64,8 @@ public struct Found: Identifiable, Equatable, Sendable {
         let pipe: Wire
         var channel: Channel
         var sending: Data?
+        /// It waits for login codes, and sleeps too deeply for that unless it hears from us.
+        var dozes = false
         init(_ pipe: Wire, _ channel: Channel) { (self.pipe, self.channel) = (pipe, channel) }
         @MainActor func post(_ kind: Kind, _ body: Data = Data()) {
             guard let sealed = try? channel.seal(kind, body) else { return pipe.close() }
@@ -85,7 +92,9 @@ public struct Found: Identifiable, Equatable, Sendable {
         guard let l = try? old ?? NWListener(using: Wire.tcp) else { return again() }
         listener = l
         l.service = card
-        l.newConnectionHandler = { [weak self] c in MainActor.assumeIsolated { self?.accept(c) } }
+        l.newConnectionHandler = { [weak self] c in
+            MainActor.assumeIsolated { self?.accept(Wire(c)) }
+        }
         l.stateUpdateHandler = { [weak self, weak l] state in
             MainActor.assumeIsolated {
                 guard let self, let l, l === self.listener else { return }
@@ -157,21 +166,38 @@ public struct Found: Identifiable, Equatable, Sendable {
         b.start(queue: .main)
     }
 
-    private func accept(_ connection: NWConnection) {
+    /// Text over Bluetooth for a phone that is near, but not on the same Wi-Fi. macOS asks for it
+    /// the first time, so only when somebody wants it.
+    public var overAir: Bool {
+        get { air != nil }
+        set {
+            guard newValue != overAir else { return }
+            air?.stop()
+            air =
+                newValue
+                ? Air(
+                    id: { [unowned self] in circle.me.id },
+                    came: { [unowned self] in accept($0) }) : nil
+            if !newValue { for s in sessions.values where s.pipe.slow { s.pipe.close() } }
+            tuneAir()
+        }
+    }
+    private func tuneAir() { air?.wanted = devices.contains { $0.kind.isPhone && !isNear($0) } }
+
+    func accept(_ pipe: Wire) {
         // somebody who only holds connections open must not keep our own devices out
         strangers.removeAll { $0.greeted || $0.closed }
         if strangers.count >= 16 { strangers.removeFirst().close() }
-        let pipe = Wire(connection)
         strangers.append(pipe)
         Task {
             pipe.close(after: .seconds(5)) { pipe.greeted }
             do {
                 let hi = try await pipe.read()
                 switch (hi.first, hi.count) {
-                case (0x11, 17): try await answerPair(pipe, Data(hi.dropFirst()))
+                case (0x11, 17) where !pipe.slow: try await answerPair(pipe, Data(hi.dropFirst()))
                 case (0x12, 82):
                     try await answerSession(pipe, Data(hi[1..<17]), key: Data(hi[17...]))
-                case (0x13, 17):
+                case (0x13, 17) where !pipe.slow:
                     let id = Data(hi.dropFirst())
                     // it is back, and a call from just before that is never answered
                     if let old = calling[id] {
@@ -376,6 +402,7 @@ public struct Found: Identifiable, Equatable, Sendable {
 
     private func rosterChanged() {
         save(circle)
+        tuneAir()
         for (_, s) in sessions { s.post(.roster, circle.roster) }
         changed()
     }
@@ -497,19 +524,25 @@ public struct Found: Identifiable, Equatable, Sendable {
         known()
         s.pipe.limit = maxFrame
         var now = devices[at]
-        (now.name, now.host, now.port) = (hi.name, s.pipe.host, hi.port)
+        (now.name, now.port) = (hi.name, hi.port)
+        if !s.pipe.slow { now.host = s.pipe.host }
         if now != devices[at] {
             circle.devices[at] = now
             save(circle)
         }
         sessions.updateValue(s, forKey: id)?.pipe.close()
+        let who = "\(hi.kind) \(id.prefix(2).hex)"
+        log.notice("\(who, privacy: .public) came, Bluetooth: \(s.pipe.slow)")
         defer {
             if sessions[id] === s {
+                log.notice("\(who, privacy: .public) left")
                 sessions[id] = nil
+                tuneAir()
                 changed()
             }
         }
         s.post(.roster, circle.roster)
+        tuneAir()
         changed()
         flush(id)
 
@@ -530,7 +563,9 @@ public struct Found: Identifiable, Equatable, Sendable {
                 waiting[id]?.removeAll { $0.id == body }
                 changed()
                 flush(id)
-            case .ping: s.post(.pong)
+            case .ping:
+                s.dozes = body.first == 1 || s.dozes
+                s.post(.pong)
             case .roster: try heard(body)
             default: break
             }
@@ -542,7 +577,9 @@ public struct Found: Identifiable, Equatable, Sendable {
     /// Waiting because a device is away, not because it is on its way right now.
     public func isWaiting(_ clip: Clip) -> Bool {
         waiting.contains { id, clips in
-            sessions[id] == nil && clips.contains { $0.body == clip.body }
+            clips.contains {
+                $0.body == clip.body && !(sessions[id].map { s in fits(clip, s) } ?? false)
+            }
         }
     }
 
@@ -568,12 +605,19 @@ public struct Found: Identifiable, Equatable, Sendable {
     }
 
     private func flush(_ id: Data) {
-        guard let s = sessions[id], s.sending == nil, let clip = waiting[id]?.first else { return }
+        guard let s = sessions[id], s.sending == nil,
+            let clip = waiting[id]?.first(where: { fits($0, s) })
+        else { return }
         s.sending = clip.id
         s.post(.clip, clip.wire)
-        let wait = Duration.seconds(5 + 4 * (clip.size >> 20))
+        let wait = Duration.seconds(5 + (s.pipe.slow ? clip.size / 5000 : 4 * (clip.size >> 20)))
         s.pipe.close(after: wait, quiet: .seconds(3)) { s.sending != clip.id }
     }
+
+    private func fits(_ clip: Clip, _ s: Session) -> Bool { !s.pipe.slow || clip.size <= maxAir }
+
+    /// Somebody uses this computer, and may be about to ask for a login code.
+    public func wakePhones() { for s in sessions.values where s.dozes { s.post(.ping) } }
 
     /// Notice a device that left without saying so, and look again for the ones that are away.
     public func check() {
@@ -593,6 +637,7 @@ public struct Found: Identifiable, Equatable, Sendable {
         browser = nil
         listener?.cancel()
         listener = nil
+        air?.stop()
         sessions.values.forEach { $0.pipe.close() }
     }
 }

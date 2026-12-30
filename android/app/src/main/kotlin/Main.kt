@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -123,6 +124,18 @@ class Main : ComponentActivity() {
                         }
                     m.link.nudge()
                 }
+            // an emulator has no Bluetooth: the same, over the network
+            "air" ->
+                rest.split(' ').let { (id, host, port) ->
+                    val s = java.net.Socket()
+                    lifecycleScope.launch {
+                        m.link.overAir(m.link.devices.first { it.id == id }, s) {
+                            s.connect(java.net.InetSocketAddress(host, port.toInt()))
+                            s.getInputStream() to s.getOutputStream()
+                        }
+                    }
+                }
+            "codes" -> m.codes.set(rest == "on")
             "confirm" -> m.link.confirm()
             "copy" -> m.copied(Clip.of(rest), true)
             "look" -> m.copied(Clip.of(rest), false) // there already when Shlorp started
@@ -146,7 +159,7 @@ class Main : ComponentActivity() {
                         m.link.devices.map {
                             it.name +
                                 (if (it.muted) " muted" else "") +
-                                if (it.near) "" else " away"
+                                if (it.air) " air" else if (it.near) "" else " away"
                         },
                     "shown ${m.shown?.clip?.title}",
                     "gone ${m.gone?.title} sent ${m.gone?.sent?.size} left ${m.gone?.left?.size}",
@@ -237,7 +250,7 @@ private fun Home(m: Model) {
         } else flight.show.animateTo(1f, tween(220, easing = Out))
         if (shown.leaves) { // it is already on its way: show what happened
             delay(160)
-            take(flight, flight.clip.sent.any { it.near }) { m.left(shown) }
+            take(flight, flight.clip.sent.any { it.takes(flight.clip) }) { m.left(shown) }
         }
     }
 
@@ -255,7 +268,7 @@ private fun Home(m: Model) {
             choose = f.clip
             return
         }
-        take(f, to.any { it.near }, speed) { m.send(f.clip, to) }
+        take(f, to.any { it.takes(f.clip) }, speed) { m.send(f.clip, to) }
     }
 
     Column(Modifier.widthIn(max = 480.dp).statusBarsPadding().padding(horizontal = 16.dp)) {
@@ -317,7 +330,7 @@ private fun Home(m: Model) {
                     if (ready) {
                         val pulled by
                             remember(flight) { derivedStateOf { flight.y.value < PULL * dp } }
-                        val go = targets.isEmpty() || targets.any { it.near }
+                        val go = targets.isEmpty() || targets.any { it.takes(flight.clip) }
                         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                             Row(
                                 Modifier.weight(1f)
@@ -390,10 +403,16 @@ private fun Home(m: Model) {
                                 else "On " + names(g.sent),
                                 "Paste it anywhere",
                             )
-                        g.left.any { it.near } ->
+                        g.left.any { it.takes(g) } ->
                             Calm(
                                 "On its way",
                                 if (g.file != null) "Big photos take a moment" else "Almost there",
+                            )
+                        g.left.any { it.near } ->
+                            Calm(
+                                "Waiting for Wi-Fi",
+                                "Too big for Bluetooth, it goes by itself",
+                                asleep = true,
                             )
                         else ->
                             Calm(

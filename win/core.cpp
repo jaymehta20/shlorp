@@ -488,6 +488,7 @@ struct Session {
   std::shared_ptr<Pipe> pipe;
   Bytes sendKey, receiveKey, sending;
   uint64_t sent = 0, received = 0;
+  bool dozes = false;  // it waits for login codes, and sleeps too deeply unless it hears from us
   Session(std::shared_ptr<Pipe> p, const Bytes &shared, const Bytes &pairSecret,
           const Bytes &transcript, bool called)
       : pipe(std::move(p)) {
@@ -998,6 +999,7 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
           flush(id);
           break;
         case Ping:
+          if (!body.empty() && body[0] == 1) s->dozes = true;
           s->post(Pong);
           break;
         case Roster:
@@ -1062,6 +1064,11 @@ void Link::flush(const Bytes &id) {
     return !s || s->sending != id;
   };
   s->pipe->closeAfter(5000 + 4000 * int64_t(c.body->size >> 20), done, 3000);
+}
+/// Somebody uses this computer, and may be about to ask for a login code.
+void Link::wakePhones() {
+  for (auto &[id, s] : std::map(sessions))
+    if (s->dozes) s->post(Ping);
 }
 /// Notice a device that left without saying so, and look again for the ones that are away.
 void Link::check() {

@@ -24,6 +24,8 @@ colours and pictures. For Android, Mac and Windows.
 - Your last copies are the same everywhere, and one tap brings one back.
 - Send to all your devices, some of them, or just one.
 - A device that is away gets its copies when it's back.
+- No Wi-Fi to share? Switch on Bluetooth, and text still gets to your Mac.
+- Login codes from text messages, on your computer in two taps, without giving Shlorp your messages.
 
 Set up once: compare six digits on two screens, and they know each other.
 
@@ -45,5 +47,6 @@ Shlorp is an alpha: it works, but expect a rough edge now and then.
   phones the person has connected, so that something copied there can be pasted here at once. A
   notification shows it. When it is stopped, copies only arrive after opening the app." They want a
   short video: connect a computer, close the app, copy on the computer, paste on the phone.
+- No permission for text messages is asked: login codes come through Google's SMS User Consent API.
 - App signing: choose to use our own key (`android.jks`), not a new one of Google. Only then can Play
   update the app of somebody who got it from the website. **This cannot be changed afterwards.**

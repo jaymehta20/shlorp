@@ -13,5 +13,6 @@
 <key>ATSApplicationFontsPath</key><string>.</string>
 <key>NSBonjourServices</key><array><string>_shlorp._tcp</string></array>
 <key>NSLocalNetworkUsageDescription</key><string>Shlorp uses your Wi-Fi to find your other devices and send copies straight to them.</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Shlorp uses Bluetooth to send text to your phone when it is not on the same Wi-Fi.</string>
 <key>NSDownloadsFolderUsageDescription</key><string>Only to put the disk image Shlorp came in in the Bin.</string>
 </dict></plist>

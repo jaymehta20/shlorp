@@ -39,6 +39,17 @@ carries things through it.
   not let apps read the clipboard in the background: the text menu, the share sheet, the quick
   settings button, or opening the app. An Accessibility service could do it without the tap, but
   some banking apps refuse to run next to one.
+- **Bluetooth is only for text without a shared Wi-Fi, and off until you switch it on,** on the phone
+  and on the Mac. It speaks the same protocol over an L2CAP channel. The phone does the looking: six
+  seconds when the screen goes on, at most once a minute, and it lets go 30 s after the screen goes
+  off, because nobody pastes on a phone that is off. The Mac only calls out while a phone is away.
+- **Login codes from text messages need no permission to read messages.** With it, Android would block
+  the download from the website, and Google Play would refuse the app. Google's own service tells
+  Shlorp that a message with a code came, a notification offers it, and Android shows that one
+  message and asks. Only the code goes to your computers. That service listens for five minutes, and
+  a phone on a desk sleeps too deeply to ask it again. So a computer that is in use pings a phone
+  that wants codes every four minutes, and one that nobody uses lets it sleep. It is
+  two taps for every code, and also off until you switch it on.
 - **Passwords are never sent.** Password managers mark them, and all three apps respect the mark.
 - **What comes in through Apple's Universal Clipboard stays on that Mac,** or two Macs would answer
   each other forever. So a copy from an iPhone does not travel on to Android.
@@ -57,6 +68,8 @@ carries things through it.
   Allow. So setup has a step for it, and Shlorp reads nothing before that.
 - macOS does not tell when something is copied. The app looks at a counter every 0.25 s, every
   second when nobody has touched the Mac for a minute, and not at all while the screens sleep.
+- `log show --last 1d --predicate 'subsystem == "app.shlorp"'` says when a device came and left, and
+  nothing about what was copied.
 - The settings menu opens on mouse **up**. On the way down it swallows the way up, and AppKit then
   waits for that forever.
 - Photos over 256 KB sit in a mapped file that is deleted at once, so they cost no memory.
@@ -68,6 +81,10 @@ carries things through it.
   the history and the clipboard, `Hole.kt` the camera hole, `Look.kt` colours and cards, `Main.kt`
   and `Parts.kt` the screens, `Send.kt` and `Tile.kt` sending from other apps, `App.kt` the service
   that keeps it alive.
+- `Air.kt` is Bluetooth and `Codes.kt` the login codes. The switch for Bluetooth needs Android 12:
+  before that, Android asks for your location to look for a device.
+- Google's library for the codes is the only one that is not from Android itself. A phone without
+  Google's services never gets an offer.
 - `targetSdk` is 36 on purpose: 37 needs a new permission for the local network.
 - Memory: photos are files in private storage, a big picture is only decoded while it is on the
   screen, and the screen itself is closed 20 s after you leave.
@@ -141,6 +158,7 @@ folder and its own clipboard, never yours. The scripts share `test/kit.ts` and r
 | `bun android/test/drive.ts photo.jpg` | Everything in the Android app, with the real Mac app |
 | `bun android/test/many.ts emulator-5554 emulator-5556` | Two phones and two Macs |
 | `bun android/test/network.ts small.jpg` | Android on a bad network, and among strangers |
+| `bun android/test/air.ts small.jpg` | A slow line without Wi-Fi, and login codes, in an emulator with Google Play |
 | `bun android/test/update.ts` | An update on Android |
 | `bun win/test/core.ts photo.jpg` | The Windows Core on a Mac, with the real Mac app and on a bad network |
 | `bun win/test/again.ts` | 48 restarts, connected again every time |
@@ -173,15 +191,16 @@ Release builds, Apple silicon and a Pixel 7.
 
 | | Mac | Android |
 |---|---|---|
-| Size | 0.9 MB | 1.8 MB |
+| Size | 0.9 MB | 2.0 MB |
 | Opens in | 13 ms | 0.15 to 0.4 s, from nothing |
 | Memory at rest | 31 MB | 11 MB, or 35 after you have opened it |
 | Processor at rest | 0.01 s in 6 s | nothing until something happens |
 
 ## Not done yet
 
-- Not tried on real devices: a day of use with several of them, phones other than the Pixel 7, a Mac
-  without a notch, and Windows on a real PC.
+- Not tried on real devices: Bluetooth, a day of use with several of them, phones other than the
+  Pixel 7, a Mac without a notch, and Windows on a real PC.
 - The keys of a device are in a file that only its user can read. With an Apple certificate they can
   move to the Keychain, which now would ask again after every update.
 - The Mac app is for Apple silicon only.
+- Windows does not have Bluetooth yet. Login codes do arrive there, like any other copy.
