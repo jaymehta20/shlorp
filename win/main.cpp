@@ -10,6 +10,7 @@ static void stopEverything() {
   app->swap();  // who never clicks Restart gets the update the next time
   app->link.stop();
   goodbye();
+  app->board.tidy({});
 }
 
 static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {

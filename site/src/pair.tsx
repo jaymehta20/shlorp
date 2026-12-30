@@ -1,7 +1,7 @@
 import { Phone } from '../kit/phone'
 import { Stage } from '../kit/stage'
 import type { Act } from '../kit/act'
-import { Dog, Mac, type NotchFace } from './parts'
+import { Dog, Mac, useTheme, type NotchFace } from './parts'
 
 // The same number on both screens, a yes on both, and that was the setup.
 
@@ -33,6 +33,7 @@ export function Pair() {
       poster={initial}
       script={script}
       cursor={{ at: 'rest' }}
+      theme={useTheme()}
       className="pair"
     >
       {(s) => {
@@ -41,7 +42,7 @@ export function Pair() {
           : { face: 'code', code: CODE, agreed: s.mac }
         return (
           <>
-            <Mac wall="night" app="Finder" now={now}>
+            <Mac app="Finder" now={now}>
               <span className="rest" data-target="rest" />
             </Mac>
             <Phone frame="android" width={300} time="18:42" className="hero__phone">
@@ -60,7 +61,7 @@ export function Pair() {
                 <div className="ask__ok">
                   <Dog size={96} />
                   <b>Copy something</b>
-                  <small>Then open Shlorp and it’s on MacBook Pro</small>
+                  <small>Then open Shlorp to send it to MacBook Pro</small>
                 </div>
               </div>
             </Phone>

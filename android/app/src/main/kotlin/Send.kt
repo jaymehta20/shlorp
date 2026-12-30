@@ -50,7 +50,10 @@ open class Send : ComponentActivity() {
             (intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
                     ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
                 ?.toString()
-        @Suppress("DEPRECATION") val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        // only what another app shares: a path could point at a file of our own
+        @Suppress("DEPRECATION")
+        val uri =
+            intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.takeIf { it.scheme == "content" }
         when {
             saved != null -> finish()
             fromClipboard -> window.decorView.postDelayed({ if (clip == null) finish() }, 8000)

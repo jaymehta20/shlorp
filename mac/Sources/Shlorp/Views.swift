@@ -175,6 +175,7 @@ private struct Glyph: View {
             case .text: icon(.text)
             case .link: icon(.link)
             case .code: icon(.code)
+            case .file: icon(.file)
             }
         }
         .frame(width: 28, height: 28).clipShape(shape).overlay(

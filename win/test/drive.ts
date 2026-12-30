@@ -2,8 +2,8 @@
 // Run: win/test/wine.sh once, then: win/build.sh debug && mac/build.sh debug &&
 // bun win/test/drive.ts photo.jpg (a small one). Pictures go to shots/.
 // Wine cannot show Bonjour, the real taskbar, soft shadows or Hindi letters: those need a real PC.
-import { copyFileSync, rmSync } from 'fs'
-import { type App, mac, ok, shotsIn, sleep, test } from '../../test/kit'
+import { copyFileSync, rmSync, writeFileSync } from 'fs'
+import { type App, mac, ok, sha256, shotsIn, sleep, test } from '../../test/kit'
 import { shell, thisMac, windowsApp } from './wine'
 
 const photo = process.argv[2]
@@ -61,6 +61,13 @@ async function copies() {
   await pc.until(/rows \["Photo".*board image/, 'a picture arrives and can be pasted')
   await sleep(500)
   await shot('6-photo')
+  writeFileSync(shots + '/Tax return.pdf', 'a tax return')
+  await studio.say('copyfile ' + inWine('Tax return.pdf'))
+  const sum = sha256(Buffer.from('a tax return')).slice(0, 12)
+  const pasted = new RegExp(`board (?!Z:)\\S+\\\\Tax return.pdf ${sum}`)
+  await pc.until(pasted, 'a file arrives and can be pasted')
+  await sleep(500)
+  await shot('6-file')
   await pc.say('secret hunter2')
   await sleep(200)
   await pc.say('local hunter2')
@@ -154,6 +161,7 @@ await test(
   () => {
     for (const app of [macbook, pc, studio]) app.kill()
     shell('pkill -f [r]un.exe')
-    for (const file of ['run.exe', 'photo.jpg']) rmSync(`${shots}/${file}`, { force: true })
+    for (const file of ['run.exe', 'photo.jpg', 'Tax return.pdf'])
+      rmSync(`${shots}/${file}`, { force: true })
   },
 )

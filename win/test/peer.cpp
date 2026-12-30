@@ -151,6 +151,23 @@ static int selfTest() {
   check(look("npm run build") == Look::code && look("if (a) {") == Look::code &&
             look("14 Hill Road") == Look::text && look("") == Look::text,
         "code");
+  // the same names as in CoreTests.swift and WireTest.kt
+  for (auto [name, safe] :
+       std::vector<std::pair<Bytes, Bytes>>{{"Tax 2026.pdf", "Tax 2026.pdf"},
+                                            {".env", ".env"},
+                                            {"..", "File"},
+                                            {"", "File"},
+                                            {"../a/b.txt", ".._a_b.txt"},
+                                            {"a:b?.pdf ", "a_b_.pdf"},
+                                            {"a. . ", "a"},
+                                            {"a‮gpj.exe", "agpj.exe"},
+                                            {"नमस्ते 👋.md", "नमस्ते 👋.md"},
+                                            {Bytes(300, 'x') + ".pdf", Bytes(176, 'x') + ".pdf"}})
+    check(fileName(name) == safe, name.c_str());
+  Clip pdf = Clip::parse(Clip(false, "%PDF", "", "", 0, "a/b.pdf").wire(), "Mac");
+  check(pdf.look == Look::file && pdf.title == "a_b.pdf" && pdf.text() == "%PDF", "a file");
+  check(Clip(false, "%PDF", "", "", 0, "a_b.pdf").same(pdf) && !Clip(false, "%PDF").same(pdf),
+        "the same file");
   check(Clip(false, "https://www.a.b/c  d\n e").title == "a.b/c d e", "title");
   History h;
   h.maxCount = 3;
@@ -178,8 +195,8 @@ static int selfTest() {
     other.merge("\1short");
     check(false, "short roster");
   } catch (Bad &) {}
-  for (Bytes bad :
-       {Bytes(16, 1) + Bytes(4, 0) + "\1\xff\xfe", Bytes(16, 1) + Bytes(4, 0) + "\3hi", Bytes("x")})
+  for (Bytes bad : {Bytes(16, 1) + Bytes(4, 0) + "\1\xff\xfe", Bytes(16, 1) + Bytes(4, 0) + "\4hi",
+                    Bytes("x"), Bytes(20, 1) + Bytes("\3\0a", 3), Bytes(20, 1) + "\3\3a.b"})
     try {
       Clip::parse(bad, "");
       check(false, "bad clip");
@@ -226,12 +243,15 @@ int main(int n, char **v) {
   Link link(c ? *c : Circle(), v[1], windows);
   History history;
   Bytes board = "-";
+  auto put = [&](const Clip &c) {
+    Bytes sum = hex(sha256(c.text())).substr(0, 12);
+    board = c.image ? "image " + sum : c.name.empty() ? c.text() : c.name + " " + sum;
+  };
   std::map<Bytes, Found> near;
   link.save = [&](const Circle &c) { std::ofstream(file) << c.save(); };
   link.arrived = [&](const Clip &c) {
     history.add(c);
-    if (history.clips[0].id == c.id)
-      board = c.image ? "image " + hex(sha256(c.text())).substr(0, 12) : c.text();
+    if (history.clips[0].id == c.id && !c.late) put(c);
   };
   link.start();
   std::string typed;
@@ -246,7 +266,7 @@ int main(int n, char **v) {
     auto copy = [&](Clip c) {
       history.add(c);
       link.send(c);
-      board = c.image ? "image " + hex(sha256(c.text())).substr(0, 12) : c.text();
+      put(c);
     };
     if (word == "meet") {
       std::stringstream s(rest);
@@ -266,11 +286,12 @@ int main(int n, char **v) {
     if (word == "yes") link.confirm();
     if (word == "close") link.stopPairing();
     if (word == "copy") copy(Clip(false, rest));
-    if (word == "copyimage") {
+    if (word == "copyimage" || word == "copyfile") {
       std::ifstream f(rest);
       std::stringstream s;
       s << f.rdbuf();
-      copy(Clip(true, s.str()));
+      bool image = word == "copyimage";
+      copy(Clip(image, s.str(), "", "", 0, image ? "" : rest.substr(rest.rfind('/') + 1)));
     }
     if (word == "sendto")
       named([&](auto &d) {

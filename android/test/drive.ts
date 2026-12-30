@@ -1,7 +1,8 @@
 // The trial app on a phone or an emulator, against the real Mac app over the network. 1 to 2 min.
 // Run: android/gradlew -p android assembleTrial && mac/build.sh debug &&
 // [SERIAL=emulator-5554] bun android/test/drive.ts [photo.jpg]. Pictures go to shots/.
-import { mac, ok, shotsIn, sleep, test } from '../../test/kit'
+import { readFileSync } from 'fs'
+import { mac, ok, sha256, shotsIn, sleep, someFile, test } from '../../test/kit'
 import { adb, anyDevice, packageName, phone } from './phone'
 
 const photo = process.argv[2]
@@ -63,18 +64,16 @@ async function pairing() {
 
 async function toTheMac() {
   await device.say('light on')
-  await device.say('copy Order 40-2291')
-  await macbook.until(/board Order 40-2291/, 'a new copy goes by itself when Shlorp opens')
-  await sleep(1100)
-  await device.shot('06-on-mac')
-  await device.until(/shown null.*gone Order.*left 0/, 'and the card has left')
   await device.say('look K7Q 2LM')
-  await sleep(500)
+  await sleep(1200)
   await device.shot('07-light')
-  ok('an old copy waits for you', !/K7Q/.test(await macbook.say()))
+  ok('nothing leaves by itself when Shlorp opens', !/K7Q/.test(await macbook.say()))
   await device.say('light off')
   device.press('Send to MacBook')
   await macbook.until(/board K7Q 2LM/, 'the button sends it')
+  await sleep(700)
+  await device.shot('06-on-mac')
+  await device.until(/shown null.*gone K7Q.*left 0/, 'and the card has left')
   await device.say('look https://github.com/emilkowalski/skills')
   await sleep(400)
   device.swipe(540, 700, 540, 350, 120)
@@ -96,6 +95,9 @@ async function fromTheMac() {
   await device.until(inOrder, 'five copies, in order, the last one on the clipboard')
   await sleep(700)
   await device.shot('09-from-mac')
+  await macbook.say('old From this morning')
+  await device.until(/clips \[Moved.*From this morning/, 'a late one goes in the list')
+  ok('and not on the clipboard', /shown Moved.*board Moved/.test(await device.say()))
   device.press('2F6FED')
   await sleep(500)
   await device.until(/board #2F6FED/, 'a tap on a row copies it')
@@ -105,10 +107,56 @@ async function fromTheMac() {
   await device.shot('11-code')
 }
 
+async function files() {
+  const name = 'Tax return 2026.pdf'
+  const { path, sum } = someFile()
+  const there = '/data/local/tmp/' + name
+  const saved = '/sdcard/Download/' + name
+  const sumOf = (file: string) => device.shell(`sha256sum '${file}'`).slice(0, 64)
+  adb(device.serial, 'push', path, there)
+  device.shell(`chmod 644 '${there}'; rm -f '${saved}'`)
+  await device.say('board Something')
+  await macbook.say('copyfile ' + path)
+  await device.until(/shown Tax return 2026.pdf/, 'a file from the Mac', 10000)
+  ok('the clipboard stays as it was', /board Something/.test(await device.say()))
+  await sleep(700)
+  await device.shot('08-file')
+  device.press('^Save"|Save')
+  await sleep(1500)
+  ok('Save puts it in Downloads', sumOf(saved) === sum, sumOf(saved))
+  device.press('^Open"|Open')
+  await sleep(2500)
+  ok('Open gives it to another app', !device.frontApp().includes(packageName), device.frontApp())
+  await device.shot('08-open', true)
+
+  await macbook.say('copy Between')
+  await device.until(/shown Between/, 'back again')
+  const all = device.shell('content query --uri content://media/external/downloads')
+  const id = all
+    .split('\n')
+    .find((line) => line.includes(name))
+    ?.match(/_id=(\d+)/)?.[1]
+  const share = `am start -a android.intent.action.SEND -n ${packageName}/app.shlorp.Send`
+  const uri = 'content://media/external/downloads/' + id
+  device.shell(
+    `${share} -t application/pdf --grant-read-uri-permission -d ${uri} ` +
+      `--eu android.intent.extra.STREAM ${uri}`,
+  )
+  const state = await macbook.until(/board \S+\/Tax return 2026.pdf/, 'the share sheet sends files')
+  const got = state.match(/board (\/.*?) \|/)![1]
+  ok('byte for byte', got !== path && sha256(readFileSync(got)) === sum)
+  await sleep(1000)
+  await macbook.say('copy Between again')
+  await device.until(/shown Between again/, 'a text')
+  await device.say('load ' + there)
+  await device.until(/gone Tax return 2026.pdf sent 1 left 0/, 'and it can be sent from Shlorp')
+  device.shell(`rm -f '${there}' '${saved}'`)
+}
+
 async function photos(photo: string) {
   adb(device.serial, 'push', photo, photoThere)
   device.shell('chmod 644 ' + photoThere)
-  await device.say('image ' + photoThere)
+  await device.say('load ' + photoThere)
   await macbook.until(/board public\.(jpeg|png)/, 'a photo on the Mac', 10000)
   await device.until(/gone Photo sent 1 left 0/, 'the phone knows it arrived')
   await sleep(600)
@@ -206,6 +254,7 @@ await test(
     await pairing()
     await toTheMac()
     await fromTheMac()
+    await files()
     if (photo) await photos(photo)
     await smoothness()
     await fromOtherApps()

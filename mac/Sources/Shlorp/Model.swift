@@ -113,9 +113,9 @@ struct News: Equatable {
         clipboard.look()  // something copied here a moment ago must not be lost under this one
         arrivedID = clip.id
         add(clip)
-        // it waited while something newer was copied
-        guard history.clips.first?.id == clip.id else { return }
-        clipboard.put(clip.body)
+        // it waited too long, or while something newer was copied
+        guard history.clips.first?.id == clip.id, !clip.late else { return }
+        clipboard.put(clip)
         if !open {
             tell(
                 News(
@@ -141,6 +141,7 @@ struct News: Equatable {
         if first { selected = rows.first?.id }
         let ids = Set(history.clips.map(\.id))
         for id in thumbs.keys where !ids.contains(id) { thumbs[id] = nil }
+        clipboard.tidy(keeping: ids)
         link.keepWaiting(history.clips)
     }
 
@@ -168,7 +169,7 @@ struct News: Equatable {
     /// in.
     func copySelected(byKeyboard: Bool = false) {
         guard justCopied == nil, let clip = rows.first(where: { $0.id == selected }) else { return }
-        clipboard.put(clip.body)
+        clipboard.put(clip)
         if byKeyboard { return close(animated: false) }
         justCopied = clip.id
         Task {  // long enough to see it happened
@@ -191,6 +192,7 @@ struct News: Equatable {
     func clear() {
         history.clear()
         link.keepWaiting([])
+        clipboard.tidy(keeping: [])
         thumbs = [:]
         refresh()
     }

@@ -1,10 +1,12 @@
-// Pictures of the page, one per section: node shot.mjs [width] [url]
+// Pictures of the page, one per section: node shot.mjs [width] [light|dark] [url]
 import { chromium } from 'playwright-core'
 import { mkdirSync } from 'fs'
 const w = +(process.argv[2] ?? 1280),
-  url = process.argv[3] ?? 'http://127.0.0.1:5199/',
+  colorScheme = process.argv[3] ?? 'light',
+  url = process.argv[4] ?? 'http://127.0.0.1:5199/',
   b = await chromium.launch({ channel: 'chrome' }),
   p = await b.newPage({
+    colorScheme,
     viewport: { width: w, height: w < 600 ? 800 : 860 },
     deviceScaleFactor: w < 600 ? 2 : 1,
   })
@@ -29,7 +31,7 @@ for (let i = 0; i < n; i++) {
     }),
   )
   await p.waitForTimeout(700)
-  await s.screenshot({ path: `shots/${w}-${i}.png` })
+  await s.screenshot({ path: `shots/${w}-${colorScheme}-${i}.png` })
 }
 console.log(
   'sections',

@@ -144,7 +144,7 @@ fun LazyItemScope.Line(clip: Clip, now: Long, choose: () -> Unit, pick: () -> Un
             .combinedClickable(
                 touch,
                 null,
-                onClickLabel = "Copy",
+                onClickLabel = if (clip.look == Clip.Look.File) "Show" else "Copy",
                 onLongClickLabel = "Send to",
                 onLongClick = choose,
                 onClick = pick,
@@ -177,6 +177,7 @@ fun LazyItemScope.Line(clip: Clip, now: Long, choose: () -> Unit, pick: () -> Un
                         when (clip.look) {
                             Clip.Look.Link -> R.drawable.ic_link
                             Clip.Look.Code -> R.drawable.ic_code
+                            Clip.Look.File -> R.drawable.ic_file
                             else -> R.drawable.ic_text
                         },
                         c.soft,

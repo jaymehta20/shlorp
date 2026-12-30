@@ -62,7 +62,7 @@ DUSK = Light(
 )
 NIGHT = Light(
     sky=['0b1230', '131e47', '1d2d5e', '2c4275', '45608f'],
-    orb=(222, 36, 8),
+    orb=(222, 78, 8),
     orb_colour='f3f1dc',
     far='24345f',
     far_snow='a9bfe2',
@@ -117,7 +117,9 @@ class Painter:
         dice = random.Random(9)
         for _ in range(self.light.stars):
             x, y = dice.randrange(WIDTH), int(dice.random() ** 1.5 * self.height * 0.5)
-            self.pixels[x, y] = rgb('ffffff' if dice.random() < 0.35 else '9fb4e6')
+            colour = rgb('ffffff' if dice.random() < 0.35 else '9fb4e6')
+            if y < 58:  # the page has small words below that
+                self.pixels[x, y] = colour
 
     def orb(self):
         middle_x, middle_y, radius = self.light.orb

@@ -25,6 +25,8 @@ class Device(
     var near by mutableStateOf(false)
     /** Only over Bluetooth, so big copies have to wait. */
     var air by mutableStateOf(false)
+    /** It said so: older versions hang up when they get a file. */
+    var files by mutableStateOf(false)
     /** Our copies do not go there by themselves. Only this phone knows. */
     var muted by mutableStateOf(muted)
     /** It says it does not know this phone. */
@@ -37,7 +39,8 @@ class Device(
     internal val nudge = Channel<Unit>(Channel.CONFLATED)
 
     /** Can this copy go there now? */
-    fun takes(clip: Clip) = near && (!air || clip.size <= MAX_AIR)
+    fun takes(clip: Clip) =
+        near && (!air || clip.size <= MAX_AIR) && (files || clip.look != Clip.Look.File)
 }
 
 /**

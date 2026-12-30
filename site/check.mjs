@@ -129,7 +129,24 @@ assert.deepEqual(
   [],
   'headings fit on a tablet',
 )
+const looks = (page) =>
+  page.evaluate(() => [
+    document.documentElement.dataset.theme,
+    getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)' ? 'light' : 'dark',
+    localStorage.theme ?? 'auto',
+  ])
+assert.deepEqual(await looks(t), ['light', 'light', 'auto'])
+await t.emulateMedia({ colorScheme: 'dark' })
+await t.waitForTimeout(100)
+assert.deepEqual(await looks(t), ['dark', 'dark', 'auto'], 'dark when the system turns dark')
+await t.locator('.theme').click()
+await t.waitForTimeout(400)
+assert.deepEqual(await looks(t), ['light', 'light', 'light'], 'the button chooses the other one')
 await t.goto(new URL('/privacy', url).href)
+assert.deepEqual(await looks(t), ['light', 'light', 'light'], 'on every page')
+await t.locator('.theme').click()
+await t.waitForTimeout(400)
+assert.deepEqual(await looks(t), ['dark', 'dark', 'auto'], 'and back is following again')
 assert.match(await t.locator('h1').innerText(), /We get nothing/, 'the stores link to this page')
 await b.close()
 console.log('page ok')

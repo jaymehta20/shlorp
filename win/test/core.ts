@@ -10,6 +10,7 @@ import {
   service,
   sha256,
   sleep,
+  someFile,
   start,
   test,
 } from '../../test/kit'
@@ -60,6 +61,15 @@ async function pcAndMac() {
   await macbook.until(/board नमस्ते from the PC/, 'and back, in any script')
   await pc.say('copyimage ' + photo)
   await macbook.until(/rows \["Photo"/, 'a photo reaches the Mac')
+  const { path, sum } = someFile()
+  await pc.say('copyfile ' + path)
+  const state = await macbook.until(/board \S+\/Tax return 2026.pdf/, 'a file with its name')
+  const there = state.match(/board (\/.*?) \|/)![1]
+  ok('byte for byte', there !== path && sha256(readFileSync(there)) === sum)
+  await macbook.say('copy Between')
+  await pc.until(/board Between/, 'a text')
+  await macbook.say('copyfile ' + path)
+  await pc.until(new RegExp('board Tax return 2026.pdf ' + sum.slice(0, 12)), 'a file from the Mac')
 }
 
 async function threeDevices() {

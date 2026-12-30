@@ -84,16 +84,16 @@ class WireTest {
         val folder = Files.createTempDirectory("shlorp").toFile()
         try {
             val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + b(7, 300_000)
-            val sent = Clip.picture(jpg.inputStream(), folder)!!
+            val sent = Clip.save(jpg.inputStream(), folder)!!
             assertEquals("jpg", sent.file!!.extension)
             assertEquals(jpg.size, sent.size)
             val got = Clip.fromMessage(sent.message(), File(folder, "other"), "Mac")
             assertArrayEquals(jpg, got.file!!.readBytes())
             assertEquals(sent.id, got.id)
             assertTrue(got.same(sent))
-            assertFalse(got.same(Clip.picture(b(7, 9).inputStream(), folder)!!))
+            assertFalse(got.same(Clip.save(b(7, 9).inputStream(), folder)!!))
             assertNull(
-                Clip.picture(
+                Clip.save(
                     object : java.io.InputStream() {
                         override fun read() = 1
 
@@ -111,6 +111,47 @@ class WireTest {
         } finally {
             folder.deleteRecursively()
         }
+    }
+
+    @Test
+    fun files() {
+        val folder = Files.createTempDirectory("shlorp").toFile()
+        try {
+            val sent = Clip.save("%PDF".byteInputStream(), folder, "Tax 2026.pdf")!!
+            assertEquals(Clip.Look.File, sent.look)
+            val m = sent.message()
+            assertEquals("\u0003\u000cTax 2026.pdf%PDF", m.decodeToString(21))
+            val got = Clip.fromMessage(m, File(folder, "other"), "Mac")
+            assertEquals("Tax 2026.pdf", got.title)
+            assertEquals("%PDF", got.file!!.readText())
+            assertEquals("pdf", got.file!!.extension)
+            assertTrue(got.same(sent))
+            for (bad in listOf("\u0000abc", "\u0004a.b", "\u0003a.b")) assertThrows(
+                BadMessage::class.java,
+            ) {
+                Clip.fromMessage(m.copyOf(21) + 3 + bad.toByteArray(), folder, "Mac")
+            }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    /** The same names as in CoreTests.swift and win/test/peer.cpp. */
+    @Test
+    fun fileNames() {
+        for ((name, safe) in
+            listOf(
+                "Tax 2026.pdf" to "Tax 2026.pdf",
+                ".env" to ".env",
+                ".." to "File",
+                "" to "File",
+                "../a/b.txt" to ".._a_b.txt",
+                "a:b?.pdf " to "a_b_.pdf",
+                "a. . " to "a",
+                "a\u202Egpj.exe" to "agpj.exe",
+                "नमस्ते 👋.md" to "नमस्ते 👋.md",
+                "x".repeat(300) + ".pdf" to "x".repeat(176) + ".pdf",
+            )) assertEquals(safe, name.asFileName())
     }
 
     /** The same as testNameInTheAir on the Mac. */

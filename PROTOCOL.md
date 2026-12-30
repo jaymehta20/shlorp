@@ -56,10 +56,10 @@ Plaintext is one kind byte and a body:
 | Kind | Body |
 |---|---|
 | 1 HELLO | kind (1), listening port (2), identity key (65), device name in UTF-8. Sent first by both sides, proves the key. |
-| 2 CLIP | clip id (16), age in milliseconds (4), type (1 = UTF-8 text, 2 = image file: PNG, JPEG, WebP, HEIC), bytes |
+| 2 CLIP | clip id (16), age in milliseconds (4), type (1 = UTF-8 text, 2 = image file: PNG, JPEG, WebP, HEIC, 3 = any other file), bytes. Type 3 starts with its name: length (1), UTF-8 |
 | 3 ACK | clip id |
 | 4 CONFIRM | empty, pairing only |
-| 5 PING / 6 PONG | empty. PING with one byte `1`, from a phone to a computer: "send me a PING every 4 minutes while somebody uses you" |
+| 5 PING / 6 PONG | empty. PING with one byte `1`, from a phone to a computer: "send me a PING every 4 minutes while somebody uses you". PING with one byte `2`, from everyone, right after ROSTER: "I take files" |
 | 7 ROSTER | entries: `1`, id (16), kind (1), identity key (65), port (2), host length (1), host, name length (1), name; or `0`, id (16) for a removed device |
 
 A clip goes from the device it was copied on straight to each other device; nobody passes it on. It stays queued
@@ -67,7 +67,13 @@ per device until that device's ACK arrives, one at a time and in order. The same
 answer it, but do not add it again. No ACK in 5 seconds plus 4 seconds per MB closes the connection, but not while
 something has come in during the last 3 seconds: the ACK can be behind a big clip. An empty clip is never sent.
 A clip was copied its age before its first byte arrived (not its last: a photo can take seconds).
-A clip that is older than the newest one a device already has goes in its history, not on its clipboard.
+A clip that is older than the newest one a device already has goes in its history, not on its clipboard. The same goes
+for one from a computer that was copied more than 5 minutes before it arrived: by then nobody is waiting for it.
+
+Older versions hang up on type 3. So a file waits until the other side has said that it takes files, and other clips go
+past it. A file without bytes or without a name is refused. The receiver never trusts the name: letters that turn the
+writing direction go, control characters and `/\:*?"<>|` become `_`, spaces in front and dots and spaces at the end go,
+an empty one becomes `File`, and it is cut to 180 bytes, keeping an extension of up to 20.
 A new session from the same device replaces the old one, but only after its HELLO has been checked.
 
 Both sides send ROSTER when a session starts and whenever theirs changes. Unknown members are added, a known id never

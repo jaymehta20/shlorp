@@ -61,7 +61,7 @@ void ready(Sock);
 
 // ---- copies
 constexpr size_t maxClip = 64 << 20;
-enum class Look { text, link, code, image, color };
+enum class Look { text, link, code, image, file, color };
 struct Clip {
   Bytes id;
   bool image = false;
@@ -71,8 +71,10 @@ struct Clip {
   Look look = Look::text;
   uint32_t rgb = 0;
   Bytes title;
+  Bytes name;         // only a file has one
+  bool late = false;  // it waited at another computer for so long that nobody expects it any more
   Clip() = default;
-  Clip(bool image, Bytes data, Bytes from = "", Bytes id = "", int64_t date = 0);
+  Clip(bool image, Bytes data, Bytes from = "", Bytes id = "", int64_t date = 0, Bytes name = "");
   bool same(const Clip &o) const;
   Bytes text() const { return Bytes(body->data, body->size); }
   Bytes wire() const;
@@ -204,5 +206,6 @@ struct Link {
   void flush(const Bytes &id);
 };
 Bytes tidy(Bytes name);
+Bytes fileName(const Bytes &);  // safe on every system: it can come from another device
 Bytes hex(const Bytes &);
 Bytes unhex(const Bytes &);

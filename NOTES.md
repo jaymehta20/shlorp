@@ -14,8 +14,8 @@ carries things through it.
 - **Mac:** the notch is the whole app. It grows to say that something arrived, and grows further
   into a list you can search. On a Mac without a notch the same shape hangs from the menu bar.
 - **Windows:** the same shape, from the top edge of the screen.
-- **Phone:** the big card is always what is on the clipboard. Its button sends it, and so does a
-  swipe up. A tap on a row puts that one on the clipboard, so it becomes the big card.
+- **Phone:** the big card is what is on the clipboard, or a file that just came. Its button sends it,
+  and so does a swipe up. Opening the app sends nothing by itself. A tap on a row puts that one on the clipboard, so it becomes the big card.
 - One history, the same everywhere.
 - On a computer the list is as tall as what is in it, up to seven copies.
 - Colour comes from the copies themselves. Green is only for the main button and good news.
@@ -54,6 +54,12 @@ carries things through it.
 - **What comes in through Apple's Universal Clipboard stays on that Mac,** or two Macs would answer
   each other forever. So a copy from an iPhone does not travel on to Android.
 - **A copy that waited while something newer was copied** goes in the history, not on the clipboard.
+- **What comes late does not surprise you.** A copy from a computer that is over five minutes old when
+  it arrives goes in the history too, without a card, a notch or your clipboard.
+- **Any file, one at a time, up to 64 MB.** Folders and several files at once stay where they are, and
+  so does a file that was cut on Windows. A computer puts a file it gets in a temporary folder, marked
+  as downloaded, and on the clipboard, and deletes it when something else is copied. A phone shows it
+  with Open and Save, and leaves its clipboard alone.
 - **The history is gone when the app quits.** It holds 100 copies or 128 MB, and one copy can be
   64 MB.
 
@@ -107,6 +113,8 @@ carries things through it.
 
 - Vite, with React only for the parts that move. The words are plain HTML in `index.html`.
 - `kit/` has the parts we use of Stageshow, by Benji Taylor (MIT).
+- `src/theme.js` makes the page dark when the system is, and the button in the header turns it around.
+  `vite.config.ts` puts it in the head of every page, so nothing flashes.
 - The page has a notch of its own that reacts when you copy something, and the list on it works.
 - `art/land.py` draws the landscapes. `release/window.py` uses the same one for the window of the
   disk image, which has to look right with and without the bars at the bottom of Finder.
@@ -199,7 +207,7 @@ Release builds, Apple silicon and a Pixel 7.
 ## Not done yet
 
 - Not tried on real devices: Bluetooth, a day of use with several of them, phones other than the
-  Pixel 7, a Mac without a notch, and Windows on a real PC.
+  Pixel 7, a Mac without a notch, and files between a real Windows PC and a phone.
 - The keys of a device are in a file that only its user can read. With an Apple certificate they can
   move to the Keychain, which now would ask again after every update.
 - The Mac app is for Apple silicon only.

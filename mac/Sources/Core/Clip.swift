@@ -5,9 +5,10 @@ public struct Clip: Identifiable, Equatable, Sendable {
     public enum Body: Equatable, Sendable {
         case text(String)
         case image(Data)
+        case file(String, Data)  // its name, and what is in it
     }
     public enum Look: Equatable, Sendable {
-        case text, link, code, image
+        case text, link, code, image, file
         case color(UInt32)
     }
 
@@ -15,20 +16,23 @@ public struct Clip: Identifiable, Equatable, Sendable {
     public let body: Body
     public let from: String?  // the device it came from, nil for this computer
     public var date: Date
+    /// It waited at another computer for so long that nobody expects it on the clipboard any more.
+    public internal(set) var late = false
     /// Worked out once, so a long list never has to look at a long text.
     public let look: Look
     public let title: String
 
     public init(id: Data = randomBytes(16), _ body: Body, from: String? = nil, date: Date = .now) {
         (self.id, self.from, self.date) = (id, from, date)
-        if case .image(let data) = body {
-            self.body = .image(data.offMemory)
-        } else {
-            self.body = body
-        }
         switch body {
-        case .image: (look, title) = (.image, "Photo")
+        case .image(let data):
+            self.body = .image(data.offMemory)
+            (look, title) = (.image, "Photo")
+        case .file(let name, let data):
+            (look, title) = (.file, name.asFileName)
+            self.body = .file(title, data.offMemory)
         case .text(let text):
+            self.body = body
             let start = text.prefix(400)
             look = Self.look(start.trimmingCharacters(in: .whitespacesAndNewlines))
             title = start.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -39,7 +43,7 @@ public struct Clip: Identifiable, Equatable, Sendable {
     public var size: Int {
         switch body {
         case .text(let t): t.utf8.count
-        case .image(let d): d.count
+        case .image(let d), .file(_, let d): d.count
         }
     }
 
@@ -66,6 +70,7 @@ public struct Clip: Identifiable, Equatable, Sendable {
         return switch body {
         case .text(let t): head + [1] + Data(t.utf8)
         case .image(let d): head + [2] + d
+        case .file(let name, let d): head + [3, UInt8(name.utf8.count)] + Data(name.utf8) + d
         }
     }
 
@@ -85,8 +90,35 @@ public struct Clip: Identifiable, Equatable, Sendable {
             }
             self.init(id: id, .text(text), from: from, date: date)
         case 2: self.init(id: id, .image(bytes), from: from, date: date)
+        case 3:
+            let end = 1 + Int(bytes[0])
+            guard bytes.count > end, let name = String(data: bytes[1..<end], encoding: .utf8)
+            else { throw WireError.badMessage }
+            self.init(id: id, .file(name, Data(bytes[end...])), from: from, date: date)
         default: throw WireError.badMessage
         }
+    }
+}
+
+extension String {
+    /// Safe as the name of a file on every system, because it can come from another device.
+    var asFileName: String {
+        var name = ""
+        for u in unicodeScalars {
+            switch u {
+            // letters that change direction can make "gpj.exe" look like "exe.jpg"
+            case "\u{200E}", "\u{200F}", "\u{202A}"..."\u{202E}", "\u{2066}"..."\u{2069}": break
+            case "\0"..<" ", "\u{7F}", "/", "\\", ":", "*", "?", "\"", "<", ">", "|": name += "_"
+            default: name.unicodeScalars.append(u)
+            }
+        }
+        name = name.trimmingCharacters(in: .whitespaces)
+        while let last = name.last, last == "." || last == " " { name.removeLast() }
+        let dot = name.lastIndex(of: ".") ?? name.endIndex
+        let kind = name[dot...].utf8.count <= 20 ? name[dot...] : ""
+        var stem = name.dropLast(kind.count)
+        while stem.utf8.count + kind.utf8.count > 180 { stem.removeLast() }
+        return name.isEmpty ? "File" : String(stem + kind)
     }
 }
 

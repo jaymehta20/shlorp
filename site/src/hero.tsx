@@ -2,7 +2,7 @@ import { Phone } from '../kit/phone'
 import { Stage } from '../kit/stage'
 import { Window } from '../kit/window'
 import type { Act } from '../kit/act'
-import { Mac, PhoneApp, type Card, type Copy, type NotchFace } from './parts'
+import { Mac, PhoneApp, useTheme, type Card, type Copy, type NotchFace } from './parts'
 
 // Copied on the Mac, it falls out of the phone's camera hole. Copied on the phone, it is ready to paste on the Mac.
 
@@ -22,6 +22,7 @@ type S = {
   calm: [string, string]
   asked: boolean
   ready: boolean
+  send?: 'shown' | 'pressed'
   fresh?: Copy
   notch: NotchFace
   typing: boolean
@@ -30,9 +31,10 @@ type S = {
 const initial: S = {
   sel: 0,
   card: { text: '', move: 'none' },
-  calm: ['Copy something', 'Then open Shlorp and it’s on MacBook Pro'],
+  calm: ['Copy something', 'Then open Shlorp to send it to MacBook Pro'],
   asked: true,
   ready: false,
+  send: undefined,
   fresh: undefined,
   notch: { face: 'idle' },
   typing: false,
@@ -61,11 +63,13 @@ async function script(a: Act<S>) {
   await a.set({ ready: true })
   await a.move('rest')
   await a.wait(1700)
-  // on the phone: another copy, and Shlorp is opened
+  // on the phone: another copy, Shlorp is opened, and Send
   await a.set({ card: { text: '', move: 'none' }, ready: false, fresh: ROW, sel: 0 })
-  await a.set({ card: { text: BOOKING, move: 'appear' } })
-  await a.wait(900)
-  await a.set({ card: { text: BOOKING, move: 'rise' } })
+  await a.set({ card: { text: BOOKING, move: 'appear' }, send: 'shown' })
+  await a.wait(1100)
+  await a.set({ send: 'pressed' })
+  await a.wait(200)
+  await a.set({ card: { text: BOOKING, move: 'rise' }, send: undefined })
   a.mark('rise')
   await a.wait(330)
   await a.set({
@@ -103,11 +107,12 @@ export function Hero() {
       keys={{ wide: 'bottom', compact: 'top' }}
       cursor={{ at: 'rest' }}
       greys="cool"
+      theme={useTheme()}
       className="hero"
     >
       {(s) => (
         <>
-          <Mac wall="day" app="Notes" now={s.notch}>
+          <Mac app="Notes" now={s.notch}>
             <Window title="Goa, Friday" className="note">
               <div className="note__page">
                 <div className="note__title">Goa, Friday</div>
@@ -136,6 +141,7 @@ export function Hero() {
               calm={s.calm}
               asked={s.asked}
               ready={s.ready}
+              send={s.send}
               fresh={s.fresh}
               rows={OLD}
             />

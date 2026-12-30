@@ -39,7 +39,7 @@ async function withoutWifi({ id, port }: { id: string; port: string }) {
   await device.say(`air ${id} ${device.thisMac()} ${port}`)
   await device.until(/MacBook air/, 'connected without it', 10000)
   adb(device.serial, 'push', photo, '/data/local/tmp/photo.jpg')
-  await device.say('image /data/local/tmp/photo.jpg')
+  await device.say('load /data/local/tmp/photo.jpg')
   await device.until(/waiting 1/, 'a photo waits')
   await device.say('copy From the train')
   await macbook.until(/board From the train/, 'and text goes past it')

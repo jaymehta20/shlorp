@@ -48,6 +48,7 @@ void App::glyph(const Clip &c, float x, float y) {
     if (!c.image)
       canvas.icon(c.look == Look::link   ? Icon::link
                   : c.look == Look::code ? Icon::code
+                  : c.look == Look::file ? Icon::file
                                          : Icon::text,
                   x + 6, y + 6, 16, Color::white(.78f));
   }

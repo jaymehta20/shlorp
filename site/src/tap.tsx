@@ -1,7 +1,7 @@
 import { Phone } from '../kit/phone'
 import { Stage } from '../kit/stage'
 import type { Act } from '../kit/act'
-import { CardFlight, Icon, Notch, type Card, type NotchFace } from './parts'
+import { CardFlight, Icon, Notch, useTheme, type Card, type NotchFace } from './parts'
 
 // In any app: copy, pull down, tap Shlorp. The card goes up through the camera hole and is on the Mac.
 
@@ -52,6 +52,7 @@ export function Tap() {
       poster={poster}
       script={script}
       cursor={{ at: 'place', style: 'touch' }}
+      theme={useTheme()}
       className="tap"
     >
       {(s, _, layout) => (

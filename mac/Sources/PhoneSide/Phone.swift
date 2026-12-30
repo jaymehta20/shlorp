@@ -103,7 +103,7 @@ import Network
                 if answers { try? post(.ack, Data(body.prefix(16))) }
             case .ack: acked.append(body)
             case .ping:
-                pings += 1
+                if body.isEmpty { pings += 1 }
                 if answers { try? post(.pong) }
             case .roster: roster = body
             default: break

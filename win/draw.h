@@ -5,7 +5,7 @@
 #include <d2d1.h>
 #include <d2d1helper.h>
 #include <dwrite_3.h>
-enum class Icon { text, link, code, search, gear, check, clock, laptop, phone, enter };
+enum class Icon { text, link, code, file, search, gear, check, clock, laptop, phone, enter };
 struct Box {
   float x, y, w, h;
   float right() const { return x + w; }

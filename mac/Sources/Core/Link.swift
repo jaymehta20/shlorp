@@ -66,6 +66,8 @@ public struct Found: Identifiable, Equatable, Sendable {
         var sending: Data?
         /// It waits for login codes, and sleeps too deeply for that unless it hears from us.
         var dozes = false
+        /// Older versions hang up when they get a file.
+        var takesFiles = false
         init(_ pipe: Wire, _ channel: Channel) { (self.pipe, self.channel) = (pipe, channel) }
         @MainActor func post(_ kind: Kind, _ body: Data = Data()) {
             guard let sealed = try? channel.seal(kind, body) else { return pipe.close() }
@@ -542,6 +544,7 @@ public struct Found: Identifiable, Equatable, Sendable {
             }
         }
         s.post(.roster, circle.roster)
+        s.post(.ping, Data([2]))  // files are welcome
         tuneAir()
         changed()
         flush(id)
@@ -551,7 +554,9 @@ public struct Found: Identifiable, Equatable, Sendable {
             guard sessions[id] === s else { return }
             switch kind {
             case .clip:
-                let clip = try Clip(wire: body, from: hi.name, began: s.pipe.began)
+                var clip = try Clip(wire: body, from: hi.name, began: s.pipe.began)
+                // computers send by themselves, people with a phone mean it
+                clip.late = !hi.kind.isPhone && clip.date < .now - 300
                 s.post(.ack, clip.id)
                 if !seen.contains(clip.id) {
                     seen = seen.suffix(200) + [clip.id]
@@ -566,6 +571,11 @@ public struct Found: Identifiable, Equatable, Sendable {
             case .ping:
                 s.dozes = body.first == 1 || s.dozes
                 s.post(.pong)
+                if body.first == 2, !s.takesFiles {
+                    s.takesFiles = true
+                    changed()
+                    flush(id)
+                }
             case .roster: try heard(body)
             default: break
             }
@@ -614,7 +624,9 @@ public struct Found: Identifiable, Equatable, Sendable {
         s.pipe.close(after: wait, quiet: .seconds(3)) { s.sending != clip.id }
     }
 
-    private func fits(_ clip: Clip, _ s: Session) -> Bool { !s.pipe.slow || clip.size <= maxAir }
+    private func fits(_ clip: Clip, _ s: Session) -> Bool {
+        (!s.pipe.slow || clip.size <= maxAir) && (clip.look != .file || s.takesFiles)
+    }
 
     /// Somebody uses this computer, and may be about to ask for a login code.
     public func wakePhones() { for s in sessions.values where s.dozes { s.post(.ping) } }

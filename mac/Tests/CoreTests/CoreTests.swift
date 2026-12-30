@@ -282,6 +282,42 @@ import XCTest
         XCTAssertEqual([a.pings, b.pings], [1, 0])
     }
 
+    /// An older version hangs up on a file, so it only goes to a device that said it takes them.
+    func testFiles() async throws {
+        await start()
+        let p = try await paired()
+        try await online(p)
+        let pdf = randomBytes(3 << 20)
+        link.send(Clip(.file("Tax 2026.pdf", pdf)))
+        link.send(Clip(.text("goes past it")))
+        await until("text") { p.got.count == 1 }
+        XCTAssertTrue(link.isWaiting(Clip(.file("Tax 2026.pdf", pdf))))
+        try p.post(.ping, Data([2]))
+        await until("the file") { p.got.count == 2 }
+        XCTAssertEqual(p.got[1].1, 3)
+        XCTAssertEqual(p.got[1].2, Data([12]) + Data("Tax 2026.pdf".utf8) + pdf)
+        try p.send(3, Data([8]) + Data("../a.zip".utf8) + pdf)
+        await until("and back") { self.clips.first?.body == .file(".._a.zip", pdf) }
+        XCTAssertEqual(clips[0].look, .file)
+        for bad in [Data([0]), Data([4]) + Data("a.b".utf8), Data([3]) + Data("a.b".utf8)] {
+            XCTAssertThrowsError(
+                try Clip(wire: randomBytes(16) + Data(count: 4) + [3] + bad, from: "x"))
+        }
+    }
+
+    /// The same names as in WireTest.kt and win/test/peer.cpp.
+    func testFileNames() {
+        for (name, safe) in [
+            ("Tax 2026.pdf", "Tax 2026.pdf"), (".env", ".env"), ("..", "File"), ("", "File"),
+            ("../a/b.txt", ".._a_b.txt"), ("a:b?.pdf ", "a_b_.pdf"), ("a. . ", "a"),
+            ("a\u{202E}gpj.exe", "agpj.exe"), ("नमस्ते 👋.md", "नमस्ते 👋.md"),
+            (
+                String(repeating: "x", count: 300) + ".pdf",
+                String(repeating: "x", count: 176) + ".pdf"
+            ),
+        ] { XCTAssertEqual(name.asFileName, safe) }
+    }
+
     func testHistory() {
         var h = History(maxCount: 3, maxBytes: 100)
         for t in ["a", "b", "a", "c", "d"] { h.add(Clip(.text(t))) }
@@ -503,6 +539,20 @@ import XCTest
         let phone = await node("Pixel", .phone, n[1].saved)
         n[0].link.send(Clip(.text("while away")))
         await until("arrives", 3) { phone.texts == ["while away"] }
+    }
+
+    /// What a computer sent by itself is not wanted on the clipboard ten minutes later. What
+    /// somebody sent with a phone is.
+    func testLate() async {
+        let n = [await node("Mac A"), await node("Mac B"), await node("Pixel", .phone)]
+        await pair(n[0], n[1])
+        await pair(n[2], n[1])
+        await until("connected") { n[1].near == 2 }
+        n[0].link.send(Clip(.text("old"), date: .now - 600), to: [n[0].device("Mac B")])
+        n[0].link.send(Clip(.text("new"), date: .now - 200), to: [n[0].device("Mac B")])
+        n[2].link.send(Clip(.text("meant"), date: .now - 600), to: [n[2].device("Mac B")])
+        await until("all three") { n[1].got.count == 3 }
+        XCTAssertEqual(n[1].got.filter(\.late).map(\.title), ["old"])
     }
 
     func testLateCopyKeepsItsPlace() {

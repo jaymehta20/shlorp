@@ -107,6 +107,11 @@ class Main : ComponentActivity() {
         val word = say.substringBefore(' ')
         val rest = say.substringAfter(' ', "")
         val m = model
+        /** Copied, and sent with the button. */
+        fun sent(clip: Clip) {
+            m.copied(clip)
+            m.shown?.let { m.send(it.clip) }
+        }
         when (word) {
             "pair" ->
                 rest.split(' ').let { (id, host, port) ->
@@ -137,10 +142,11 @@ class Main : ComponentActivity() {
                 }
             "codes" -> m.codes.set(rest == "on")
             "confirm" -> m.link.confirm()
-            "copy" -> m.copied(Clip.of(rest), true)
-            "look" -> m.copied(Clip.of(rest), false) // there already when Shlorp started
+            "look" -> m.copied(Clip.of(rest))
+            "copy" -> sent(Clip.of(rest))
             "board" -> Model.trialBoard = rest
-            "image" -> m.load(android.net.Uri.fromFile(java.io.File(rest))) { m.copied(it, true) }
+            // a picture or any other file
+            "load" -> m.load(android.net.Uri.fromFile(java.io.File(rest)), ::sent)
             "light" -> Model.trialLight = rest == "on"
             "update" -> rest.split(' ').let { (url, key) -> m.updater.check(url, key, true) }
             "install" -> m.updater.install()
@@ -248,10 +254,6 @@ private fun Home(m: Model) {
             flight.show.snapTo(1f)
             flight.y.animateTo(0f, bounce(.5f, .76f), 900 * dp)
         } else flight.show.animateTo(1f, tween(220, easing = Out))
-        if (shown.leaves) { // it is already on its way: show what happened
-            delay(160)
-            take(flight, flight.clip.sent.any { it.takes(flight.clip) }) { m.left(shown) }
-        }
     }
 
     LaunchedEffect(Unit) { m.read() } // right after pairing
@@ -278,12 +280,15 @@ private fun Home(m: Model) {
             Box(Modifier.fillMaxWidth().height(high).onPlaced { rest = it.boundsInRoot() })
             if (flight != null && shown != null)
                 Column {
-                    val ready = flight.clip.from == null && !shown.leaves
+                    val ready = flight.clip.from == null
+                    val file = flight.clip.look == Clip.Look.File
                     Box(
                         Modifier.fillMaxWidth()
                             .height(high)
                             .semantics {
-                                contentDescription = "On your clipboard: " + flight.clip.title
+                                contentDescription =
+                                    (if (file) "File: " else "On your clipboard: ") +
+                                        flight.clip.title
                             }
                             .then(
                                 if (!ready) Modifier
@@ -366,7 +371,24 @@ private fun Home(m: Model) {
                                     Glyph(R.drawable.ic_down, c.ink)
                                 }
                         }
-                    } else if (!shown.leaves)
+                    } else if (file)
+                        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                            for ((what, act) in listOf("Open" to m::open, "Save" to m::save)) Box(
+                                Modifier.weight(1f)
+                                    .height(56.dp)
+                                    .press { act(flight.clip) }
+                                    .background(if (what == "Open") c.go else c.fill, CircleShape),
+                                Alignment.Center,
+                            ) {
+                                Say(
+                                    what,
+                                    17,
+                                    color = if (what == "Open") c.onGo else c.ink,
+                                    weight = 500,
+                                )
+                            }
+                        }
+                    else
                         Row(
                             Modifier.fillMaxWidth().height(56.dp).semantics {
                                 liveRegion = LiveRegionMode.Polite
@@ -393,20 +415,29 @@ private fun Home(m: Model) {
                         g == null ->
                             Calm(
                                 "Copy something",
-                                "Then open Shlorp and it’s on " +
-                                    if (all.size == 1) all[0].name else "all your devices",
+                                "Then open Shlorp to send it to " +
+                                    if (all.size == 1) all[0].name else "your devices",
                             )
                         g.left.isEmpty() ->
                             Calm(
                                 if (g.sent.size > 1 && g.sent.size == all.size)
                                     "On all your devices"
                                 else "On " + names(g.sent),
-                                "Paste it anywhere",
+                                if (g.look == Clip.Look.File && g.sent.all { it.kind == PHONE })
+                                    "Open it there"
+                                else "Paste it anywhere",
                             )
                         g.left.any { it.takes(g) } ->
                             Calm(
                                 "On its way",
-                                if (g.file != null) "Big photos take a moment" else "Almost there",
+                                if (g.file != null) "Big ones take a moment" else "Almost there",
+                            )
+                        g.look == Clip.Look.File && g.left.any { it.near && !it.files } ->
+                            Calm(
+                                "Waiting for an update",
+                                "Files need the newest Shlorp on " +
+                                    names(g.left.filter { it.near && !it.files }),
+                                asleep = true,
                             )
                         g.left.any { it.near } ->
                             Calm(

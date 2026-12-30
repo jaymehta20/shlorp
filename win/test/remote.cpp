@@ -3,6 +3,8 @@
 #include "../app.h"
 #include <algorithm>
 #include <cstdio>
+#include <shellapi.h>
+#include <shlobj.h>
 #include <sstream>
 
 static void picture(const Bytes &file) {  // what is really on the screen where our window is
@@ -96,6 +98,11 @@ static void obey(const Bytes &line) {
   if (word == "local") copyText(rest, L"CanUploadToCloudClipboard");  // zero: it may not
   if (word == "copyimage")
     if (auto b = readFile(wide(rest))) copy(CF_DIB, asDib(*b));
+  if (word == "copyfile") {
+    Wide path = wide(rest) + Wide(2, L'\0');
+    DROPFILES head{sizeof(DROPFILES), {}, FALSE, TRUE};
+    copy(CF_HDROP, Bytes((char *)&head, sizeof head) + Bytes((char *)path.data(), path.size() * 2));
+  }
   if (word == "sendto") named([&](auto &d) { app->sendTo(app->rows[0], {d.id}); });
   if (word == "mute") named([&](auto &d) { link.mute(d.id, !d.muted); });
   if (word == "remove") named([&](auto &d) { link.forget(d.id); });
@@ -144,6 +151,10 @@ static void obey(const Bytes &line) {
     if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
       board = narrow((const wchar_t *)GlobalLock(h));
       GlobalUnlock(h);
+    } else if (HANDLE f = GetClipboardData(CF_HDROP)) {
+      wchar_t path[MAX_PATH];
+      DragQueryFileW((HDROP)f, 0, path, MAX_PATH);
+      board = narrow(path) + " " + hex(sha256(readFile(path).value_or(""))).substr(0, 12);
     } else if (HANDLE d = GetClipboardData(CF_DIB))
       board = "image " + std::to_string(GlobalSize(d));
     CloseClipboard();

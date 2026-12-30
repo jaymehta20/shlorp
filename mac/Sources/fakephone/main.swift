@@ -1,5 +1,5 @@
 // A pretend phone for testing the real app: fakephone <port>, then: pair | connect | text <words> |
-// image <file> | leave
+// image <file> | takesfiles | file <file> | leave
 import Core
 import Foundation
 import Network
@@ -30,10 +30,15 @@ let to = NWEndpoint.hostPort(host: "127.0.0.1", port: .init(CommandLine.argument
             try phone.send(2, data)
             while phone.acked.count == n { try await Task.sleep(for: .milliseconds(1)) }
             print("image \(data.count) bytes answered in \(ContinuousClock.now - start)")
+        case "takesfiles": try phone.post(.ping, Data([2]))
+        case "file":
+            let url = URL(fileURLWithPath: rest)
+            let name = Data(url.lastPathComponent.utf8)
+            try phone.send(3, [UInt8(name.count)] + name + Data(contentsOf: url))
         case "leave": phone.pipe?.close()
         case "got":
             print(
-                "got \(phone.got.map { $0.1 == 1 ? String(decoding: $0.2, as: UTF8.self) : "image \($0.2.count) bytes" })"
+                "got \(phone.got.map { $0.1 == 1 ? String(decoding: $0.2, as: UTF8.self) : "type \($0.1) of \($0.2.count) bytes" })"
             )
         default: break
         }

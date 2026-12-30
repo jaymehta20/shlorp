@@ -462,6 +462,7 @@ class Link(
         launch(IO) { for (make in s.out) wire.write(s.channel.seal(make())) }
         d.session?.wire?.close()
         d.session = s
+        d.files = false
         d.near = true
         d.air = wire.slow
         d.forgotten = false
@@ -475,6 +476,7 @@ class Link(
         }
         try {
             s.post(Kind.ROSTER, circle.roster())
+            s.post(Kind.PING, byteArrayOf(2)) // files are welcome
             if (awaitCode()) s.post(Kind.PING, byteArrayOf(1))
             flush(d)
             while (true) {
@@ -498,6 +500,9 @@ class Link(
                         if (clip!!.id !in seen) {
                             seen += clip.id
                             if (seen.size > 200) seen.removeFirst()
+                            // computers send by themselves, people with a phone mean it
+                            clip.late =
+                                d.kind != PHONE && clip.at < System.currentTimeMillis() - 300_000
                             arrived(clip)
                         }
                         s.post(Kind.ACK, body)
@@ -513,6 +518,10 @@ class Link(
                             }
                     Kind.PING -> {
                         s.post(Kind.PONG)
+                        if (body.firstOrNull() == 2.toByte()) {
+                            d.files = true
+                            flush(d)
+                        }
                         awaitCode()
                     }
                     Kind.ROSTER -> heard(body)

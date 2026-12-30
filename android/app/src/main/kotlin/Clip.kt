@@ -13,8 +13,8 @@ import java.security.MessageDigest
 
 /**
  * One thing that was copied, on any device. The rules for looks and titles are the same as in
- * Clip.swift. Pictures live in a file: this process runs all day, so its memory has to stay small.
- * `mark` is the hash of the file.
+ * Clip.swift. Pictures and files live in a `file`: this process runs all day, so its memory has to
+ * stay small. `mark` is the hash of it. The `text` of a file is its name, a picture has none.
  */
 class Clip
 private constructor(
@@ -31,9 +31,12 @@ private constructor(
         Code,
         Color,
         Image,
+        File,
     }
 
     var at = System.currentTimeMillis()
+    /** It waited at a computer for so long that nobody expects it on the clipboard any more. */
+    var late = false
     val look: Look
     val title: String
     var thumb by mutableStateOf<Bitmap?>(null) // for the list
@@ -47,13 +50,18 @@ private constructor(
         val start = text.take(400).trim()
         look =
             when {
-                file != null -> Look.Image
+                file != null -> if (text.isEmpty()) Look.Image else Look.File
                 COLOR.matches(start) -> Look.Color
                 LINK.matches(start) -> Look.Link
                 CODE.containsMatchIn(start) -> Look.Code
                 else -> Look.Text
             }
-        title = if (file != null) "Photo" else start.replace(SPACES, " ").replace(SCHEME, "")
+        title =
+            when (look) {
+                Look.Image -> "Photo"
+                Look.File -> text
+                else -> start.replace(SPACES, " ").replace(SCHEME, "")
+            }
     }
 
     val color
@@ -74,7 +82,11 @@ private constructor(
             byteArrayOf(Kind.CLIP) +
                 id.unhex() +
                 ByteBuffer.allocate(4).putInt(age).array() +
-                (if (file == null) TEXT else IMAGE)
+                when (look) {
+                    Look.Image -> byteArrayOf(IMAGE)
+                    Look.File -> text.toByteArray().let { byteArrayOf(FILE, it.size.toByte()) + it }
+                    else -> byteArrayOf(TEXT)
+                }
         if (file == null) return head + text.toByteArray()
         val n = file.length().toInt()
         val all = head.copyOf(head.size + n)
@@ -92,6 +104,7 @@ private constructor(
     companion object {
         private const val TEXT: Byte = 1
         private const val IMAGE: Byte = 2
+        private const val FILE: Byte = 3
         private val COLOR = Regex("#[0-9a-fA-F]{6}")
         private val LINK = Regex("""https?://\S+|([a-z0-9-]+\.)+[a-z]{2,}/\S*""")
         private val CODE =
@@ -103,10 +116,11 @@ private constructor(
 
         fun of(text: String) = Clip(randomBytes(16).hex(), text, null, text.length, "", null)
 
-        /** Saves a picture. Null when it is over the limit. */
-        fun picture(
+        /** Saves a picture, or a file when it has a name. Null when it is over the limit. */
+        fun save(
             from: InputStream,
             folder: File,
+            name: String = "",
             id: String = randomBytes(16).hex(),
             device: String? = null,
         ): Clip? {
@@ -134,12 +148,16 @@ private constructor(
                         folder,
                         id +
                             "." +
-                            Model.kindOf(
-                                part.inputStream().use { s -> ByteArray(16).also { s.read(it) } },
-                            ),
+                            if (name.isEmpty())
+                                Model.kindOf(
+                                    part.inputStream().use { s ->
+                                        ByteArray(16).also { s.read(it) }
+                                    },
+                                )
+                            else name.substringAfterLast('.', "bin"),
                     )
                 part.renameTo(file)
-                return Clip(id, "", file, size.toInt(), hash.digest().hex(), device)
+                return Clip(id, name, file, size.toInt(), hash.digest().hex(), device)
             } finally {
                 part.delete()
             }
@@ -155,15 +173,40 @@ private constructor(
             device: String,
             began: Long = System.currentTimeMillis(),
         ): Clip {
-            if (m.size < 23 || m[21] !in TEXT..IMAGE) throw BadMessage()
+            if (m.size < 23 || m[21] !in TEXT..FILE) throw BadMessage()
             val id = m.copyOfRange(1, 17).hex()
             val at = began - ByteBuffer.wrap(m, 17, 4).int.toUInt().toLong()
             val clip =
-                if (m[21] == IMAGE)
-                    picture(m.inputStream(22, m.size - 22), folder, id, device)
+                if (m[21] != TEXT) {
+                    val named = if (m[21] == FILE) 1 + (m[22].toInt() and 255) else 0
+                    val start = 22 + named
+                    if (m.size <= start || named == 1) throw BadMessage()
+                    val name = if (named == 0) "" else m.decodeToString(23, start).asFileName()
+                    save(m.inputStream(start, m.size - start), folder, name, id, device)
                         ?: throw BadMessage()
-                else m.decodeToString(22, m.size).let { Clip(id, it, null, it.length, "", device) }
+                } else
+                    m.decodeToString(22, m.size).let { Clip(id, it, null, it.length, "", device) }
             return clip.also { it.at = at }
         }
     }
+}
+
+/** Safe as the name of a file on every system, because it can come from another device. */
+fun String.asFileName(): String {
+    val name =
+        // letters that change direction can make "gpj.exe" look like "exe.jpg"
+        replace(Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]"), "")
+            .replace(Regex("""[\x00-\x1F\x7F/\\:*?"<>|]"""), "_")
+            .trimStart(' ')
+            .trimEnd(' ', '.')
+    if (name.isEmpty()) return "File"
+    var stem = name.substringBeforeLast('.')
+    var kind = name.drop(stem.length)
+    if (kind.toByteArray().size > 20) {
+        stem = name
+        kind = ""
+    }
+    while ((stem + kind).toByteArray().size > 180) stem =
+        stem.dropLast(if (stem.last().isLowSurrogate()) 2 else 1)
+    return stem + kind
 }

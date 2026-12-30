@@ -1,7 +1,18 @@
 // The two apps, drawn the way they really look: the Mac's notch and the phone's camera hole.
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { Collapse } from '../kit/motion/Collapse'
 import { ICONS, type IconName } from './icons'
+
+/** Dark or light, as theme.js wrote it on the page. */
+export const useTheme = () =>
+  useSyncExternalStore(
+    (changed) => {
+      const watch = new MutationObserver(changed)
+      watch.observe(document.documentElement, { attributeFilter: ['data-theme'] })
+      return () => watch.disconnect()
+    },
+    () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'),
+  )
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   return (
@@ -95,13 +106,11 @@ export function Notch({
 
 /** The top of a Mac's screen, bezel and all. */
 export function Mac({
-  wall,
   app,
   now,
   children,
   style,
 }: {
-  wall: string
   app: string
   now: NotchFace
   children?: ReactNode
@@ -109,7 +118,7 @@ export function Mac({
 }) {
   return (
     <div className="mac" style={style}>
-      <div className="mac__screen" style={{ backgroundImage: `url(/${wall}.png)` }}>
+      <div className="mac__screen">
         <div className="mac__bar">
           <b>{app}</b>
           <span className="mac__menu">File</span>
@@ -139,21 +148,21 @@ const PAD = 26
 const DPR = 2
 const smooth = (t: number) => t * t * (3 - 2 * t)
 
-function paint(text: string, at: typeof AT) {
+function paint(text: string, at: typeof AT, dark: boolean) {
   const b = document.createElement('canvas')
   b.width = (at.w + 2 * PAD) * DPR
   b.height = (at.h + 2 * PAD) * DPR
   const g = b.getContext('2d')!
   g.scale(DPR, DPR)
-  g.shadowColor = 'rgba(0,0,0,.14)'
+  g.shadowColor = dark ? 'transparent' : 'rgba(0,0,0,.14)'
   g.shadowBlur = 20
   g.shadowOffsetY = 10
-  g.fillStyle = '#fff'
+  g.fillStyle = dark ? '#2a2a28' : '#fff'
   g.beginPath()
   g.roundRect(PAD, PAD, at.w, at.h, 28)
   g.fill()
   g.shadowColor = 'transparent'
-  g.fillStyle = '#1c1b1a'
+  g.fillStyle = dark ? '#f2f1ee' : '#1c1b1a'
   const small = at.h < 200
   let size = small ? 34 : 58
   let lines: string[]
@@ -185,6 +194,7 @@ function paint(text: string, at: typeof AT) {
 /** Near the camera hole a card narrows and stretches: the same sum as Hole.kt in the Android app. */
 export function CardFlight({ card, at = AT }: { card: Card; at?: typeof AT }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const dark = useTheme() === 'dark'
   useEffect(() => {
     const canvas = ref.current!
     const g = canvas.getContext('2d')!
@@ -197,7 +207,7 @@ export function CardFlight({ card, at = AT }: { card: Card; at?: typeof AT }) {
     let frame = 0
     const start = () => {
       if (!live) return
-      const b = paint(card.text, at)
+      const b = paint(card.text, at, dark)
       const draw = (y: number, show: number) => {
         g.setTransform(DPR, 0, 0, DPR, 0, 0)
         g.clearRect(0, 0, W, height)
@@ -260,7 +270,7 @@ export function CardFlight({ card, at = AT }: { card: Card; at?: typeof AT }) {
       live = false
       cancelAnimationFrame(frame)
     }
-  }, [card.move, card.text, at])
+  }, [card.move, card.text, at, dark])
   return <canvas ref={ref} className="flight" style={{ width: W, height: at.y + at.h + 2 * PAD }} />
 }
 
@@ -280,6 +290,7 @@ export function PhoneApp({
   calm,
   asked,
   ready,
+  send,
   fresh,
   rows,
 }: {
@@ -289,6 +300,7 @@ export function PhoneApp({
   calm: [string, string]
   asked: boolean
   ready: boolean
+  send?: 'shown' | 'pressed'
   fresh?: Copy
   rows: Copy[]
 }) {
@@ -313,6 +325,14 @@ export function PhoneApp({
       <div className="pa__ready" data-on={ready || undefined}>
         <Icon name="check" size={20} />
         Ready to paste
+      </div>
+      <div
+        className="pa__send"
+        data-on={!!send || undefined}
+        data-pressed={send === 'pressed' || undefined}
+      >
+        <Icon name="arrow-up" size={20} />
+        Send to {head}
       </div>
       <div className="pa__list">
         <Collapse open={!!fresh}>

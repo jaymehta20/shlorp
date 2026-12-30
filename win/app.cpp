@@ -29,8 +29,8 @@ App::App(Circle c, Bytes name_)
     tell(d.name + " is connected",
          n == 1 ? "Copy here, paste there" : "Copy on one, paste on all " + std::to_string(n + 1));
   };
-  board.copied = [this](bool image, Bytes b) {
-    Clip c(image, std::move(b));
+  board.copied = [this](bool image, Bytes b, Bytes name) {
+    Clip c(image, std::move(b), "", "", 0, std::move(name));
     add(c);
     link.send(c);
   };
@@ -41,7 +41,8 @@ App::App(Circle c, Bytes name_)
 void App::arrived(const Clip &c) {
   board.read();  // something copied here a moment ago must not be lost under this one
   add(c);
-  if (history.clips[0].id != c.id) return;  // it waited while something newer was copied
+  // it waited too long, or while something newer was copied
+  if (history.clips[0].id != c.id || c.late) return;
   bool put = board.put(c);
   if (open) return;
   if (!put) return tell(c.title, "It is in the list, the clipboard is busy", c.id);
@@ -66,6 +67,7 @@ void App::add(const Clip &c) {
                         [&](auto &c) { return c.id == t.first; });
   });
   link.keepWaiting(history.clips);
+  board.tidy(history.clips);
 }
 void App::refresh(bool animated) {
   rows = history.search(query);
@@ -117,6 +119,7 @@ void App::clear() {
   history.clips.clear();
   thumbs.clear();
   link.keepWaiting({});
+  board.tidy({});
   refresh();
 }
 

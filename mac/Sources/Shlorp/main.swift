@@ -134,6 +134,7 @@ enum Saved {
     func applicationWillTerminate(_ n: Notification) {
         _ = model.updater.swap()  // who never clicks Restart gets it the next time
         model.link.stop()
+        model.clipboard.tidy(keeping: [])
         RunLoop.main.run(until: .now + 0.1)  // the goodbye has to leave the Mac first
     }
     /// Opening the app again (Finder, Spotlight) shows the list.

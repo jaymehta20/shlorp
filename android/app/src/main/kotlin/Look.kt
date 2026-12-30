@@ -15,6 +15,7 @@ import android.text.SpannableString
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import android.text.format.Formatter
 import android.text.style.ForegroundColorSpan
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -284,6 +285,13 @@ fun paint(c: Context, clip: Clip, w: Int, h: Int, pad: Int, dp: Float, colors: C
                     Paint(Paint.FILTER_BITMAP_FLAG),
                 )
             }
+        Clip.Look.File -> {
+            bottom(lay(clip.title, type(28f), 3), 28 * dp)
+            val kind = clip.file!!.extension.uppercase()
+            val size = Formatter.formatShortFileSize(c, clip.size.toLong())
+            val more = if (kind == "BIN" || kind.length > 5) size else "$kind, $size"
+            bottom(lay(more, type(16f, 400, .78f), 1))
+        }
         Clip.Look.Color -> {
             val n = back.toArgb()
             bottom(lay(clip.title, type(52f), 1), 26 * dp)

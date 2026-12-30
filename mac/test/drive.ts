@@ -1,6 +1,18 @@
 // The real Mac app with a pretend phone. About 45 s; the notch opens and closes while it runs.
 // Run: mac/build.sh debug && bun mac/test/drive.ts photo.jpg. Pictures go to shots/.
-import { mac, newFolder, ok, run, shotsIn, sleep, start, test } from '../../test/kit'
+import { existsSync, readFileSync } from 'fs'
+import {
+  mac,
+  newFolder,
+  ok,
+  run,
+  sha256,
+  shotsIn,
+  sleep,
+  someFile,
+  start,
+  test,
+} from '../../test/kit'
 
 const photo = process.argv[2]
 const shots = shotsIn(import.meta.dir)
@@ -96,6 +108,32 @@ async function copies(phone: ReturnType<typeof start>) {
     await shot('5-photo')
     check('a photo is on the clipboard', await app.say(), /board public\.(jpeg|png)/)
   }
+}
+
+async function files(phone: ReturnType<typeof start>) {
+  const { path, sum } = someFile()
+  const onBoard = (state: string) => state.match(/board (\/.*?) \|/)?.[1] ?? ''
+  phone.tell('file ' + path)
+  await sleep(700)
+  const state = await app.say()
+  const got = onBoard(state)
+  check('a file arrives with its name', state, /news.*title: "Tax return 2026.pdf"/)
+  ok('and can be pasted', got !== path && sha256(readFileSync(got)) === sum, state)
+  ok('macOS treats it like a download', run('xattr', got).includes('quarantine'))
+  await app.say('clear')
+  ok('it can still be pasted after Clear', existsSync(got))
+  await after(`copyfile ${path}|${folder}`, 500)
+  check('several at once stay here', await after('copyfile ' + folder, 500), /rows \[\]/)
+  check('an older version does not get files', await after('copyfile ' + path, 500), /waiting 1/)
+  ok('the old one is gone', !existsSync(got))
+  await after('copy goes past it', 400)
+  phone.tell('takesfiles')
+  await sleep(700)
+  check('a newer version does', await phone.say('got', /^got/), /goes past it.*type 3 of 31\d+/)
+  await after('open', 500)
+  await shot('5-file')
+  await after('close', 400)
+  await app.say('clear')
 }
 
 async function keyboard() {
@@ -195,6 +233,7 @@ await test(
     const phone = await pairing()
     await copies(phone)
     await keyboard()
+    await files(phone)
     await awayAndBack(phone)
     await rowMenu(phone)
     await menuBarIcon(phone)

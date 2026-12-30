@@ -1,7 +1,7 @@
 // What the tests share: start a real app in test mode, tell it things, and look at what it says.
 // In test mode an app has its own folder and its own clipboard, never yours.
-import { createHash, generateKeyPairSync, sign } from 'crypto'
-import { mkdirSync, mkdtempSync, rmSync } from 'fs'
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 
 export const root = import.meta.dir + '/..'
@@ -168,6 +168,26 @@ export function updates(platform: 'mac' | 'windows' | 'android', extension: stri
     return signature.toString('hex') + '\n' + text
   }
   return { key, list }
+}
+/** An empty page of 3 MB with a name that people really use, and its hash. */
+export function someFile() {
+  const path = newFolder() + '/Tax return 2026.pdf'
+  let text = '%PDF-1.4\n'
+  const places = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>>',
+    `<</Length ${6 << 19}>>\nstream\n${randomBytes(3 << 19).toString('hex')}\nendstream`,
+  ].map((object, i) => {
+    const place = String(text.length).padStart(10, '0')
+    text += `${i + 1} 0 obj\n${object}\nendobj\n`
+    return place + ' 00000 n \n'
+  })
+  const list = `xref\n0 5\n0000000000 65535 f \n${places.join('')}`
+  const end = `trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n${text.length}\n%%EOF\n`
+  const bytes = Buffer.from(text + list + end)
+  writeFileSync(path, bytes)
+  return { path, sum: sha256(bytes) }
 }
 export const sha256 = (file: Buffer) => createHash('sha256').update(file).digest('hex')
 

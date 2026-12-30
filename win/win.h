@@ -37,7 +37,7 @@ Bytes asDib(const Bytes &image);  // what a paste of CF_DIB wants
 
 // board.cpp
 struct Board {
-  std::function<void(bool image, Bytes)> copied;
+  std::function<void(bool image, Bytes, Bytes name)> copied;  // only a file has a name
   Do tooBig;
   void start();
   void changed();  // WM_CLIPBOARDUPDATE
@@ -45,13 +45,16 @@ struct Board {
   void render(UINT format);  // WM_RENDERFORMAT: another app wants it as this
   void renderAll();
   void read(int tries = 5);
+  void tidy(const std::vector<Clip> &kept);
 
  private:
   Clip held;
   int turn = 0;
   int64_t lastAt = 0;
   Bytes lastSum;
-  void got(bool image, Bytes);
+  void got(bool image, Bytes, Bytes name = "");
+  std::map<Bytes, Wide> files;  // the ones that were pasted: a file needs a place and its name
+  Wide place(const Clip &);
 };
 
 // net.cpp

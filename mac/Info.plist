@@ -14,5 +14,9 @@
 <key>NSBonjourServices</key><array><string>_shlorp._tcp</string></array>
 <key>NSLocalNetworkUsageDescription</key><string>Shlorp uses your Wi-Fi to find your other devices and send copies straight to them.</string>
 <key>NSBluetoothAlwaysUsageDescription</key><string>Shlorp uses Bluetooth to send text to your phone when it is not on the same Wi-Fi.</string>
-<key>NSDownloadsFolderUsageDescription</key><string>Only to put the disk image Shlorp came in in the Bin.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>To send a file you copied there, and to put the disk image Shlorp came in in the Bin.</string>
+<key>NSDesktopFolderUsageDescription</key><string>To send a file you copied there.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>To send a file you copied there.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>To send a file you copied there.</string>
+<key>NSNetworkVolumesUsageDescription</key><string>To send a file you copied there.</string>
 </dict></plist>

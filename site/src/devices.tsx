@@ -3,7 +3,7 @@ import { Stage } from '../kit/stage'
 import { Swap } from '../kit/motion/Swap'
 import { Toggle } from '../kit/controls/Toggle'
 import type { Act } from '../kit/act'
-import { Icon } from './parts'
+import { Icon, useTheme } from './parts'
 import type { IconName } from './icons'
 
 // One copy, every device. Switch one off and the next copy skips it.
@@ -60,6 +60,7 @@ export function Devices() {
       cursor={{ at: { wide: { x: 218, y: 392 }, compact: { x: 218, y: 490 } } }}
       accent="#1fa45a"
       unframed
+      theme={useTheme()}
       className="dev"
     >
       {(s, rect, layout) => {

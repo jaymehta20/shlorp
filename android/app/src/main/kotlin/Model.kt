@@ -2,6 +2,7 @@ package app.shlorp
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutInfo
@@ -10,6 +11,9 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -22,16 +26,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * What is on the big card, how it got there, and if it leaves again by itself because it is already
- * on its way.
- */
-class Shown(val clip: Clip, val fell: Boolean, val leaves: Boolean)
+/** What is on the big card, and if it fell out of the camera hole. */
+class Shown(val clip: Clip, val fell: Boolean)
 
 /** The history, the phone's clipboard, and what the screen shows. Main thread only. */
 class Model(private val app: App) {
     val clips = mutableStateListOf<Clip>()
-    /** The big card: what is on the phone's clipboard. */
+    /** The big card: what is on the phone's clipboard, or a file. */
     var shown by mutableStateOf<Shown?>(null)
         private set
 
@@ -39,11 +40,8 @@ class Model(private val app: App) {
     var gone by mutableStateOf<Clip?>(null)
         private set
 
-    /**
-     * When the copy we looked at last was made. Kept, so a restart does not send it again. Only the
-     * time, never the copy.
-     */
     private val store = app.getSharedPreferences("board", Context.MODE_PRIVATE)
+    /** When the copy we looked at last was made. */
     private var readAt = 0L
     /** The picture on the phone's clipboard: other apps read our file when they paste it. */
     private var lent = store.getString("lent", null)
@@ -108,21 +106,20 @@ class Model(private val app: App) {
             File(folder, old).delete()
     }
 
-    private fun show(clip: Clip, fell: Boolean = false, leaves: Boolean = false) {
+    private fun show(clip: Clip, fell: Boolean = false) {
         shown?.clip?.let { if (it !== clip) it.big = null }
         gone = null
-        shown = Shown(clip, fell, leaves)
+        shown = Shown(clip, fell)
     }
 
     /** The screen asks for the big picture when it shows one, and only then. */
     suspend fun enlarge(clip: Clip) {
-        if (clip.file != null && clip.big == null)
+        if (clip.file != null && clip.look == Clip.Look.Image && clip.big == null)
             clip.big = withContext(IO) { decode(clip.file, 1080) }
     }
 
     /** Nobody is looking any more: give the memory back. */
     fun rest() {
-        shown?.let { if (it.leaves) left(it) }
         if (link.devices.isNotEmpty()) link.stopPairing()
         clips.forEach { it.big = null }
         shown?.clip?.big = null
@@ -135,16 +132,17 @@ class Model(private val app: App) {
 
     /**
      * From another device: straight onto the phone's clipboard, unless something newer is there
-     * already.
+     * already, or it comes too late.
      */
     private fun arrived(clip: Clip) {
         app.scope.launch {
-            if (clip.file != null) {
+            if (clip.file != null && clip.look == Clip.Look.Image) {
                 clip.thumb = withContext(IO) { decode(clip.file, 120) }
                 if (link.visible) enlarge(clip)
             }
+            read() // something copied here a moment ago must not be lost under this one
             add(clip)
-            if (clips.first() === clip) {
+            if (clips.first() === clip && !clip.late) {
                 write(clip)
                 show(clip, fell = link.visible)
             }
@@ -171,15 +169,6 @@ class Model(private val app: App) {
         app.scope.launch {
             delay(1500)
             clip.flash = false
-        }
-    }
-
-    /** The card has flown away. */
-    fun left(s: Shown) {
-        if (shown === s) {
-            s.clip.big = null
-            shown = null
-            gone = s.clip
         }
     }
 
@@ -227,35 +216,77 @@ class Model(private val app: App) {
 
     // MARK: the phone's clipboard
 
+    /** Android apps do not take a file from the clipboard, so what was there can stay. */
     private fun write(clip: Clip) {
+        if (clip.look == Clip.Look.File) return
         if (BuildConfig.TRIAL) {
             trialBoard = clip.title
             return lend(clip.file)
         }
         val data =
             if (clip.file == null) ClipData.newPlainText("Shlorp", clip.text)
-            else
-                ClipData.newUri(
-                    app.contentResolver,
-                    "Shlorp",
-                    FileProvider.getUriForFile(app, app.packageName + ".files", clip.file),
-                )
+            else ClipData.newUri(app.contentResolver, "Shlorp", address(clip))
         runCatching { board.setPrimaryClip(data) }
             .onSuccess { lend(clip.file) }
             .onFailure { say("Android refused this copy. It may be too long.") }
     }
 
+    /** For other apps to read it. */
+    private fun address(clip: Clip) =
+        FileProvider.getUriForFile(
+            app,
+            app.packageName + ".files",
+            clip.file!!,
+            clip.text.ifEmpty { clip.file.name },
+        )
+
+    private fun typeOf(clip: Clip) =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(clip.file!!.extension.lowercase())
+
+    fun open(clip: Clip) {
+        val look =
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(address(clip), typeOf(clip) ?: "*/*")
+                .addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK,
+                )
+        runCatching { app.startActivity(look) }
+            .onFailure { say("No app on this phone opens this. You can save it.") }
+    }
+
+    fun save(clip: Clip) {
+        app.scope.launch {
+            val saved =
+                withContext(IO) {
+                    val all = app.contentResolver
+                    val card = ContentValues()
+                    card.put(MediaStore.Downloads.DISPLAY_NAME, clip.text)
+                    card.put(
+                        MediaStore.Downloads.MIME_TYPE,
+                        typeOf(clip) ?: "application/octet-stream",
+                    )
+                    var there: Uri? = null
+                    runCatching {
+                        there = all.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, card)
+                        all.openOutputStream(there!!)!!.use { out ->
+                            clip.file!!.inputStream().use { it.copyTo(out) }
+                        }
+                    }
+                        .onFailure { there?.let { half -> all.delete(half, null, null) } }
+                }
+            say(if (saved.isSuccess) "Saved in Downloads" else "It could not be saved")
+        }
+    }
+
     /**
-     * Android only lets us read it while Shlorp is on screen and has the focus. A copy we have not
-     * seen goes out at once.
+     * Android only lets us read it while Shlorp is on screen and has the focus. It never leaves by
+     * itself: you may have copied it hours ago, for something else.
      */
     fun read() {
         if (BuildConfig.TRIAL) return
         val about = board.primaryClipDescription ?: return
         if (about.timestamp == readAt) return
         readAt = about.timestamp
-        val fresh = readAt != store.getLong("at", 0) && about.label != "Shlorp"
-        store.edit().putLong("at", readAt).apply()
         if (about.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             return // passwords stay where they are
         val data = board.primaryClip ?: return
@@ -266,9 +297,14 @@ class Model(private val app: App) {
             return clips
                 .firstOrNull { it.id == uri.lastPathSegment?.substringBefore('.') }
                 ?.let { if (shown?.clip !== it) show(it) } ?: Unit
-        if (uri != null && about.hasMimeType("image/*")) return load(uri) { copied(it, fresh) }
+        fun show(new: Clip) {
+            new.at = about.timestamp
+            copied(new)
+        }
+        if (uri != null && (about.hasMimeType("image/*") || item.text == null))
+            return load(uri, ::show)
         val text = item.text?.toString() ?: return
-        if (text.isNotBlank()) copied(Clip.of(text), fresh)
+        if (text.isNotBlank()) show(Clip.of(text))
     }
 
     /**
@@ -288,7 +324,6 @@ class Model(private val app: App) {
             return then(null)
         }
         readAt = about.timestamp
-        store.edit().putLong("at", readAt).apply()
         val item = data.getItemAt(0)
         val uri = item.uri
         clips
@@ -299,7 +334,8 @@ class Model(private val app: App) {
             ?.let {
                 return then(it)
             }
-        if (uri != null && about.hasMimeType("image/*")) return load(uri) { then(it) }
+        if (uri != null && (about.hasMimeType("image/*") || item.text == null))
+            return load(uri) { then(it) }
         then(
             item.text?.toString()?.takeIf { it.isNotBlank() }?.let(::known)
                 ?: null.also { say("Nothing on the clipboard") },
@@ -309,45 +345,62 @@ class Model(private val app: App) {
     private fun known(text: String) =
         Clip.of(text).let { c -> clips.firstOrNull { it.same(c) } ?: c }
 
-    /** Something new on the phone's clipboard. */
-    fun copied(new: Clip, fresh: Boolean) {
+    /** Something new on the phone's clipboard. It waits on the big card until you send it. */
+    fun copied(new: Clip) {
         val clip = clips.firstOrNull { it.same(new) } ?: new
+        if (clip !== new) new.file?.delete()
         if (clip === shown?.clip) return
-        val leaves = fresh && clip !== clips.firstOrNull() && link.targets.isNotEmpty()
-        if (leaves) clip.at = System.currentTimeMillis()
-        if (leaves || clip === new) add(clip)
-        show(clip, leaves = leaves)
-        if (leaves) link.send(clip)
+        clip.at = maxOf(clip.at, new.at)
+        add(clip)
+        show(clip)
     }
 
     fun load(uri: Uri, then: (Clip) -> Unit) {
         app.scope.launch {
             val clip = runCatching {
                 withContext(IO) {
-                        val c = Clip.picture(app.contentResolver.openInputStream(uri)!!, folder)
-                        if (c?.file?.extension != "bin") return@withContext c
-                        // a GIF, say: the computer gets a PNG
-                        val png = File(folder, c.id + ".png.tmp")
-                        try {
-                            png.outputStream().use {
-                                decode(c.file, 4096)!!.compress(Bitmap.CompressFormat.PNG, 100, it)
-                            }
-                            Clip.picture(png.inputStream(), folder)
-                        } finally {
-                            png.delete()
-                            c.file.delete()
-                        }
+                    take(uri)?.also {
+                        if (it.look == Clip.Look.Image) it.thumb = decode(it.file!!, 120)
                     }
-                    .also { it?.thumb = withContext(IO) { it?.file?.let { f -> decode(f, 120) } } }
+                }
             }
             val got = clip.getOrNull()
-            if (got != null) then(got)
-            else
-                say(
-                    if (clip.isSuccess) "Too big to send. 64 MB is the limit."
-                    else "This picture could not be opened.",
-                )
+            if (got != null && got.size > 0) return@launch then(got)
+            got?.file?.delete()
+            say(
+                if (got != null) "This file is empty."
+                else if (clip.isSuccess) "Too big to send. 64 MB is the limit."
+                else "This could not be opened.",
+            )
         }
+    }
+
+    /** A picture that every device can read, or else a file with its name. */
+    private fun take(uri: Uri): Clip? {
+        val from = app.contentResolver
+        val type = from.getType(uri)
+        if (type?.startsWith("image/") != false) {
+            val c = Clip.save(from.openInputStream(uri)!!, folder) ?: return null
+            if (c.file!!.extension != "bin") return c
+            // a GIF, say: the computer gets a PNG
+            val png = File(folder, c.id + ".png.tmp")
+            try {
+                decode(c.file, 4096)?.let { b ->
+                    png.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    return Clip.save(png.inputStream(), folder)
+                }
+            } finally {
+                png.delete()
+                c.file.delete()
+            }
+        }
+        var name =
+            from.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            } ?: uri.lastPathSegment?.substringAfterLast('/') ?: ""
+        if ('.' !in name)
+            MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { name += ".$it" }
+        return Clip.save(from.openInputStream(uri)!!, folder, name.asFileName())
     }
 
     companion object {

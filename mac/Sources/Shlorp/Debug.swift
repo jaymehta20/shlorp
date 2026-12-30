@@ -131,6 +131,12 @@
                 board.clearContents()
                 board.setString(rest, forType: .string)
                 board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+            case "old":  // copied ten minutes ago, when the others were away
+                model.link.send(Clip(.text(rest), date: .now - 600))
+            case "copyfile":  // or several: a|b
+                board.clearContents()
+                board.writeObjects(
+                    rest.split(separator: "|").map { NSURL(fileURLWithPath: String($0)) })
             case "copyimage":
                 board.clearContents()
                 board.setData(try! Data(contentsOf: URL(fileURLWithPath: rest)), forType: .tiff)
@@ -151,7 +157,9 @@
                 $0.name + ($0.muted ? " muted" : "") + (link.isNear($0) ? "" : " away")
             }
             let selected = model.rows.firstIndex { $0.id == model.selected } ?? -1
-            let copied = board.string(forType: .string) ?? board.types?.first?.rawValue ?? "-"
+            let copied =
+                NSURL(from: board)?.path ?? board.string(forType: .string)
+                ?? board.types?.first?.rawValue ?? "-"
             let state = [
                 word,
                 "port \(link.port)",

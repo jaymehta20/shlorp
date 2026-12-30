@@ -33,12 +33,50 @@
     0.9994,
     1
   );
+  color-scheme: light;
+  --page: #fff;
   --ink: #1c1b1a;
   --soft: #6b6966;
   --go: #147a41;
+  --go-over: #0f6a37;
+  --on-go: #fff;
   --line: #e8e7e3;
   --fill: #f3f2ef;
+  --fill-over: #eae9e5;
+  --picked: #bfe3cd;
+  /* the Android app */
+  --app: #f6f5f2;
+  --card: #fff;
+  --chip: #edece8;
+  /* the sky at the end, and what is written on it */
+  --wall: url(/day.png);
+  --sky: #24465f;
+  --sky-line: rgb(36 70 95 / 0.35);
+  --sky-fill: #fff;
+  --sky-over: #f1f5f8;
   --font: 'Google Sans Flex', system-ui, sans-serif;
+}
+/* The colours of the apps in the dark, and night outside. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --page: #131312;
+  --ink: #f2f1ee;
+  --soft: #a5a29d;
+  --go: #35c072;
+  --go-over: #48cc82;
+  --on-go: #06200f;
+  --line: #2f2f2d;
+  --fill: #262624;
+  --fill-over: #31312f;
+  --picked: #1d5a37;
+  --app: #191918;
+  --card: #2a2a28;
+  --chip: #292927;
+  --wall: url(/night.png);
+  --sky: #c6d3ec;
+  --sky-line: rgb(198 211 236 / 0.4);
+  --sky-fill: #2b3a69;
+  --sky-over: #364778;
 }
 * {
   box-sizing: border-box;
@@ -50,7 +88,7 @@ html {
 }
 body {
   margin: 0;
-  background: #fff;
+  background: var(--page);
   color: var(--ink);
   font: 400 17px/1.55 var(--font);
   -webkit-font-smoothing: antialiased;
@@ -87,7 +125,7 @@ a {
   text-decoration: none;
 }
 ::selection {
-  background: #bfe3cd;
+  background: var(--picked);
 }
 :focus-visible {
   outline: 2px solid var(--go);
@@ -162,13 +200,49 @@ header {
 .brand img {
   border-radius: 7px;
 }
-.get {
+nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.get,
+.theme {
   color: var(--soft);
   transition: color 0.15s;
+}
+.get {
   padding: 8px 0;
 }
+.theme {
+  width: 44px;
+  height: 44px;
+  margin-right: -13px; /* the circle ends where the page does, the place to press goes on */
+  padding: 0;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+/* half light, half dark, and it turns over */
+.theme::before {
+  content: '';
+  width: 18px;
+  height: 18px;
+  border: 1.6px solid;
+  border-radius: 50%;
+  background: linear-gradient(90deg, transparent 50%, currentColor 50%);
+  transition: transform 0.3s var(--out);
+}
+[data-theme='dark'] .theme::before {
+  transform: rotate(-180deg);
+}
+.theme:active::before {
+  scale: 0.9;
+}
 @media (hover: hover) and (pointer: fine) {
-  .get:hover {
+  .get:hover,
+  .theme:hover {
     color: var(--ink);
   }
 }
@@ -317,7 +391,7 @@ dd {
   color: var(--go);
   font-weight: 500;
   text-decoration: underline;
-  text-decoration-color: rgb(20 122 65 / 0.35);
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
   text-underline-offset: 3px;
 }
 .button {
@@ -340,27 +414,27 @@ dd {
 }
 .button--go {
   background: var(--go);
-  color: #fff;
+  color: var(--on-go);
 }
 .button--ink {
   background: var(--ink);
-  color: #fff;
+  color: var(--page);
 }
 .button--white {
-  background: #fff;
+  background: var(--sky-fill);
 }
 @media (hover: hover) and (pointer: fine) {
   .button:hover {
-    background: #eae9e5;
+    background: var(--fill-over);
   }
   .button--go:hover {
-    background: #0f6a37;
+    background: var(--go-over);
   }
   .button--ink:hover {
-    background: #33312f;
+    background: color-mix(in srgb, var(--ink) 90%, var(--page));
   }
   .button--white:hover {
-    background: #f1f5f8;
+    background: var(--sky-over);
   }
 }
 
@@ -548,7 +622,7 @@ details[open]::details-content {
   position: relative;
   height: calc(var(--px) * 168);
   overflow: hidden;
-  background: url(/day.png) top center/calc(var(--px) * 300) auto;
+  background: var(--wall) top center/calc(var(--px) * 300) auto;
   image-rendering: pixelated;
   text-align: center;
 }
@@ -563,7 +637,7 @@ details[open]::details-content {
   margin-top: 26px;
 }
 .end__sky p {
-  color: #24465f;
+  color: var(--sky);
   font-size: 15px;
   margin-top: 18px;
 }
@@ -576,10 +650,10 @@ details[open]::details-content {
 }
 .end__sky .how > div,
 .end__sky .how p {
-  color: #24465f;
+  color: var(--sky);
 }
 .end__sky .how li::before {
-  background: rgb(255 255 255 / 0.6);
+  background: color-mix(in srgb, var(--sky-fill) 60%, transparent);
 }
 .end__sky .how li a {
   color: var(--ink);
@@ -587,7 +661,7 @@ details[open]::details-content {
 }
 .end__sky a.quiet {
   text-decoration: underline;
-  text-decoration-color: rgb(36 70 95 / 0.35);
+  text-decoration-color: var(--sky-line);
   text-underline-offset: 3px;
 }
 
@@ -768,7 +842,7 @@ details[open]::details-content {
   background: #35c072;
   color: #06200f;
 }
-:is(.btn, .ask__go, .tile)[data-pressed] {
+:is(.btn, .ask__go, .pa__send, .tile)[data-pressed] {
   transform: scale(0.97);
 }
 .notch__pair em {
@@ -795,6 +869,10 @@ details[open]::details-content {
     width 0.5s var(--spring),
     height 0.5s var(--spring),
     transform 0.3s var(--out) !important;
+}
+/* On a dark page black needs an edge. */
+[data-theme='dark'] .notch--page {
+  filter: drop-shadow(0 0 0.5px rgb(255 255 255/0.5));
 }
 /* between the name and the link, also on the smallest phones */
 .notch--page[data-face='idle'] {
@@ -826,8 +904,11 @@ details[open]::details-content {
   height: 100%;
   border-radius: 15px 15px 0 0;
   overflow: hidden;
-  background: center 60%/1200px auto;
+  background: var(--wall) center 60%/1200px auto;
   image-rendering: pixelated;
+}
+.pair .mac__screen {
+  background-image: url(/night.png);
 }
 .mac__bar {
   position: absolute;
@@ -838,7 +919,7 @@ details[open]::details-content {
   gap: 18px;
   padding: 0 18px;
   font-size: 13px;
-  color: #102433;
+  color: light-dark(#102433, #fff);
 }
 .mac__bar b {
   font-weight: 600;
@@ -853,7 +934,7 @@ details[open]::details-content {
 .pair .mac__bar {
   color: #fff;
 }
-.pair .mac__bar img {
+:is(.pair, [data-theme='dark']) .mac__bar img {
   filter: invert(1);
 }
 .rest {
@@ -871,13 +952,13 @@ details[open]::details-content {
   height: 560px;
 }
 .note .ss-window__body {
-  background: #fff;
+  background: light-dark(#fff, #1f1f1e);
 }
 .note__page {
   padding: 26px 34px;
   font-size: 17px;
   line-height: 1.5;
-  color: #1c1b1a;
+  color: var(--ink);
   white-space: nowrap;
 }
 .note__title {
@@ -892,10 +973,11 @@ details[open]::details-content {
   color: inherit;
 }
 .sel {
-  background: #b5d5fb;
+  --blue: light-dark(#b5d5fb, #3f638b);
+  background: var(--blue);
   box-shadow:
-    0 -2px #b5d5fb,
-    0 2px #b5d5fb;
+    0 -2px var(--blue),
+    0 2px var(--blue);
 }
 .caret {
   display: inline-block;
@@ -903,7 +985,7 @@ details[open]::details-content {
   height: 20px;
   margin-left: 1px;
   vertical-align: -4px;
-  background: #147a41;
+  background: var(--go);
   opacity: 0;
 }
 .caret[data-on] {
@@ -923,6 +1005,9 @@ details[open]::details-content {
 }
 
 /* ---- the phone ---- */
+.ss-phone .ss-phone__screen {
+  color: var(--ink);
+}
 .pa,
 .ask,
 .chat,
@@ -932,8 +1017,8 @@ details[open]::details-content {
 .pa {
   position: absolute;
   inset: 0;
-  background: #f6f5f2;
-  color: #1c1b1a;
+  background: var(--app);
+  color: var(--ink);
 }
 .pa b,
 .pa small {
@@ -957,7 +1042,7 @@ details[open]::details-content {
 .pa__head small {
   font-size: 15px;
   line-height: 19px;
-  color: #6b6966;
+  color: var(--soft);
 }
 .pa__face {
   width: 44px;
@@ -1000,7 +1085,7 @@ details[open]::details-content {
 .pa__calm small {
   font-size: 15.5px;
   line-height: 21px;
-  color: #6b6966;
+  color: var(--soft);
 }
 .pa__ready {
   position: absolute;
@@ -1014,13 +1099,36 @@ details[open]::details-content {
   gap: 9px;
   font-size: 18px;
   font-weight: 500;
-  color: #147a41;
+  color: var(--go);
   opacity: 0;
   transition: opacity 0.15s;
 }
 .pa__ready[data-on] {
   opacity: 1;
   transition: opacity 0.25s 0.2s;
+}
+.pa__send {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 384px;
+  height: 56px;
+  border-radius: 28px;
+  background: var(--go);
+  color: var(--on-go);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-size: 18px;
+  font-weight: 500;
+  opacity: 0;
+  transition:
+    opacity 0.15s,
+    transform 0.14s var(--out);
+}
+.pa__send[data-on] {
+  opacity: 1;
 }
 .pa__list {
   position: absolute;
@@ -1046,7 +1154,7 @@ details[open]::details-content {
 }
 .pa__row time {
   font-size: 14px;
-  color: #6b6966;
+  color: var(--soft);
 }
 .glyph {
   width: 28px;
@@ -1067,9 +1175,9 @@ details[open]::details-content {
   width: 38px;
   height: 38px;
   border-radius: 11px;
-  background-color: #edece8;
-  color: #6b6966;
-  box-shadow: inset 0 0 0 1px rgb(0 0 0/0.05);
+  background-color: var(--chip);
+  color: var(--soft);
+  box-shadow: inset 0 0 0 1px light-dark(rgb(0 0 0/0.05), rgb(255 255 255/0.06));
 }
 .flight {
   position: absolute;
@@ -1099,7 +1207,8 @@ details[open]::details-content {
 .chat {
   position: absolute;
   inset: 0;
-  background: #fff;
+  color: var(--ink);
+  background: light-dark(#fff, #17151b);
   padding: 58px 16px 0;
   display: flex;
   flex-direction: column;
@@ -1136,7 +1245,7 @@ details[open]::details-content {
   border-radius: 23px;
 }
 .chat__in {
-  background: #f0eff3;
+  background: light-dark(#f0eff3, #2a2730);
   align-self: flex-start;
 }
 .chat__out {
@@ -1149,8 +1258,9 @@ details[open]::details-content {
   border-radius: 2px;
 }
 .mark[data-on] {
-  background: #c4b4f0;
-  box-shadow: 0 0 0 2px #c4b4f0;
+  --violet: light-dark(#c4b4f0, #64548f);
+  background: var(--violet);
+  box-shadow: 0 0 0 2px var(--violet);
 }
 .chat__tools {
   position: absolute;
@@ -1160,7 +1270,7 @@ details[open]::details-content {
   height: 48px;
   padding: 0 6px;
   border-radius: 24px;
-  background: #fff;
+  background: light-dark(#fff, #35313d);
   box-shadow:
     0 0 0 1px rgb(0 0 0/0.06),
     0 10px 28px -6px rgb(0 0 0/0.32);
@@ -1200,11 +1310,11 @@ details[open]::details-content {
   inset: 0 0 auto;
   height: 266px;
   padding: 64px 16px 0;
-  background: #ebe8f2;
+  background: light-dark(#ebe8f2, #221f29);
   border-radius: 0 0 32px 32px;
   transform: translateY(-102%);
   transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1);
-  color: #1d1a26;
+  color: light-dark(#1d1a26, #efecf6);
 }
 .shade[data-on] {
   transform: none;
@@ -1218,7 +1328,7 @@ details[open]::details-content {
 .tile {
   height: 76px;
   border-radius: 26px;
-  background: #fff;
+  background: light-dark(#fff, #35313e);
   display: flex;
   align-items: center;
   gap: 13px;
@@ -1407,6 +1517,9 @@ details[open]::details-content {
 .dev {
   font-size: 16px;
 }
+.dev b {
+  color: var(--ink);
+}
 .dev__copy {
   position: absolute;
   left: 24px;
@@ -1415,15 +1528,15 @@ details[open]::details-content {
   width: 182px;
   padding: 20px 22px;
   border-radius: 24px;
-  background: #fff;
+  background: var(--card);
   box-shadow:
-    0 0 0 1px rgb(0 0 0/0.06),
+    0 0 0 1px light-dark(rgb(0 0 0/0.06), rgb(255 255 255/0.08)),
     0 16px 34px -18px rgb(0 0 0/0.35);
 }
 .dev__copy small {
   display: block;
   font-size: 13.5px;
-  color: #6b6966;
+  color: var(--soft);
 }
 .dev__copy b {
   display: block;
@@ -1446,7 +1559,7 @@ details[open]::details-content {
   height: 98px;
   padding: 0 18px;
   border-radius: 24px;
-  background: #f3f2ef;
+  background: var(--fill);
   display: flex;
   align-items: center;
   gap: 13px;
@@ -1455,7 +1568,7 @@ details[open]::details-content {
     opacity 0.3s;
 }
 .dev__row[data-got] {
-  background: #e2f3e8;
+  background: light-dark(#e2f3e8, #1c3526);
 }
 .dev__switch {
   display: grid;
@@ -1467,8 +1580,8 @@ details[open]::details-content {
   flex: none;
   display: grid;
   place-items: center;
-  background: #fff;
-  color: #1c1b1a;
+  background: light-dark(#fff, #3a3a37);
+  color: var(--ink);
 }
 .dev__name {
   flex: 1;
@@ -1488,7 +1601,7 @@ details[open]::details-content {
   display: grid;
   font-size: 14px;
   line-height: 19px;
-  color: #6b6966;
+  color: var(--soft);
 }
 .dev__state small {
   grid-area: 1/1;
@@ -1504,7 +1617,7 @@ details[open]::details-content {
   filter: blur(2px);
 }
 .dev__state small:last-child {
-  color: #147a41;
+  color: var(--go);
   opacity: 0;
   transform: translateY(5px);
 }
@@ -1540,8 +1653,8 @@ details[open]::details-content {
 .ask {
   position: absolute;
   inset: 0;
-  background: #f6f5f2;
-  color: #1c1b1a;
+  background: var(--app);
+  color: var(--ink);
   text-align: center;
 }
 .ask__q,
@@ -1572,8 +1685,8 @@ details[open]::details-content {
   width: 100%;
   height: 56px;
   border-radius: 28px;
-  background: #147a41;
-  color: #fff;
+  background: var(--go);
+  color: var(--on-go);
   display: grid;
   place-items: center;
   font-size: 18px;
@@ -1582,7 +1695,7 @@ details[open]::details-content {
 }
 .ask__no {
   margin-top: 20px;
-  color: #6b6966;
+  color: var(--soft);
   font-size: 18px;
   font-weight: 500;
 }
@@ -1599,7 +1712,7 @@ details[open]::details-content {
 }
 .ask__ok small {
   font-size: 16px;
-  color: #6b6966;
+  color: var(--soft);
   max-width: 22ch;
 }
 .ask[data-done] .ask__q {
@@ -1744,13 +1857,20 @@ details[open]::details-content {
   .end:has(.how[data-open] ol) {
     --more: 170px;
   }
-  .alpha {
-    display: none; /* the notch is in the way; the version at the end says it too */
+  .alpha,
+  .get {
+    display: none; /* the notch is in the way; the page says both again */
   }
   .end {
     --px: 5px;
     height: calc(740px + var(--more, 0px));
     background-position: 42% 100%;
+  }
+  /* the mountains of the night are higher: down, until the words have only sky behind them */
+  [data-theme='dark'] .end {
+    background-position-y: calc(100% + 95px);
+    background-repeat: no-repeat;
+    background-color: #0b1230;
   }
 }
 @media (prefers-reduced-motion: reduce) {
