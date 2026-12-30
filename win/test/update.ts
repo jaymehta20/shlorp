@@ -79,6 +79,15 @@ async function updatesItself() {
   ok('and the app is the old one', installedIs(oldApp))
 
   site.served.file = newApp
+  site.served.list = list(newApp, 1)
+  app.start()
+  await app.about()
+  await app.say('close')
+  app.tell('updates')
+  await app.until(/\| news/, 'asked, it answers')
+  await app.quit()
+
+  site.served.list = list(newApp)
   app.start()
   await app.until(/update 9\.9/, 'the new version is ready', 15000)
   const clicked = Date.now()

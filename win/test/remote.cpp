@@ -105,6 +105,7 @@ static void obey(const Bytes &line) {
     app->refreshFace();
   }
   if (word == "install") app->install();
+  if (word == "updates") app->checkForUpdate(true);
   if (word == "speed") {
     std::vector<int64_t> all;
     LARGE_INTEGER a, b, f;

@@ -4,6 +4,9 @@
 #include "update.h"
 #include "version.h"
 
+inline constexpr bool isAlpha =
+    std::string_view(SHLORP_VERSION).find("alpha") != std::string_view::npos;
+
 // Messages our window sends to itself, or to the Shlorp that is already running.
 constexpr UINT WM_DO = WM_APP + 1;     // something to run on the main thread
 constexpr UINT WM_TRAY = WM_APP + 2;   // the icon next to the clock was used
@@ -55,7 +58,7 @@ struct App {
   void refreshFace(bool animated = true);
   void browseAgain();
   void tell(Bytes title, Bytes detail, Bytes clip = "");
-  void checkForUpdate();
+  void checkForUpdate(bool asked = false);
 
   // shape.cpp: how big it is right now, and where
   Canvas canvas;
@@ -93,7 +96,7 @@ struct App {
   int newsCount = 0;
   bool open = false;
   Bytes updateFile;
-  bool checking = false;
+  bool checking = false, askedForUpdate = false;
   int64_t checkedAt = 0;
   void arrived(const Clip &);
   void refresh(bool animated = true);

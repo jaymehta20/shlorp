@@ -82,53 +82,51 @@ class Updater(private val app: App) {
         private set
 
     private val file = File(app.filesDir, "update.apk").apply { delete() }
-    private var checkedAt = 0L
+    @Volatile private var checkedAt = 0L
     private var busy = false
+    private var wanted = false
     private var asked = false
 
-    fun check(from: String = LIST, key: String = KEY) {
+    /**
+     * At most once an hour, unless you ask for it: then it also says what came of it. Without a
+     * connection it tries again the next time.
+     */
+    fun check(from: String = LIST, key: String = KEY, byHand: Boolean = false) {
         if (asked && ready != null) {
             asked = false
             if (app.packageManager.canRequestPackageInstalls()) return install()
         }
-        val now = System.currentTimeMillis()
-        if (
-            busy ||
-                ready != null ||
-                from == LIST && (BuildConfig.TRIAL || now - checkedAt < 6 * 3600_000)
-        )
-            return
+        if (ready != null || from == LIST && BuildConfig.TRIAL) return
+        wanted = wanted || byHand
+        val recent = System.currentTimeMillis() - checkedAt < 3600_000
+        if (busy || from == LIST && recent && !byHand) return
         busy = true
-        checkedAt = now
         app.scope.launch {
-            ready =
-                withContext(IO) {
-                    runCatching {
-                        val new =
-                            Update.newer(
-                                get(from, 64 shl 10),
-                                "android",
-                                BuildConfig.VERSION_CODE,
-                                key,
-                            ) ?: return@runCatching null
-                        val apk =
-                            get(
-                                if (from == LIST) new.url
-                                else
-                                    from.substringBeforeLast('/') +
-                                        "/" +
-                                        new.url.substringAfterLast('/'),
-                                64 shl 20,
-                            )
-                        if (new.matches(apk)) {
-                            file.writeBytes(apk)
-                            new.version
-                        } else null
-                    }
-                        .getOrNull()
-                }
+            val found = withContext(IO) { runCatching { look(from, key) } }
             busy = false
+            ready = found.getOrNull()
+            if (wanted)
+                app.model.say(
+                    if (found.isFailure) "Could not look for updates. Are you online?"
+                    else if (ready == null) "You have the newest version"
+                    else "Shlorp $ready is ready",
+                )
+            wanted = false
         }
+    }
+
+    /** The version that is ready now, or null when there is nothing newer. */
+    private fun look(from: String, key: String): String? {
+        val list = get(from, 64 shl 10)
+        checkedAt = System.currentTimeMillis()
+        val new = Update.newer(list, "android", BuildConfig.VERSION_CODE, key) ?: return null
+        val url =
+            if (from == LIST) new.url
+            else from.substringBeforeLast('/') + "/" + new.url.substringAfterLast('/')
+        val apk = get(url, 64 shl 20)
+        check(new.matches(apk))
+        file.writeBytes(apk)
+        return new.version
     }
 
     private fun get(url: String, most: Int): ByteArray {

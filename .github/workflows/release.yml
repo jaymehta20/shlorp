@@ -1,0 +1,65 @@
+# A new version, started by release/tag.sh: tests, builds and signs all three apps, keeps them as a
+# release here, and puts them online. From then on everybody's app updates.
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  release:
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag and the VERSION file agree
+        run: test "$GITHUB_REF_NAME" = "v$(cut -d' ' -f1 VERSION)"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: oven-sh/setup-bun@v2
+      - uses: astral-sh/setup-uv@v10
+      - run: brew install mingw-w64
+      - run: bun install --frozen-lockfile
+        working-directory: site
+      - name: Keys
+        env:
+          KEYS: ${{ secrets.SHLORP_KEYS }}
+        run: |
+          mkdir -m 700 ~/.shlorp-release
+          base64 -d <<<"$KEYS" | tar xz -C ~/.shlorp-release
+      - run: python3 release/release.py
+      - name: Keep it here
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          mkdir out
+          for end in dmg zip apk exe; do
+            cp "site/public/Shlorp.$end" "out/Shlorp-$version.$end"
+          done
+          kind=()
+          [[ $version == *-* ]] && kind=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" out/* --title "Shlorp $version" --generate-notes \
+            ${kind[@]+"${kind[@]}"}
+      - name: The keys are not needed any more
+        if: always()
+        run: rm -rf ~/.shlorp-release
+      - name: Put it online
+        run: |
+          npm install --global vercel
+          site/publish.sh

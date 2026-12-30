@@ -158,9 +158,9 @@ export function run(...command: string[]) {
 export function updates(platform: 'mac' | 'windows' | 'android', extension: string) {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const key = publicKey.export({ type: 'spki', format: 'der' }).subarray(-65).toString('hex')
-  const list = (file: Buffer) => {
+  const list = (file: Buffer, build = 99) => {
     const url = 'https://example.com/Shlorp.' + extension
-    const text = `${platform} 99 9.9 ${file.length} ${sha256(file)} ${url}\n`
+    const text = `${platform} ${build} 9.9 ${file.length} ${sha256(file)} ${url}\n`
     const signature = sign('sha256', Buffer.from(text), {
       key: privateKey,
       dsaEncoding: 'ieee-p1363',

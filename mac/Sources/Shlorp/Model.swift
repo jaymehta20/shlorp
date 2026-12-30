@@ -78,25 +78,34 @@ struct News: Equatable {
         clipboard.tooBig = { [unowned self] in
             tell(News(title: "Too big to send", detail: "The limit is 64 MB"))
         }
-        updater.ready = { [unowned self] in
-            update = $0
-            fit()
-        }
+        updater.found = { [unowned self] in looked($0, asked: $1) }
         linkChanged()
     }
 
+    private func looked(_ answer: Updater.Answer, asked: Bool) {
+        switch answer {
+        case .ready(let version):
+            update = version
+            if open { return fit() }  // the list has a row for it
+            tell(News(title: "Shlorp \(version) is ready", detail: "Click to update"))
+        case .newest where asked:
+            tell(News(title: "Shlorp \(Self.version)", detail: "You have the newest version"))
+        case .failed where asked:
+            tell(News(title: "Could not look for updates", detail: "Is this Mac online?"))
+        default: break
+        }
+    }
     func installUpdate() {
         guard !updater.restart() else { return }
         update = nil
         tell(News(title: "The update did not work", detail: "Shlorp tries again later"))
     }
     func updated() {
-        tell(
-            News(
-                title:
-                    "Shlorp \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "")",
-                detail: "Up to date"))
+        tell(News(title: "Shlorp \(Self.version)", detail: "Up to date"))
     }
+    static let version =
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    static let isAlpha = version.contains("alpha")
 
     // MARK: copies
 

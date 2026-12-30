@@ -43,4 +43,4 @@ for p in "${pids[@]}"; do wait "$p"; done
 $gcc-g++ "${link[@]}" "$out"/*.o -o "$out/Shlorp.exe" "${libs[@]/#/-l}"
 
 [ "$kind" = release ] && cp "$out/Shlorp.exe" build/Shlorp.exe
-stat -f "%z bytes %N" "$out/Shlorp.exe"
+wc -c "$out/Shlorp.exe"

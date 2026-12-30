@@ -120,6 +120,8 @@
                 board.setString("", forType: .init("com.apple.is-remote-clipboard"))
             case "clear": model.clear()
             case "install": model.installUpdate()
+            case "tidy": DiskImage.putAway(from: rest)
+            case "updates": model.updater.check(asked: true)
             case "find": model.query = rest
             case "copy":
                 board.clearContents()

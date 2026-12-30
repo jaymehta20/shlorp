@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""A new version of all three apps, in one go: ./release.py 0.2   (without a number: builds the version that is in ../VERSION again)
+"""Builds and signs all three apps, in the version that is in ../VERSION. GitHub does this for every new version (see tag.sh).
 Puts Shlorp.dmg, .zip (the Mac's update), .apk, .exe and the signed latest.txt in ../site/public. Nothing goes online: that is a separate step.
 Needs the keys in ~/.shlorp-release. Losing them means nobody can be updated any more, so keep a copy somewhere safe."""
 
-import hashlib, plistlib, re, shutil, subprocess, sys, tempfile
+import hashlib, plistlib, shutil, subprocess, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from sign import public, sign
@@ -31,6 +31,9 @@ def mac(tmp):
         not in subprocess.run(['codesign', '-dr', '-', app], capture_output=True, text=True).stdout
     ):
         raise SystemExit('the Mac app is not signed with our certificate')
+    leaf = run('codesign', '-dr', '-', app).split('H"')[1].split('"')[0]
+    if leaf not in (out / 'install.sh').read_text():
+        raise SystemExit('install.sh knows another certificate, so it would refuse this app')
     info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
     assert (info['CFBundleShortVersionString'], info['CFBundleVersion']) == (name, str(build))
     run('ditto', '-c', '-k', '--keepParent', app, tmp / 'Shlorp.zip')
@@ -68,14 +71,8 @@ def windows(tmp):
     shutil.copy(exe, tmp / 'Shlorp.exe')
 
 
-version = root / 'VERSION'
-before = version.read_text()
-name, build = before.split()
+name, build = (root / 'VERSION').read_text().split()
 build = int(build)
-if len(sys.argv) > 1:
-    if not re.fullmatch(r'\d+(\.\d+){1,2}', sys.argv[1]):
-        raise SystemExit(__doc__)
-    name, build = sys.argv[1], build + 1
 for f in (
     'mac/Sources/Core/Update.swift',
     'android/app/src/main/kotlin/Update.kt',
@@ -83,26 +80,21 @@ for f in (
 ):
     if public(key) not in (root / f).read_text():
         raise SystemExit(f'{f} has another key, so it would refuse this update')
-version.write_text(f'{name} {build}\n')
-try:
-    with tempfile.TemporaryDirectory() as t, ThreadPoolExecutor() as pool:
-        t = Path(t)
-        for job in [pool.submit(f, t) for f in (mac, android, windows)]:
-            job.result()
-        lines = ''
-        for platform, file in (
-            ('mac', 'Shlorp.zip'),
-            ('android', 'Shlorp.apk'),
-            ('windows', 'Shlorp.exe'),
-        ):
-            b = (t / file).read_bytes()
-            digest = hashlib.sha256(b).hexdigest()
-            lines += f'{platform} {build} {name} {len(b)} {digest} {SITE}/{file}\n'
-        (t / 'latest.txt').write_bytes(sign(lines.encode(), key))
-        for f in t.iterdir():
-            shutil.copy(f, out / f.name)
-            print(f'{f.stat().st_size:>9,}  site/public/{f.name}')
-except BaseException:
-    version.write_text(before)
-    raise
+with tempfile.TemporaryDirectory() as t, ThreadPoolExecutor() as pool:
+    t = Path(t)
+    for job in [pool.submit(f, t) for f in (mac, android, windows)]:
+        job.result()
+    lines = ''
+    for platform, file in (
+        ('mac', 'Shlorp.zip'),
+        ('android', 'Shlorp.apk'),
+        ('windows', 'Shlorp.exe'),
+    ):
+        b = (t / file).read_bytes()
+        digest = hashlib.sha256(b).hexdigest()
+        lines += f'{platform} {build} {name} {len(b)} {digest} {SITE}/{file}\n'
+    (t / 'latest.txt').write_bytes(sign(lines.encode(), key))
+    for f in t.iterdir():
+        shutil.copy(f, out / f.name)
+        print(f'{f.stat().st_size:>9,}  site/public/{f.name}')
 print(f'Shlorp {name} ({build}) is ready. It is not online yet.')

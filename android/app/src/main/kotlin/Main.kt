@@ -129,7 +129,7 @@ class Main : ComponentActivity() {
             "board" -> Model.trialBoard = rest
             "image" -> m.load(android.net.Uri.fromFile(java.io.File(rest))) { m.copied(it, true) }
             "light" -> Model.trialLight = rest == "on"
-            "update" -> rest.split(' ').let { (url, key) -> m.updater.check(url, key) }
+            "update" -> rest.split(' ').let { (url, key) -> m.updater.check(url, key, true) }
             "install" -> m.updater.install()
             "mute" ->
                 m.link.devices.filter { it.name == rest }.forEach { m.link.mute(it, !it.muted) }

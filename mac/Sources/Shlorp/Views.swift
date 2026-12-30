@@ -202,6 +202,9 @@ private struct ListView: View {
                 .font(.shlorp(12, 500)).foregroundStyle(Color.soft).lineLimit(1).frame(
                     maxWidth: notch.width == 0 ? 280 : 88, alignment: .leading)
                 Spacer()
+                if Model.isAlpha {
+                    Text("Alpha").font(.shlorp(12, 500)).foregroundStyle(Color.soft)
+                }
                 GearButton(menu: menu).frame(width: 30, height: 30)
             }
             .padding(.leading, 18).padding(.trailing, 9).frame(height: NotchView.head(notch))

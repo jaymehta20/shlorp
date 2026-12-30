@@ -30,7 +30,11 @@
   <body>
     <div id="notch"></div>
     <header>
-      <a class="brand" href="#top"><img src="/icon.svg" alt="" width="28" height="28" />Shlorp</a>
+      <a class="brand" href="#top"
+        ><img src="/icon.svg" alt="" width="28" height="28" />Shlorp<span class="alpha"
+          >Alpha</span
+        ></a
+      >
       <a class="get" href="#get">Download</a>
     </header>
     <main id="top">
@@ -41,13 +45,29 @@
           <span class="keep">Wi-Fi</span>. For Mac, Windows and Android.
         </p>
         <div class="buttons">
-          <a class="button button--go" href="/Shlorp.dmg" data-for="Mac" download
+          <a
+            class="button button--go"
+            href="/Shlorp.dmg"
+            data-for="Mac"
+            download="Shlorp-%VITE_VERSION%.dmg"
             >Download for Mac</a
           >
-          <a class="button" href="/Shlorp.exe" data-for="Windows" download>Windows</a>
-          <a class="button" href="/Shlorp.apk" data-for="Android" download>Android</a>
+          <a
+            class="button"
+            href="/Shlorp.exe"
+            data-for="Windows"
+            download="Shlorp-%VITE_VERSION%.exe"
+            >Windows</a
+          >
+          <a
+            class="button"
+            href="/Shlorp.apk"
+            data-for="Android"
+            download="Shlorp-%VITE_VERSION%.apk"
+            >Android</a
+          >
         </div>
-        <div class="how" role="status"><p></p></div>
+        <div class="how" role="status"><div></div></div>
         <div
           id="hero"
           class="film wide"
@@ -178,9 +198,10 @@
             <summary>Why does my computer warn me?</summary>
             <p>
               Shlorp isn’t in an app store, and we don’t pay Apple and Microsoft for their stamp. On
-              a Mac, open it once and press Done, not Move to Bin. Then go to System Settings,
-              Privacy &amp; Security, and press Open Anyway. On Windows, choose More info, then Run
-              anyway. On Android, let your browser install apps when it asks.
+              a Mac, the line for Terminal under the download button installs it without a warning.
+              Or open it once and press Done, not Move to Bin. Then go to System Settings, Privacy
+              &amp; Security, and press Open Anyway. On Windows, choose More info, then Run anyway.
+              On Android, let your browser install apps when it asks.
             </p>
           </details>
           <details>
@@ -192,8 +213,11 @@
             </p>
           </details>
           <details>
-            <summary>How new is the Windows version?</summary>
-            <p>Brand new. If something looks off, it probably is.</p>
+            <summary>What does Alpha mean?</summary>
+            <p>
+              That Shlorp is young. It works, but expect a rough edge now and then, most of all on
+              Windows, and a new version often.
+            </p>
           </details>
           <details>
             <summary>And iPhone?</summary>
@@ -210,18 +234,33 @@
         <div class="end__sky">
           <h2>Go on, copy something.</h2>
           <div class="buttons">
-            <a class="button button--ink" href="/Shlorp.dmg" data-for="Mac" download
+            <a
+              class="button button--ink"
+              href="/Shlorp.dmg"
+              data-for="Mac"
+              download="Shlorp-%VITE_VERSION%.dmg"
               >Download for Mac</a
             >
-            <a class="button button--white" href="/Shlorp.exe" data-for="Windows" download
+            <a
+              class="button button--white"
+              href="/Shlorp.exe"
+              data-for="Windows"
+              download="Shlorp-%VITE_VERSION%.exe"
               >Windows</a
             >
-            <a class="button button--white" href="/Shlorp.apk" data-for="Android" download
+            <a
+              class="button button--white"
+              href="/Shlorp.apk"
+              data-for="Android"
+              download="Shlorp-%VITE_VERSION%.apk"
               >Android</a
             >
           </div>
-          <div class="how" role="status"><p></p></div>
-          <p>macOS&nbsp;14 on Apple silicon, Windows&nbsp;10, Android&nbsp;10, or newer. Free.</p>
+          <div class="how" role="status"><div></div></div>
+          <p>
+            Version&nbsp;%VITE_VERSION%. macOS&nbsp;14 on Apple silicon, Windows&nbsp;10,
+            Android&nbsp;10, or newer. Free.
+          </p>
         </div>
         <span class="dog end__dog" aria-hidden="true"></span>
       </section>

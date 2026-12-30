@@ -105,6 +105,7 @@ enum Saved {
                 model.updater.check()
             }
         }
+        if !testing { Task.detached(priority: .utility) { DiskImage.putAway() } }
         if link.devices.isEmpty {
             link.startPairing()
         } else if CommandLine.arguments.contains("--updated") {
@@ -176,11 +177,11 @@ enum Saved {
         }
         m.addItem(.separator())
         m.addItem(
-            withTitle:
-                "Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "")",
-            action: nil, keyEquivalent: "")
+            withTitle: "Version \(Model.version)", action: nil, keyEquivalent: "")
         if let v = model.update {
             add("Restart into \(v)") { [unowned self] in model.installUpdate() }
+        } else {
+            add("Check for updates") { [unowned self] in model.updater.check(asked: true) }
         }
         add("Quit Shlorp") { NSApp.terminate(nil) }
         return m

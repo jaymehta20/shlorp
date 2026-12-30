@@ -82,7 +82,7 @@ fun Head(all: List<Device>, open: () -> Unit) {
         ) {
             Husky(36.dp, near == 0)
         }
-        Column {
+        Column(Modifier.weight(1f)) {
             Say(names(all), 17, weight = 500, lines = 1)
             Say(
                 if (one != null) status(one)
@@ -92,6 +92,7 @@ fun Head(all: List<Device>, open: () -> Unit) {
                 color = if (one?.forgotten == true) c.wait else c.soft,
             )
         }
+        if ("alpha" in BuildConfig.VERSION_NAME) Say("Alpha", 14, color = c.soft)
     }
 }
 
@@ -371,6 +372,18 @@ fun BoxScope.Devices(open: Boolean, close: () -> Unit, m: Model) =
             m.clear()
         }) {
             Say("Clear history", 17)
+        }
+        val ready = m.updater.ready
+        Choice({
+            close()
+            if (ready != null) m.updater.install() else m.updater.check(byHand = true)
+        }) {
+            Say(
+                if (ready != null) "Update to $ready" else "Check for updates",
+                17,
+                Modifier.weight(1f),
+            )
+            Say(BuildConfig.VERSION_NAME, 14, color = c.soft)
         }
     }
 

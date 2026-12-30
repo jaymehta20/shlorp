@@ -4,9 +4,14 @@ import Core
 /// Fetches a new version quietly, checks it, and swaps the app when you click Restart or quit.
 @MainActor final class Updater {
     static let list = URL(string: "https://getshlorp.vercel.app/latest.txt")!
-    var ready: (String) -> Void = { _ in }
+    enum Answer {
+        case ready(String)
+        case newest, failed
+    }
+    /// What came of a look, and if someone had asked for it.
+    var found: (Answer, _ asked: Bool) -> Void = { _, _ in }
     private(set) var waiting: URL?
-    private var checked: ContinuousClock.Instant?, busy = false
+    private var checked: ContinuousClock.Instant?, busy = false, asked = false
     private let build =
         Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? .max
     private var from = list, key = Update.key
@@ -20,29 +25,37 @@ import Core
         #endif
     }
 
-    /// Called often, asks the site at most every six hours.
-    func check() {
-        guard !busy, waiting == nil,
-            checked.map({ $0.duration(to: .now) > .seconds(6 * 3600) }) ?? true
+    /// Called often, looks at most once an hour. Without a connection it tries again the next time.
+    func check(asked: Bool = false) {
+        guard waiting == nil else { return }
+        self.asked = self.asked || asked
+        guard !busy, asked || checked.map({ $0.duration(to: .now) > .seconds(3600) }) ?? true
         else { return }
-        (busy, checked) = (true, .now)
+        busy = true
         Task {
-            defer { busy = false }
-            guard let list = await get(from),
-                let new = Update.newer(in: list, for: "mac", than: build, key: key)
-            else { return }
-            var url = new.url
-            #if DEBUG
-                if from != Self.list {
-                    url = from.deletingLastPathComponent().appending(path: url.lastPathComponent)
-                }
-            #endif
-            guard let zip = await get(url), new.matches(zip) else { return }
-            let build = new.build
-            waiting = await Task.detached(priority: .utility) { try? unpack(zip, build: build) }
-                .value
-            if waiting != nil { ready(new.version) }
+            let answer = await look()
+            busy = false
+            found(answer, self.asked)
+            self.asked = false
         }
+    }
+
+    private func look() async -> Answer {
+        guard let list = await get(from) else { return .failed }
+        checked = .now
+        guard let new = Update.newer(in: list, for: "mac", than: build, key: key) else {
+            return .newest
+        }
+        var url = new.url
+        #if DEBUG
+            if from != Self.list {
+                url = from.deletingLastPathComponent().appending(path: url.lastPathComponent)
+            }
+        #endif
+        guard let zip = await get(url), new.matches(zip) else { return .failed }
+        let build = new.build
+        waiting = await Task.detached(priority: .utility) { try? unpack(zip, build: build) }.value
+        return waiting == nil ? .failed : .ready(new.version)
     }
 
     private func get(_ url: URL) async -> Data? {

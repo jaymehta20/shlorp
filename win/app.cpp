@@ -1,6 +1,7 @@
 // What the app does. The rules are the ones of mac/Sources/Shlorp/Model.swift.
 #include "app.h"
 #include <algorithm>
+#include <utility>
 
 App *app;
 
@@ -216,14 +217,18 @@ static Bytes updateFrom(const wchar_t *name, const char *real) {
   (void)name;
   return real;
 }
-void App::checkForUpdate() {
-  if (checking || update || (checkedAt && steadyMs() - checkedAt < 6 * 3600 * 1000)) return;
+/// Called often, looks at most once an hour. Without a connection it tries again the next time.
+void App::checkForUpdate(bool asked) {
+  if (update) return;
+  askedForUpdate |= asked;
+  if (checking || (!asked && checkedAt && steadyMs() - checkedAt < 3600 * 1000)) return;
   checking = true;
-  checkedAt = steadyMs();
   background([this]() -> Do {
     std::optional<Update> u;
     Bytes file, from = updateFrom(L"SHLORP_UPDATES", SHLORP_UPDATES);
-    if (auto list = download(wide(from), 64 << 10))
+    auto list = download(wide(from), 64 << 10);
+    bool online = list.has_value(), failed = !online;
+    if (list)
       if ((u = newer(*list, unhex(updateFrom(L"SHLORP_KEY", SHLORP_KEY)), "windows",
                      SHLORP_BUILD))) {
         if (from != SHLORP_UPDATES)
@@ -232,15 +237,21 @@ void App::checkForUpdate() {
         if (b && b->size() == u->size && hex(sha256(*b)) == u->sum)
           file = std::move(*b);
         else
-          u.reset();
+          u.reset(), failed = true;
       }
-    return [this, u, file] {
+    return [this, u, file, online, failed] {
+      bool wanted = std::exchange(askedForUpdate, false);
       checking = false;
+      if (online) checkedAt = steadyMs();
       if (u) {
         update = u;
         updateFile = file;
-        refreshFace();
-      }
+        if (open) return refreshFace();  // the list has a row for it
+        tell("Shlorp " + u->version + " is ready", "Click to update");
+      } else if (wanted && failed)
+        tell("Could not look for updates", "Is this PC online?");
+      else if (wanted)
+        tell("Shlorp " SHLORP_VERSION, "You have the newest version");
     };
   });
 }

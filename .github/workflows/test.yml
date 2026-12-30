@@ -1,0 +1,89 @@
+# Every push: builds all three apps and the website, and runs the tests that need no phone or Wine.
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test
+        working-directory: mac
+      - run: mac/build.sh
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew testDebugUnitTest assembleRelease
+        working-directory: android
+
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - run: win/build.sh && win/build.sh debug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: win/build/debug/Shlorp.exe
+
+  # The one place where the Windows app runs on a real Windows.
+  windows-runs:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: win/build/debug
+      - run: bun win/test/real.ts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-pictures
+          path: win/test/shots
+
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+        working-directory: site
+      # the page links to the apps, and those are not in the repository
+      - run: |
+          for file in Shlorp.dmg Shlorp.exe Shlorp.apk; do
+            curl -fsS "https://getshlorp.vercel.app/$file" -o "public/$file"
+          done
+        working-directory: site
+      - run: |
+          bun run build
+          bunx vite preview --host 127.0.0.1 --port 5199 &
+          curl -s --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:5199/
+          node check.mjs
+        working-directory: site

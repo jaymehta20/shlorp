@@ -2,7 +2,16 @@
 // again. Its own key and its own little website. About 15 s.
 // Run: mac/build.sh debug && bun mac/test/update.ts
 // PLACE=/Applications/shlorp-test tries it where macOS guards the apps.
-import { constants, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'fs'
+import {
+  constants,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from 'fs'
 import {
   damaged,
   mac,
@@ -19,6 +28,7 @@ import {
 } from '../../test/kit'
 
 const temp = newFolder()
+const shots = shotsIn(import.meta.dir)
 const data = temp + '/data'
 const place = process.env.PLACE ?? temp + '/apps'
 const installed = place + '/Shlorp.app'
@@ -54,6 +64,18 @@ function makeNewApp() {
   run('ditto', '-c', '-k', '--keepParent', copy, temp + '/Shlorp.zip')
   return readFileSync(temp + '/Shlorp.zip')
 }
+/** The disk image it came in, mounted. */
+async function diskImage() {
+  const image = data + '/Shlorp-9.9.dmg'
+  run('hdiutil', 'create', '-quiet', '-volname', 'Shlorp Test', '-srcfolder', shots, image)
+  run('hdiutil', 'attach', '-quiet', '-nobrowse', image)
+  ok('a disk image is open', existsSync('/Volumes/Shlorp Test'))
+  app.start()
+  await app.say('tidy ' + data)
+  ok('it is ejected', !existsSync('/Volumes/Shlorp Test'))
+  ok('and in the Bin', !existsSync(image))
+  await app.quit()
+}
 const build = () =>
   run('plutil', '-extract', 'CFBundleVersion', 'raw', installed + '/Contents/Info.plist')
 const output = () => readFileSync(temp + '/out', 'utf8')
@@ -72,6 +94,16 @@ await test(
     ok('a wrong signature is refused', /update -/.test(await app.say()))
     await app.quit()
 
+    site.served.list = list(newApp, 1)
+    app.start()
+    await sleep(500)
+    ok('nothing new: it keeps quiet', !/news/.test(await app.say()))
+    await app.say('close')
+    app.tell('updates')
+    await app.until(/news.*newest version/, 'unless you ask')
+    site.served.list = 'nonsense'
+    await app.quit()
+
     site.served.list = list(newApp)
     run('mkfifo', temp + '/in')
     writeFileSync(temp + '/out', '')
@@ -80,7 +112,7 @@ await test(
     await app.say('close')
     await app.say('open')
     await sleep(500)
-    await app.shot(shotsIn(import.meta.dir) + '/40-update.png')
+    await app.shot(shots + '/40-update.png')
     app.tell('install')
     const clicked = Date.now()
     await app.exited()
@@ -101,6 +133,7 @@ await test(
     await app.until(/update 9\.9/, 'ready again')
     await app.quit()
     ok('never clicked: quitting puts it in place', build() === '99')
+    await diskImage()
   },
   () => {
     app.kill()

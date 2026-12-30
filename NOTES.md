@@ -96,17 +96,28 @@ carries things through it.
 
 ## Updates (`release/`)
 
-- `release.py 0.2` raises `VERSION`, tests, builds and signs all three, and puts them in
-  `site/public`. `site/publish.sh` puts them online, and from then on everybody's app updates.
+- `VERSION` has the version (semver, with `-alpha.1` until it is no longer young) and a build number
+  that only ever goes up. Everything reads it: the apps, the names of the downloads and the website.
+  The word Alpha in the apps comes from it too, so it leaves by itself.
+- `tag.sh 0.4.0-alpha.2` raises it, commits, tags and pushes. `.github/workflows/release.yml` then
+  runs the tests, `release.py` (builds and signs all three into `site/public`), makes a release on
+  GitHub, and runs `site/publish.sh`. The last two scripts also work by hand on a Mac with the keys.
+- GitHub needs four secrets: `SHLORP_KEYS` (`tar cz -C ~/.shlorp-release . | base64`),
+  `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
 - The keys are in `~/.shlorp-release`: `update.pem` signs the list of versions, `mac.*` is the
   certificate for the Mac, `android.jks` the Android key. **Without them nobody can be updated any
   more.**
 - `latest.txt` has a signature and a line for each platform. An app takes only what this key has
   signed, only something newer, and only a file that is the same byte for byte.
-- Mac and Windows look 15 s after starting and every 6 hours, and fetch quietly. Who never clicks
-  Restart gets the update when the app quits. Android looks only when you open the app.
+- Mac and Windows look 15 s after starting and every hour, fetch quietly, and say once that it is
+  ready. Who never clicks Restart gets the update when the app quits. Android looks when you open
+  the app, at most once an hour. "Check for updates" in the menu, or under your devices on a phone,
+  looks at once.
 - The certificates are our own. The Mac keeps its clipboard permission across updates that way, but
   macOS and Windows say once that they do not know the maker. The website explains what to click.
+- `install.sh` on the website installs the Mac app from Terminal, without that warning: macOS only
+  stops what a browser downloaded. It takes only an app with our certificate.
+- Opened from Applications, the Mac app ejects the disk image it came in and puts it in the Bin.
 
 ## Tests
 
@@ -130,6 +141,7 @@ folder and its own clipboard, never yours. The scripts share `test/kit.ts` and r
 | `bun win/test/core.ts photo.jpg` | The Windows Core on a Mac, with the real Mac app and on a bad network |
 | `bun win/test/again.ts` | 48 restarts, connected again every time |
 | `win/test/wine.sh`, then `bun win/test/drive.ts photo.jpg` | The Windows app in Wine |
+| `bun win/test/real.ts` | The Windows app on a real Windows. GitHub runs it at every push |
 | `bun win/test/update.ts` | Moving in and updating, in Wine |
 | `cd site && node check.mjs` | The website, used like a visitor |
 

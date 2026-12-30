@@ -41,7 +41,8 @@ void App::menu() {
   }
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"Version " SHLORP_VERSION);
-  if (update) AppendMenuW(m, MF_STRING, 5, wide("Restart into " + update->version).c_str());
+  AppendMenuW(m, MF_STRING, 5,
+              update ? wide("Restart into " + update->version).c_str() : L"Check for updates");
   AppendMenuW(m, MF_STRING, 4, L"Quit Shlorp");
   int p = popUp(m);
   if (all.empty()) {
@@ -52,7 +53,7 @@ void App::menu() {
   if (p == 2) clear();
   if (p == 3) addDevice();
   if (p == 4) DestroyWindow(window);
-  if (p == 5) install();
+  if (p == 5) update ? install() : checkForUpdate(true);
   if (p >= 200)
     link.forget(all[size_t(p) - 200].id);
   else if (p >= 100)

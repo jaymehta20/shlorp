@@ -63,15 +63,25 @@ for (const [id, view] of Object.entries({
   createRoot(document.getElementById(id)!).render(<StrictMode>{view}</StrictMode>)
 
 // Computers warn about apps they don't know, and a Mac even offers to throw them away. So the page
-// says what to press at the moment it matters.
+// says what to do at the moment it matters.
+const line = 'curl -fsSL https://getshlorp.vercel.app/install.sh | sh'
 const how: Record<string, string> = {
-  Mac: 'Your Mac will say it can’t check Shlorp. Press Done, not Move to Bin. Then open System Settings, Privacy & Security, and press Open Anyway.',
-  Windows: 'If Windows says it doesn’t know Shlorp, choose More info, then Run anyway.',
-  Android: 'If your phone asks, let your browser install apps.',
+  Mac: `<div class="how__line"><p>macOS warns about apps from outside the App Store. Paste this in Terminal instead, and Shlorp installs without a warning.</p>
+    <button class="line"><code>${line}</code><span>Copy</span></button></div>
+    <p class="how__or">With the download: press Done, not Move to Bin. Then open System Settings, Privacy &amp; Security, and press Open Anyway.</p>`,
+  Windows: '<p>If Windows says it doesn’t know Shlorp, choose More info, then Run anyway.</p>',
+  Android: '<p>If your phone asks, let your browser install apps.</p>',
 }
 for (const link of document.querySelectorAll<HTMLElement>('[data-for]'))
   link.addEventListener('click', () => {
     const note = link.closest('.buttons')!.nextElementSibling as HTMLElement
-    note.firstElementChild!.textContent = how[link.dataset.for!]
+    note.firstElementChild!.innerHTML = how[link.dataset.for!]
     note.dataset.open = ''
+    const button = note.querySelector('button')
+    button?.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(line)
+      say(line)
+      button.lastElementChild!.textContent = 'Copied'
+      setTimeout(() => (button.lastElementChild!.textContent = 'Copy'), 1600)
+    })
   })

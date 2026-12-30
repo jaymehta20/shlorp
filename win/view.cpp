@@ -107,8 +107,10 @@ void App::paintNews(Box b) {
 }
 
 void App::paintList(Box b) {
-  canvas.text(status(), {b.x + 18, b.y + 4, b.w - 66, 40}, 12, 500, soft);
   Box gear{b.right() - 39, b.y + 9, 30, 30};
+  float room = b.w - 66 - (isAlpha ? 46 : 0);
+  canvas.text(status(), {b.x + 18, b.y + 4, room, 40}, 12, 500, soft);
+  if (isAlpha) canvas.text("Alpha", {gear.x - 44, b.y + 4, 38, 40}, 12, 500, soft, right);
   bool on = over == int(hits.size());
   if (on) canvas.round(gear, 9, Color::white(.1f));
   canvas.icon(Icon::gear, gear.x + 7, gear.y + 7, 16, on ? Color::white() : soft);

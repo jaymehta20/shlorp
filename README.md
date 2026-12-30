@@ -2,10 +2,16 @@
 
 # Shlorp
 
+> **Alpha.** It works, but expect a rough edge now and then.
+
 Copy here, paste there. Shlorp puts what you copy on all your devices, straight over your Wi-Fi.
 For Mac, Windows and Android. No account, no server, about 1 MB.
 
-**[getshlorp.vercel.app](https://getshlorp.vercel.app)**
+**[getshlorp.vercel.app](https://getshlorp.vercel.app)**, or on a Mac, in Terminal:
+
+```sh
+curl -fsSL https://getshlorp.vercel.app/install.sh | sh
+```
 
 ![A copy on the Mac lands on the phone](design/readme.png)
 
@@ -60,11 +66,13 @@ uvx ruff format .
 ## A new version
 
 ```sh
-python3 release/release.py 0.2    # raises VERSION, tests, builds and signs all three
-site/publish.sh                   # puts it online, and everybody's app updates
+release/tag.sh 0.4.0-alpha.2
 ```
 
-This needs the signing keys in `~/.shlorp-release`. They are not in this repository and must never be.
+That raises `VERSION` and pushes a tag. GitHub then tests, builds and signs all three, keeps them as a
+[release](../../releases), and puts them online. From then on everybody's app updates.
+
+The signing keys are not in this repository and must never be. See [`NOTES.md`](NOTES.md#updates-release).
 
 ## Licence
 
