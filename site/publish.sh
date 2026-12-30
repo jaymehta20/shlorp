@@ -18,9 +18,13 @@ vercel build --prod --yes >/dev/null 2>&1
 rm -f .vercel/.env*.local
 vercel deploy --prebuilt --prod --yes 2>&1 | grep -oE 'https://[^ "]+' | tail -1
 
-# What people get has to be exactly what we made. A new version needs a moment to be everywhere.
-fetch() { curl -sf --retry 10 --retry-all-errors --retry-delay 2 "$site/$1"; }
+# What people get has to be exactly what we made. For a moment the old files are still there.
+same() { curl -sf "$site/$1" | cmp -s - "public/$1"; }
 for file in "${files[@]}"; do
-  cmp <(fetch "$file") "public/$file"
-  echo "ok $file"
+  for _ in {1..30}; do
+    same "$file" && echo "ok $file" && continue 2
+    sleep 2
+  done
+  echo "$site/$file is not what we made"
+  exit 1
 done
