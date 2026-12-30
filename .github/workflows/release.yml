@@ -44,6 +44,8 @@ jobs:
         run: |
           mkdir -m 700 ~/.shlorp-release
           base64 -d <<<"$KEYS" | tar xz -C ~/.shlorp-release
+          # codesign only looks in keychains that are on this list
+          security list-keychains -d user -s ~/.shlorp-release/mac.keychain-db login.keychain-db
       - run: python3 release/release.py
       - name: Keep it here
         run: |

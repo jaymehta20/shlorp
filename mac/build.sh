@@ -38,5 +38,8 @@ if [ -f "$keys/mac.crt" ]; then
 else
   sign+=(-)
 fi
-codesign "${sign[@]}" "$app" 2>/dev/null
+said=$(codesign "${sign[@]}" "$app" 2>&1) || {
+  echo "$said" >&2
+  exit 1
+}
 du -sk "$app"
