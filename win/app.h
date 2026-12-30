@@ -41,7 +41,7 @@ struct App {
   void add(const Clip &);
   void clear();
   void setQuery(Bytes);
-  void copySelected();
+  void copySelected(bool byKeyboard = false);
   void sendTo(const Clip &, std::vector<Bytes> devices);
 
   // app.cpp: what is open
@@ -96,13 +96,15 @@ struct App {
   bool checking = false;
   int64_t checkedAt = 0;
   void arrived(const Clip &);
-  void refresh();
+  void refresh(bool animated = true);
+  void endNews(int id);
   void move(int by);
   void speakRow();
 
   // shape.cpp
   bool under = false;       // under the icon next to the clock, instead of at the top of the screen
   bool builtUnder = false;  // the same, for the shape that is on the screen now
+  bool sameFace = false;    // only its height changes: no bounce
   float fromW = 150, fromH = 0, toW = 150, toH = 0;  // on its way from one size to the next
   int64_t began = 0, appeared = 0;
   HMONITOR monitor = nullptr;

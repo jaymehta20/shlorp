@@ -19,7 +19,8 @@ carries things through it.
 - One history, the same everywhere.
 - On a computer the list is as tall as what is in it, up to seven copies.
 - Colour comes from the copies themselves. Green is only for the main button and good news.
-- Nothing animates that people do a hundred times a day: opening with the shortcut is instant.
+- Nothing animates that people do a hundred times a day: the shortcut, typing, Enter and Esc are
+  instant, and after Enter the keyboard is back in your app at once.
   Everything else springs or eases out, and stands still when the system asks for less motion.
 - One font, Google Sans Flex, and one icon set, Phosphor. Other scripts come from the system.
 

@@ -38,17 +38,18 @@ struct NotchView: View {
                 case .news(let n):
                     NewsView(news: n, thumb: n.clip.flatMap { model.thumbs[$0.id] }) {
                         model.openUp()
-                    }.id(n.id)
+                    }.onHover { model.reading = $0 }.id(n.id)
                 case .list: ListView(model: model, notch: notch, menu: menu)
                 case .looking(let found, let asking):
                     Ask(
                         title: found.isEmpty
                             ? "Open Shlorp on your other device"
                             : found.count == 1 ? "Is this yours?" : "Which one is yours?",
-                        text: asking.map { "Now open Add a device on \($0)" }
-                            ?? (found.isEmpty
+                        text: asking != nil
+                            ? "Now open Add a device there"
+                            : found.isEmpty
                                 ? "Stay on the same Wi-Fi. It shows up here by itself."
-                                : "Found on your Wi-Fi"),
+                                : "Found on your Wi-Fi",
                         dog: found.isEmpty
                     ) {
                         Choice(asking == nil ? "Not now" : "Cancel") { model.close() }
@@ -143,7 +144,7 @@ private struct NewsView: View {
                 Husky()
                 VStack(alignment: .leading, spacing: 1) {
                     Text(news.title).font(.shlorp(14, 600)).lineLimit(1)
-                    Text(news.detail).font(.shlorp(12.5)).foregroundStyle(Color.soft)
+                    Text(news.detail).font(.shlorp(12.5)).foregroundStyle(Color.soft).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if let clip = news.clip, thumb != nil || clip.isColor {
@@ -194,7 +195,11 @@ private struct ListView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {  // either side of the notch
-                Text(status).font(.shlorp(12, 500)).foregroundStyle(Color.soft).lineLimit(1).frame(
+                ViewThatFits(in: .horizontal) {
+                    Text(status)
+                    Text(model.devices.count == 1 && !model.devices[0].near ? "Away" : status)
+                }
+                .font(.shlorp(12, 500)).foregroundStyle(Color.soft).lineLimit(1).frame(
                     maxWidth: notch.width == 0 ? 280 : 88, alignment: .leading)
                 Spacer()
                 GearButton(menu: menu).frame(width: 30, height: 30)
@@ -271,6 +276,7 @@ private struct ListView: View {
                             model.select(clip.id)
                             model.copySelected()
                         }
+                        .help(clip.title)
                         .contextMenu {
                             let all = model.link.devices
                             ForEach(all) { d in
@@ -391,7 +397,7 @@ private struct GearButton: NSViewRepresentable {
                 .background(
                     .white.opacity(over ? 0.1 : 0), in: .rect(cornerRadius: 9, style: .continuous)
                 ).contentShape(Rectangle())
-            }.buttonStyle(.plain).onHover { over = $0 }.accessibilityLabel("Settings")
+            }.buttonStyle(Press()).onHover { over = $0 }.accessibilityLabel("Settings")
         }
     }
 }

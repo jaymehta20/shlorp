@@ -24,6 +24,7 @@ type S = {
   ready: boolean
   fresh?: Copy
   notch: NotchFace
+  typing: boolean
   pasted: boolean
 }
 const initial: S = {
@@ -34,6 +35,7 @@ const initial: S = {
   ready: false,
   fresh: undefined,
   notch: { face: 'idle' },
+  typing: false,
   pasted: false,
 }
 const poster: S = {
@@ -73,6 +75,8 @@ async function script(a: Act<S>) {
   })
   await a.wait(900)
   await a.click('booking')
+  await a.set({ typing: true })
+  await a.wait(250)
   await a.key('cmd+v')
   await a.set({ pasted: true })
   await a.wait(700)
@@ -118,7 +122,7 @@ export function Hero() {
                 <p>Maya brings the charger</p>
                 <p data-target="booking" data-cursor="ibeam">
                   Booking number: <span className="note__paste">{s.pasted ? BOOKING : ''}</span>
-                  <i className="caret" data-on={s.notch.face === 'news' || s.pasted || undefined} />
+                  <i className="caret" data-on={s.typing || undefined} />
                 </p>
               </div>
             </Window>

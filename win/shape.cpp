@@ -37,13 +37,14 @@ std::pair<float, float> App::now() {
     moving = false;
     return {toW, toH};
   }
-  float k = builtUnder ? 1 : spring(t, grows ? .36f : .28f, grows ? .22f : 0);
+  float k = builtUnder ? 1 : spring(t, grows ? .36f : .28f, grows && !sameFace ? .22f : 0);
   return {fromW + (toW - fromW) * k, fromH + (toH - fromH) * k};
 }
 void App::show(Face next, bool animated) {
   auto [w, h] = now();
   auto [nw, nh] = sizeOf(next);
-  if (next != face) appeared = steadyMs();
+  sameFace = next == face;
+  if (!sameFace) appeared = steadyMs();
   bool appears = face == Face::idle || under != builtUnder,
        focus = next == Face::list && face != Face::list;
   if (next != Face::idle && appears) {

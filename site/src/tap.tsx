@@ -54,10 +54,15 @@ export function Tap() {
       cursor={{ at: 'place', style: 'touch' }}
       className="tap"
     >
-      {(s) => (
+      {(s, _, layout) => (
         <>
           <Notch now={s.notch} idle={[150, 28]} />
-          <Phone frame="android" width={372} time="18:44" className="tap__phone">
+          <Phone
+            frame="android"
+            width={layout === 'wide' ? 372 : 330}
+            time="18:44"
+            className="tap__phone"
+          >
             <div className="chat">
               <div className="chat__head">
                 <span className="chat__who">M</span>
@@ -66,7 +71,8 @@ export function Tap() {
               <div className="chat__in">Did you find a place for tonight?</div>
               <div className="chat__out">Still looking. Somewhere quiet?</div>
               <div className="chat__in">
-                Got one!{' '}
+                Got one!
+                <br />
                 <span className="mark" data-target="place" data-on={s.picked || undefined}>
                   {PLACE}
                 </span>

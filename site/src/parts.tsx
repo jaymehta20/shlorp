@@ -85,7 +85,7 @@ export function Notch({
             <span className="btn btn--go" data-target="mac-connect">
               Connect
             </span>
-            <em>Now press Connect on Pixel 7</em>
+            <em>Now press Connect there</em>
           </span>
         </div>
       </div>

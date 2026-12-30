@@ -68,8 +68,8 @@ import SwiftUI
             case 126 where model.face == .list: model.move(-1)
             case 36, 76:
                 guard model.face == .list else { return false }
-                model.copySelected()
-            case 53: model.query.isEmpty ? model.close() : (model.query = "")
+                model.copySelected(byKeyboard: true)
+            case 53: model.query.isEmpty ? model.close(animated: false) : (model.query = "")
             default: return false
             }
             return true
@@ -156,10 +156,13 @@ import SwiftUI
                     ? NSScreen.screens.first { s in icon().map { s.frame.intersects($0) } ?? false }
                         ?? .main : .main)
         }
+        let sameFace = next == face
         face = next
         turn += 1
         if next != .idle { resize(canvas) }
         if calm {
+            mask.removeAllAnimations()  // one that is still running would win from the new shape
+            shadow.removeAllAnimations()
             var t = Transaction()
             t.disablesAnimations = true
             withTransaction(t, change)
@@ -188,7 +191,7 @@ import SwiftUI
             ] {
                 let s = CASpringAnimation(
                     perceptualDuration: growing ? 0.36 : 0.28,
-                    bounce: growing && key != "shadowOpacity" ? 0.22 : 0)
+                    bounce: growing && !sameFace && key != "shadowOpacity" ? 0.22 : 0)
                 (s.keyPath, s.fromValue, s.toValue, s.duration) = (key, a, b, s.settlingDuration)
                 s.preferredFrameRateRange = .init(minimum: 80, maximum: 120, preferred: 120)
                 layer.add(s, forKey: key)

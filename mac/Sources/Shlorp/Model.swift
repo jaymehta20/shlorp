@@ -33,7 +33,7 @@ struct News: Equatable {
     var query = "" {
         didSet {
             if query != oldValue {
-                refresh()
+                refresh(animated: false)  // typing is never made to wait for a movement
                 select(rows.first?.id)
             }
         }
@@ -54,6 +54,8 @@ struct News: Equatable {
     @ObservationIgnored private var lostFocus = ContinuousClock.now - .seconds(9)
     @ObservationIgnored private var askAllow = false
     @ObservationIgnored private var news: News?
+    /// The mouse is on the news: then it stays.
+    @ObservationIgnored var reading = false
 
     init(link: Link, clipboard: Clipboard) {
         (self.link, self.clipboard) = (link, clipboard)
@@ -110,7 +112,7 @@ struct News: Equatable {
                 News(
                     title: clip.title,
                     detail: devices.count > 1
-                        ? "From \(clip.from ?? ""), ready to paste" : "Ready to paste", clip: clip))
+                        ? "Ready to paste, from \(clip.from ?? "")" : "Ready to paste", clip: clip))
         }
     }
 
@@ -133,10 +135,10 @@ struct News: Equatable {
         link.keepWaiting(history.clips)
     }
 
-    private func refresh() {
+    private func refresh(animated: Bool = true) {
         now = .now
         rows = history.search(query)
-        fit()
+        fit(animated: animated)
     }
 
     /// The list is as tall as what is in it, up to seven copies. Without the row beside the notch.
@@ -147,15 +149,18 @@ struct News: Equatable {
         let inside = rows.isEmpty ? (query.isEmpty ? 240 : 84) : 44 * rows.count + 16
         return CGFloat(40 + 44 * todos + inside)
     }
-    private func fit() {
+    private func fit(animated: Bool = true) {
         guard face == .list, listHeight != shownHeight else { return }
         shownHeight = listHeight
-        show(.list, underIcon, true) {}
+        show(.list, underIcon, animated) {}
     }
 
-    func copySelected() {
+    /// With the keyboard it closes at once: the next key is Paste, and belongs to the app you were
+    /// in.
+    func copySelected(byKeyboard: Bool = false) {
         guard justCopied == nil, let clip = rows.first(where: { $0.id == selected }) else { return }
         clipboard.put(clip.body)
+        if byKeyboard { return close(animated: false) }
         justCopied = clip.id
         Task {  // long enough to see it happened
             try? await Task.sleep(for: .milliseconds(320))
@@ -255,6 +260,7 @@ struct News: Equatable {
 
     private func tell(_ n: News) {
         news = n
+        reading = false
         update()
         NSAccessibility.post(
             element: NSApp as Any, notification: .announcementRequested,
@@ -264,6 +270,7 @@ struct News: Equatable {
             ])
         Task {
             try? await Task.sleep(for: .seconds(3))
+            while reading, news == n { try? await Task.sleep(for: .milliseconds(400)) }
             if news == n {
                 news = nil
                 update()

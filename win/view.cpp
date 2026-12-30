@@ -107,7 +107,7 @@ void App::paintNews(Box b) {
 }
 
 void App::paintList(Box b) {
-  canvas.text(status(), {b.x + 18, b.y + 4, 280, 40}, 12, 500, soft);
+  canvas.text(status(), {b.x + 18, b.y + 4, b.w - 66, 40}, 12, 500, soft);
   Box gear{b.right() - 39, b.y + 9, 30, 30};
   bool on = over == int(hits.size());
   if (on) canvas.round(gear, 9, Color::white(.1f));
@@ -203,7 +203,7 @@ void App::paintLooking(Box b) {
   Bytes title = found.empty()       ? "Open Shlorp on your other device"
                 : found.size() == 1 ? "Is this yours?"
                                     : "Which one is yours?";
-  Bytes detail = asks ? "Now open Add a device on " + link.askingName
+  Bytes detail = asks ? "Now open Add a device there"
                  : found.empty()
                      ? "Stay on the same Wi-Fi. If Windows asks about the network, choose Allow."
                      : "Found on your Wi-Fi";

@@ -45,6 +45,7 @@
 }
 html {
   scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
 }
 body {
@@ -156,7 +157,7 @@ header {
   transition: color 0.15s;
   padding: 8px 0;
 }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .get:hover {
     color: var(--ink);
   }
@@ -178,6 +179,46 @@ dd {
 .plain,
 .plate {
   position: relative;
+}
+/* A film keeps its place until it is there, so the page never jumps. The same sizes as in its Stage. */
+.film {
+  --w: 1120;
+  --h: 600;
+  --small: 560;
+  container-type: inline-size;
+}
+#tap {
+  --w: 520;
+  --small: 520;
+}
+#devices {
+  --w: 560;
+  --h: 440;
+  --small: 500;
+}
+#pair {
+  --h: 500;
+  --small: 600;
+}
+.film:empty::before {
+  content: '';
+  display: block;
+  height: calc(min(100cqw, var(--w) * 1px) * var(--h) / var(--w));
+}
+@container (width < 760px) {
+  :is(#hero, #pair):empty::before {
+    height: calc(min(100cqw, 358px) * var(--small) / 358);
+  }
+}
+@container (width < 520px) {
+  #devices:empty::before {
+    height: calc(min(100cqw, 358px) * var(--small) / 358);
+  }
+}
+@container (width < 480px) {
+  #tap:empty::before {
+    height: calc(min(100cqw, 358px) * var(--small) / 358);
+  }
 }
 
 .open {
@@ -202,6 +243,30 @@ dd {
   gap: 10px;
   justify-content: center;
   flex-wrap: wrap;
+}
+/* What to press when the computer warns: opens under the buttons after a click on one. */
+.how {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.28s var(--out),
+    opacity 0.28s var(--out);
+}
+.how[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.how p {
+  overflow: hidden;
+  max-width: 48ch;
+  margin: 0 auto;
+  font-size: 16px;
+  line-height: 1.45;
+  text-wrap: balance;
+}
+.how[data-open] p {
+  padding-top: 18px;
 }
 .button {
   height: 50px;
@@ -232,7 +297,7 @@ dd {
 .button--white {
   background: #fff;
 }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .button:hover {
     background: #eae9e5;
   }
@@ -277,6 +342,7 @@ dd {
 .two p {
   margin-top: 20px;
   max-width: 42ch;
+  text-wrap: balance;
 }
 .two dl {
   margin-top: 34px;
@@ -318,11 +384,15 @@ kbd {
   vertical-align: 1px;
 }
 
-.say {
-  max-width: 848px;
+/* the heading on the left, so every section starts at the same edge */
+.say,
+.ask-us {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(720px, 62%));
+  gap: 24px 64px;
 }
 .say p {
-  margin-top: 24px;
+  text-wrap: pretty;
   font-size: clamp(21px, 2.5vw, 28px);
   line-height: 1.42;
   letter-spacing: -0.018em;
@@ -357,11 +427,15 @@ kbd {
   font-size: 14px;
   margin-top: 32px;
 }
-.ask-us {
-  max-width: 848px;
+.ask-us summary {
+  transition: color 0.15s;
 }
-.ask-us h2 {
-  margin-bottom: 20px;
+.ask-us details:first-child summary {
+  padding-top: 12px;
+}
+.ask-us details:first-child summary::before,
+.ask-us details:first-child summary::after {
+  top: calc(50% - 4px);
 }
 details {
   border-bottom: 1px solid var(--line);
@@ -440,6 +514,13 @@ details[open]::details-content {
   color: #24465f;
   font-size: 15px;
   margin-top: 18px;
+}
+/* Down here the note takes the place of the line under it, or it would reach the trees. */
+.end__sky .how p {
+  margin-top: 0;
+}
+.how[data-open] + p {
+  display: none;
 }
 .end__dog {
   position: absolute;
@@ -627,6 +708,10 @@ details[open]::details-content {
     width 0.5s var(--spring),
     height 0.5s var(--spring),
     transform 0.3s var(--out) !important;
+}
+/* between the name and the link, also on the smallest phones */
+.notch--page[data-face='idle'] {
+  max-width: calc(100vw - 236px);
 }
 .notch--away {
   transform: translate(-50%, -40px);
@@ -1090,6 +1175,13 @@ details[open]::details-content {
 }
 
 /* ---- the list you can use ---- */
+#list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
 .screen {
   height: 560px;
   border-radius: 28px;
@@ -1101,7 +1193,7 @@ details[open]::details-content {
 }
 .ll {
   width: 400px;
-  height: 438px;
+  max-height: 438px;
   background: #000;
   color: #fff;
   border-radius: 0 0 28px 28px;
@@ -1165,14 +1257,15 @@ details[open]::details-content {
 }
 .ll ul {
   list-style: none;
-  flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
-  padding: 4px 7px 26px;
+  padding: 4px 7px 12px;
   position: relative;
-  -webkit-mask: linear-gradient(#000 88%, transparent);
+}
+.ll ul[data-scrolls] {
+  padding-bottom: 26px;
   mask: linear-gradient(#000 88%, transparent);
 }
 .ll button {
@@ -1211,11 +1304,14 @@ details[open]::details-content {
 .ll button[data-at] time {
   color: #fff;
 }
+.ll button:active {
+  background: rgb(255 255 255/0.2);
+}
 .ll p {
-  flex: 1;
+  height: 84px;
   display: grid;
   place-items: center;
-  padding-bottom: 40px;
+  padding-bottom: 12px;
   font-size: 15px;
   font-weight: 600;
 }
@@ -1249,7 +1345,6 @@ details[open]::details-content {
   font-weight: 500;
   letter-spacing: -0.025em;
   margin-top: 2px;
-  min-height: 58px;
 }
 .dev__all {
   position: absolute;
@@ -1274,6 +1369,9 @@ details[open]::details-content {
 }
 .dev__row[data-got] {
   background: #e2f3e8;
+}
+.dev__switch {
+  display: grid;
 }
 .dev__icon {
   width: 42px;
@@ -1310,7 +1408,13 @@ details[open]::details-content {
   font-size: inherit;
   transition:
     opacity 0.2s,
+    filter 0.2s,
     transform 0.25s var(--out);
+}
+/* a little blur, so it reads as one line that changes and not as two on top of each other */
+.dev__state:not([data-got]) small:last-child,
+.dev__state[data-got] small:first-child {
+  filter: blur(2px);
 }
 .dev__state small:last-child {
   color: #147a41;
@@ -1435,6 +1539,7 @@ details[open]::details-content {
 }
 .ss-stage[data-layout='compact'] .mac__screen {
   background-size: 760px auto;
+  background-position: 38% 60%; /* without a slice of the sun */
 }
 .ss-stage[data-layout='compact'] .note.ss-window {
   left: 62px;
@@ -1462,11 +1567,16 @@ details[open]::details-content {
   top: 236px;
 }
 .ss-stage[data-layout='compact'] .tap__phone.ss-phone {
-  left: -7px;
+  left: 14px;
   top: 118px;
 }
-.pair .ss-stage[data-layout='compact'] .mac__bar {
-  padding-left: 62px;
+/* the Mac is wider than the picture: keep its menu bar inside */
+.ss-stage[data-layout='compact'] .mac__bar {
+  padding: 0 66px 0 62px;
+}
+/* below the notch, not on it */
+.ss-stage[data-layout='compact'] .ss-keys[data-at='top'] {
+  top: 54px;
 }
 .ss-stage[data-layout='compact'] .dev__copy {
   left: 20px;
@@ -1474,9 +1584,6 @@ details[open]::details-content {
   top: 20px;
   width: auto;
   transform: none;
-}
-.ss-stage[data-layout='compact'] .dev__copy b {
-  min-height: 29px;
 }
 .ss-stage[data-layout='compact'] .dev__all {
   left: 20px;
@@ -1540,8 +1647,16 @@ details[open]::details-content {
     width: calc(100% - 28px);
     max-width: 400px;
   }
+  .say,
+  .ask-us {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .end:has(.how[data-open]) {
+    --more: 50px;
+  }
   .end {
-    height: 620px;
+    --px: 5px;
+    height: calc(740px + var(--more, 0px));
     background-position: 42% 100%;
   }
 }
@@ -1555,7 +1670,7 @@ details[open]::details-content {
     animation: none !important;
   }
   .notch,
-  .notch *,
+  .how,
   summary::after,
   details::details-content {
     transition-duration: 0.01ms !important;

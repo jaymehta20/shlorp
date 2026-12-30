@@ -9,6 +9,21 @@
       content="Shlorp puts what you copy on all your devices. For Mac, Windows and Android, straight over your Wi-Fi, free and without an account."
     />
     <meta name="theme-color" content="#ffffff" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://getshlorp.vercel.app/" />
+    <meta property="og:title" content="Copy here. Paste there." />
+    <meta
+      property="og:description"
+      content="Your clipboard on all your devices, straight over your Wi-Fi. For Mac, Windows and Android. Free."
+    />
+    <meta property="og:image" content="https://getshlorp.vercel.app/share.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="A husky in the snow under the words: Copy here. Paste there."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/icon.svg" />
     <link rel="preload" href="/google-sans-flex.woff2" as="font" type="font/woff2" crossorigin />
   </head>
@@ -32,9 +47,10 @@
           <a class="button" href="/Shlorp.exe" data-for="Windows" download>Windows</a>
           <a class="button" href="/Shlorp.apk" data-for="Android" download>Android</a>
         </div>
+        <div class="how" role="status"><p></p></div>
         <div
           id="hero"
-          class="wide"
+          class="film wide"
           role="img"
           aria-label="An address copied on a Mac falls out of the camera hole of a phone, ready to paste. A booking number copied on the phone appears in the Mac’s notch and is pasted into a note."
         ></div>
@@ -46,7 +62,7 @@
 
       <section class="two">
         <div>
-          <h2>From the Mac, it just happens. From the phone, it’s a tap.</h2>
+          <h2>Computers just do it.<br />Phones take a tap.</h2>
           <p>
             Android doesn’t let apps look at what you copy in the background. So on a phone you tell
             Shlorp, from whatever app you are in.
@@ -62,7 +78,7 @@
         </div>
         <div
           id="tap"
-          class="plate"
+          class="film plate"
           data-wall="dusk"
           role="img"
           aria-label="On a phone, an address is copied in a chat. The Shlorp button in quick settings sends it up through the camera hole."
@@ -72,8 +88,8 @@
       <section class="mid">
         <h2>Everything you copied, one shortcut away</h2>
         <p>
-          Press <kbd>⌃</kbd><kbd>⌘</kbd><kbd>V</kbd> and type a few letters. This one works, so have
-          a go.
+          Press <span class="keep"><kbd>⌃</kbd><kbd>⌘</kbd><kbd>V</kbd></span> and type a few
+          letters. This one works, so have a go.
         </p>
         <div class="screen" data-wall="dusk"><div id="list"></div></div>
       </section>
@@ -89,7 +105,7 @@
         </div>
         <div
           id="devices"
-          class="plain"
+          class="film plain"
           role="img"
           aria-label="A copy goes to three devices. With one switched off, the next copy goes to the other two."
         ></div>
@@ -103,7 +119,7 @@
         </p>
         <div
           id="pair"
-          class="wide"
+          class="film wide"
           role="img"
           aria-label="A Mac and a phone show the same six digit number. After Connect on both, they are connected."
         ></div>
@@ -114,7 +130,7 @@
         <p>
           Your copies go from one device to the other, encrypted, and nowhere else. There is no
           server that could read them, and no account to make. Passwords from your password manager
-          are left alone. Quit the app and the history is gone.
+          are left alone. Quit the app and the&nbsp;history&nbsp;is&nbsp;gone.
         </p>
       </section>
 
@@ -127,7 +143,7 @@
           </div>
           <div>
             <dt>The Windows app</dt>
-            <dd>0.8 MB</dd>
+            <dd>0.9 MB</dd>
           </div>
           <div>
             <dt>The Android app</dt>
@@ -146,46 +162,48 @@
 
       <section class="ask-us">
         <h2>Good to know</h2>
-        <details>
-          <summary>Does it work when I’m out?</summary>
-          <p>
-            Your devices need to be on the same Wi-Fi. Copies you make while they are apart wait,
-            and arrive when they are together again.
-          </p>
-        </details>
-        <details>
-          <summary>What can I copy?</summary>
-          <p>Text, links, code, colours and pictures, up to 64 MB each.</p>
-        </details>
-        <details>
-          <summary>Why does my computer warn me?</summary>
-          <p>
-            Shlorp isn’t in an app store, and we don’t pay Apple and Microsoft for their stamp. On a
-            Mac, open it once, then go to System Settings, Privacy &amp; Security, and choose Open
-            Anyway. On Windows, choose More info, then Run anyway. On Android, let your browser
-            install apps when it asks.
-          </p>
-        </details>
-        <details>
-          <summary>Does it update itself?</summary>
-          <p>
-            Yes. A new version arrives quietly and waits until you say so. To know there is one,
-            Shlorp looks at a small file on this site now and then. It’s the only thing it ever asks
-            the internet for, and it says nothing about you.
-          </p>
-        </details>
-        <details>
-          <summary>How new is the Windows version?</summary>
-          <p>Brand new. If something looks off, it probably is.</p>
-        </details>
-        <details>
-          <summary>And iPhone?</summary>
-          <p>No. iPhones and Macs already share a clipboard by themselves.</p>
-        </details>
-        <details>
-          <summary>What does it cost?</summary>
-          <p>Nothing. There are no servers to pay for, so there is nothing to charge for.</p>
-        </details>
+        <div>
+          <details>
+            <summary>Does it work when I’m out?</summary>
+            <p>
+              Your devices need to be on the same Wi-Fi. Copies you make while they are apart wait,
+              and arrive when they are together again.
+            </p>
+          </details>
+          <details>
+            <summary>What can I copy?</summary>
+            <p>Text, links, code, colours and pictures, up to 64 MB each.</p>
+          </details>
+          <details>
+            <summary>Why does my computer warn me?</summary>
+            <p>
+              Shlorp isn’t in an app store, and we don’t pay Apple and Microsoft for their stamp. On
+              a Mac, open it once and press Done, not Move to Bin. Then go to System Settings,
+              Privacy &amp; Security, and press Open Anyway. On Windows, choose More info, then Run
+              anyway. On Android, let your browser install apps when it asks.
+            </p>
+          </details>
+          <details>
+            <summary>Does it update itself?</summary>
+            <p>
+              Yes. A new version arrives quietly and waits until you say so. To know there is one,
+              Shlorp looks at a small file on this site now and then. It’s the only thing it ever
+              asks the internet for, and it says nothing about you.
+            </p>
+          </details>
+          <details>
+            <summary>How new is the Windows version?</summary>
+            <p>Brand new. If something looks off, it probably is.</p>
+          </details>
+          <details>
+            <summary>And iPhone?</summary>
+            <p>No. iPhones and Macs already share a clipboard by themselves.</p>
+          </details>
+          <details>
+            <summary>What does it cost?</summary>
+            <p>Nothing. There are no servers to pay for, so there is nothing to charge for.</p>
+          </details>
+        </div>
       </section>
 
       <section class="end" id="get">
@@ -202,7 +220,8 @@
               >Android</a
             >
           </div>
-          <p>macOS 14 on Apple silicon, Windows 10, Android 10, or newer. Free.</p>
+          <div class="how" role="status"><p></p></div>
+          <p>macOS&nbsp;14 on Apple silicon, Windows&nbsp;10, Android&nbsp;10, or newer. Free.</p>
         </div>
         <span class="dog end__dog" aria-hidden="true"></span>
       </section>
@@ -222,6 +241,10 @@
             row.prepend(now)
           }
         }
+        if (mine === 'Windows')
+          document.querySelectorAll('kbd').forEach((key, i) => {
+            key.textContent = ['Win', 'Alt', 'V'][i]
+          })
       }
     </script>
     <script type="module" src="/src/main.tsx"></script>

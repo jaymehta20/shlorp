@@ -79,7 +79,7 @@ export function List({ copied }: { copied: (text: string) => void }) {
         />
       </label>
       {rows.length ? (
-        <ul ref={box}>
+        <ul ref={box} data-scrolls={rows.length > 7 || undefined}>
           {rows.map((c, i) => (
             <li key={c.id}>
               <button

@@ -3,9 +3,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// one version for all three apps
+// One version for all three apps. Read through `providers`, or the configuration cache does not see
+// that it changed and builds the old one again.
 val (name, build) =
-    (System.getenv("SHLORP_VERSION") ?: rootDir.resolve("../VERSION").readText().trim()).split(" ")
+    providers
+        .environmentVariable("SHLORP_VERSION")
+        .orElse(providers.fileContents(layout.projectDirectory.file("../../VERSION")).asText)
+        .get()
+        .trim()
+        .split(" ")
 
 // Our own key, only on the Mac that makes the releases. Anywhere else the debug key does, for
 // trying things out.

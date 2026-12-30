@@ -72,7 +72,7 @@ fun Head(all: List<Device>, open: () -> Unit) {
     val near = all.count { it.near }
     val one = all.singleOrNull()
     Row(
-        Modifier.fillMaxWidth().height(64.dp).press("Your devices", .985f, open),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).press("Your devices", .985f, open),
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
@@ -237,7 +237,7 @@ private fun BoxScope.Sheet(
 @Composable
 private fun Title(text: String, more: String) {
     Say(text, 20, Modifier.padding(horizontal = 12.dp).semantics { heading() }, weight = 500)
-    Say(more, 15, Modifier.padding(12.dp, 1.dp, 12.dp, 10.dp), color = Now.current.soft, lines = 1)
+    Say(more, 15, Modifier.padding(12.dp, 1.dp, 12.dp, 10.dp), color = Now.current.soft, lines = 2)
 }
 
 /** One line in a sheet that you can press. */
@@ -252,7 +252,7 @@ private fun Choice(
     val pressed by touch.collectIsPressedAsState()
     Row(
         Modifier.fillMaxWidth()
-            .height(high.dp)
+            .heightIn(min = high.dp)
             .combinedClickable(touch, null, role = Role.Button, onLongClick = hold, onClick = run)
             .background(
                 if (pressed) Now.current.press else Color.Transparent,
@@ -472,7 +472,7 @@ fun Setup(link: Link) {
                     Row(
                         Modifier.fillMaxWidth()
                             .padding(vertical = 5.dp)
-                            .height(76.dp)
+                            .heightIn(min = 76.dp)
                             .press { link.pair(f) }
                             .background(c.card, RoundedCornerShape(24.dp))
                             .border(1.dp, c.line, RoundedCornerShape(24.dp))
@@ -517,7 +517,7 @@ fun Setup(link: Link) {
                 if (p.agreed)
                     Box(Modifier.height(56.dp), Alignment.Center) {
                         Say(
-                            "Now press Connect on ${p.name}",
+                            "Now press Connect there",
                             16,
                             Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             color = c.soft,

@@ -35,7 +35,7 @@ async function script(a: Act<S>) {
   await a.click('studio')
   await a.set({ off: ['studio'] })
   await a.move('rest')
-  await a.set({ text: 'Gate B14, seat 22A' })
+  await a.set({ text: 'Gate B14, 9:40' })
   await a.wait(500)
   await send(a, ['studio'])
   a.mark('one-off')
@@ -111,7 +111,7 @@ export function Devices() {
                         <small>Ready to paste</small>
                       </span>
                     </span>
-                    <span data-target={d.id}>
+                    <span className="dev__switch" data-target={d.id}>
                       <Toggle on={!off} />
                     </span>
                   </div>

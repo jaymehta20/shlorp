@@ -45,7 +45,7 @@ void App::arrived(const Clip &c) {
   if (open) return;
   if (!put) return tell(c.title, "It is in the list, the clipboard is busy", c.id);
   bool several = link.circle.devices.size() > 1;
-  tell(c.title, several ? "From " + c.from + ", ready to paste" : "Ready to paste", c.id);
+  tell(c.title, several ? "Ready to paste, from " + c.from : "Ready to paste", c.id);
 }
 void App::add(const Clip &c) {
   history.add(c);
@@ -66,14 +66,14 @@ void App::add(const Clip &c) {
   });
   link.keepWaiting(history.clips);
 }
-void App::refresh() {
+void App::refresh(bool animated) {
   rows = history.search(query);
   dirty = true;
-  if (face == Face::list) refreshFace();
+  if (face == Face::list) refreshFace(animated);
 }
 void App::setQuery(Bytes q) {
   query = std::move(q);
-  refresh();
+  refresh(false);  // typing is never made to wait for a movement
   selected = rows.empty() ? "" : rows[0].id;
   scroll = 0;
   speakRow();
@@ -83,13 +83,15 @@ int App::at() const {
     if (rows[i].id == selected) return int(i);
   return -1;
 }
-void App::copySelected() {
+/// With the keyboard it closes at once: the next key is Paste, and belongs to the app you were in.
+void App::copySelected(bool byKeyboard) {
   int i = at();
   if (!justCopied.empty() || i < 0) return;
   if (!board.put(rows[size_t(i)])) return tell("The clipboard is busy", "Try again in a moment");
+  speak("Copied");
+  if (byKeyboard) return close(false);
   justCopied = selected;
   dirty = true;
-  speak("Copied");
   after(320, [this] {  // long enough to see it happened
     justCopied.clear();
     close();
@@ -175,12 +177,14 @@ void App::tell(Bytes title, Bytes detail, Bytes clip) {
   speak(news->title + ". " + news->detail);
   refreshFace();
   dirty = true;
-  after(3000, [this, id = news->id] {
-    if (news && news->id == id) {
-      news.reset();
-      refreshFace();
-    }
-  });
+  after(3000, [this, id = news->id] { endNews(id); });
+}
+void App::endNews(int id) {
+  if (!news || news->id != id) return;
+  if (face == Face::news && over >= 0)  // the mouse is on it: then it stays
+    return after(400, [this, id] { endNews(id); });
+  news.reset();
+  refreshFace();
 }
 void App::refreshFace(bool animated) {
   Face next = link.pairing == Link::comparing ? Face::code

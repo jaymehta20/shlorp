@@ -5,6 +5,8 @@
     position: relative;
     display: inline-block;
     vertical-align: top;
+    /* Without this, words longer than the parent set the width and run out of it */
+    max-width: 100%;
     /* Sideways only: a word can't spill while the box narrows, but a label
        trimmed to cap height keeps its overshoot above and below */
     overflow-x: clip;

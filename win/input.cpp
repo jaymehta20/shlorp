@@ -39,7 +39,7 @@ void App::mouseUp(LPARAM l) {
 bool App::key(WPARAM k) {
   bool ctrl = GetKeyState(VK_CONTROL) < 0;
   if (k == VK_ESCAPE) {
-    query.empty() || face != Face::list ? close() : setQuery("");
+    query.empty() || face != Face::list ? close(false) : setQuery("");
     return true;
   }
   if (face == Face::code || face == Face::looking) return false;
@@ -57,7 +57,7 @@ bool App::key(WPARAM k) {
       move(-6);
       return true;
     case VK_RETURN:
-      copySelected();
+      copySelected(true);
       return true;
     case VK_BACK: {
       if (query.empty()) return true;

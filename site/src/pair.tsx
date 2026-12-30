@@ -28,7 +28,7 @@ export function Pair() {
     <Stage
       width={1120}
       height={500}
-      compact={{ below: 760, width: 358, height: 560 }}
+      compact={{ below: 760, width: 358, height: 600 }}
       initial={initial}
       poster={initial}
       script={script}
@@ -37,7 +37,7 @@ export function Pair() {
     >
       {(s) => {
         const now: NotchFace = s.done
-          ? { face: 'news', title: 'Pixel 7 is connected', detail: 'Copy here, paste there' }
+          ? { face: 'news', title: 'Pixel 9 is connected', detail: 'Copy here, paste there' }
           : { face: 'code', code: CODE, agreed: s.mac }
         return (
           <>

@@ -68,8 +68,34 @@ assert.equal(
   0,
   'nothing sticks out on a phone',
 )
+assert.equal(
+  await q.locator('.ll').evaluate((e) => {
+    const { left, right } = e.getBoundingClientRect()
+    return Math.round(left - (innerWidth - right))
+  }),
+  0,
+  'the list is in the middle on a phone',
+)
 await q.locator('.ll button').nth(2).tap()
 assert.equal((await q.evaluate(() => window.wrote)).length, 1, 'a tap copies')
+
+const d = await open({ viewport: { width: 1440, height: 860 } })
+await d.locator('#devices').scrollIntoViewIfNeeded()
+const tooWide = () =>
+  d.locator('.dev').evaluateAll((cards) =>
+    cards.flatMap((card) => {
+      const words = document.createRange()
+      words.selectNodeContents(card)
+      const over = words.getBoundingClientRect().right - card.getBoundingClientRect().right
+      return over > 0 ? [card.innerText] : []
+    }),
+  )
+assert((await d.locator('.dev').count()) > 0)
+for (let i = 0; i < 60; i++) {
+  assert.deepEqual(await tooWide(), [], 'words stay in their card while they change')
+  await d.waitForTimeout(120)
+}
+
 const w = await open({
   viewport: { width: 1280, height: 860 },
   userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
@@ -79,7 +105,29 @@ assert.deepEqual(
   ['Download for Windows', 'Mac', 'Android'],
   'your own system comes first',
 )
+w.on('download', (file) => file.cancel())
+await w.locator('.buttons a', { hasText: 'Mac' }).first().click()
+await w.waitForTimeout(400)
+assert(
+  /Press Done, not Move to Bin/.test(await w.locator('.how').first().innerText()),
+  'a download says what to press when the computer warns',
+)
 for (const href of await w.locator('.buttons a').evaluateAll((all) => all.map((a) => a.href)))
   assert((await w.request.head(href)).headers()['content-length'] > 100_000, href + ' is there')
+
+const t = await open({ viewport: { width: 768, height: 1024 } })
+assert.deepEqual(
+  await t.locator('h1, h2').evaluateAll((all) =>
+    all.flatMap((h) => {
+      const words = document.createRange()
+      words.selectNodeContents(h)
+      return words.getBoundingClientRect().right > h.getBoundingClientRect().right + 1
+        ? [h.innerText]
+        : []
+    }),
+  ),
+  [],
+  'headings fit on a tablet',
+)
 await b.close()
 console.log('page ok')

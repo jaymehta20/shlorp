@@ -61,3 +61,17 @@ for (const [id, view] of Object.entries({
   pair: <Pair />,
 }))
   createRoot(document.getElementById(id)!).render(<StrictMode>{view}</StrictMode>)
+
+// Computers warn about apps they don't know, and a Mac even offers to throw them away. So the page
+// says what to press at the moment it matters.
+const how: Record<string, string> = {
+  Mac: 'Your Mac will say it can’t check Shlorp. Press Done, not Move to Bin. Then open System Settings, Privacy & Security, and press Open Anyway.',
+  Windows: 'If Windows says it doesn’t know Shlorp, choose More info, then Run anyway.',
+  Android: 'If your phone asks, let your browser install apps.',
+}
+for (const link of document.querySelectorAll<HTMLElement>('[data-for]'))
+  link.addEventListener('click', () => {
+    const note = link.closest('.buttons')!.nextElementSibling as HTMLElement
+    note.firstElementChild!.textContent = how[link.dataset.for!]
+    note.dataset.open = ''
+  })
