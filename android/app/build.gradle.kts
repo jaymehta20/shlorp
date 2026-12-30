@@ -60,6 +60,8 @@ android {
             buildConfigField("boolean", "TRIAL", "true")
         }
     }
+    // Lint looks once, in the tests, and not again for every kind of build: it took a third of the time.
+    lint { checkReleaseBuilds = false }
     androidResources { localeFilters += "en" } // the app is in English, so the libraries can be too
     packaging {
         resources.excludes +=

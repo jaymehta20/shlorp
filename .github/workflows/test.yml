@@ -1,8 +1,9 @@
-# Every push: builds all three apps and the website, and runs the tests that need no phone or Wine.
+# Every push: builds and tests what changed, as far as that needs no phone or Wine. A release tests everything.
 name: Test
 on:
   push:
     branches: [main]
+    paths-ignore: [VERSION, '**.md'] # a new version is tested by release.yml
   pull_request:
   workflow_call:
 
@@ -10,20 +11,52 @@ permissions:
   contents: read
 
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.look.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: look
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          all='mac android windows site'
+          # the workflows, the version or what the apps share: look at everything, and when in doubt too
+          files=$(git diff --name-only "$BEFORE" HEAD) || files=VERSION
+          if grep -qE '^(\.github/|shared/|release/|test/|VERSION)' <<<"$files"; then
+            parts=$all
+          else
+            parts=$(sed -nE 's,^(mac|android|win|site)/.*,\1,p' <<<"$files" | sed 's/^win$/windows/' | sort -u | xargs)
+          fi
+          echo "parts= $parts " | tee -a "$GITHUB_OUTPUT"
+
   mac:
+    needs: changed
+    if: contains(needs.changed.outputs.parts, ' mac ')
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - run: swift test
+      - run: swift test --parallel
         working-directory: mac
       - run: mac/build.sh
 
   android:
+    needs: changed
+    if: contains(needs.changed.outputs.parts, ' android ')
+    strategy:
+      fail-fast: false
+      matrix:
+        # release.yml builds the real one itself
+        task: ${{ fromJSON(contains(github.workflow, 'Release') && '["testDebugUnitTest lintDebug"]' || '["testDebugUnitTest lintDebug", "assembleRelease"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -33,17 +66,24 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew testDebugUnitTest assembleRelease bundlePlay
+      - run: ./gradlew ${{ matrix.task }}
         working-directory: android
 
   windows:
+    needs: changed
+    if: contains(needs.changed.outputs.parts, ' windows ')
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: ${{ fromJSON(contains(github.workflow, 'Release') && '["debug"]' || '["debug", "release"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
-      - run: win/build.sh && win/build.sh debug
+      - run: win/build.sh ${{ matrix.kind }}
       - uses: actions/upload-artifact@v7
+        if: matrix.kind == 'debug'
         with:
           name: windows
           path: win/build/debug/Shlorp.exe
@@ -68,6 +108,8 @@ jobs:
           path: win/test/shots
 
   site:
+    needs: changed
+    if: contains(needs.changed.outputs.parts, ' site ')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

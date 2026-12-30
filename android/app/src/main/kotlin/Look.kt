@@ -10,6 +10,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.fonts.Font as PhoneFont
 import android.graphics.fonts.FontFamily as PhoneFamily
+import android.graphics.text.LineBreaker
 import android.text.Layout
 import android.text.SpannableString
 import android.text.StaticLayout
@@ -259,7 +260,7 @@ fun paint(c: Context, clip: Clip, w: Int, h: Int, pad: Int, dp: Float, colors: C
             .setEllipsize(TextUtils.TruncateAt.END)
             .setLineSpacing(0f, .98f)
             .setIncludePad(false)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
+            .setBreakStrategy(LineBreaker.BREAK_STRATEGY_HIGH_QUALITY)
             .build()
     fun bottom(l: Layout, up: Float = 0f) {
         g.save()

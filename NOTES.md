@@ -125,8 +125,9 @@ carries things through it.
   that only ever goes up. Everything reads it: the apps, the names of the downloads and the website.
   The word Alpha in the apps comes from it too, so it leaves by itself.
 - `tag.sh 0.4.0-alpha.2` raises it, commits, tags and pushes. `.github/workflows/release.yml` then
-  runs the tests, `release.py` (builds and signs all three into `site/public`), makes a release on
-  GitHub, and runs `site/publish.sh`. The last two scripts also work by hand on a Mac with the keys.
+  runs the tests and, at the same time, `release.py` (builds and signs all three into `site/public`).
+  When both are good it makes a release on GitHub and runs `site/publish.sh`. The two scripts also
+  work by hand on a Mac with the keys, but `release.py` does not test anything.
 - A change in `site/` goes online by itself when it is pushed (`site.yml`), with the downloads that are
   already there. Vercel does not build anything: the apps are not in the repository, so a page it built
   would have no downloads. `vercel.json` at the top switches that off.
