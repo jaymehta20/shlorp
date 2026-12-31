@@ -83,6 +83,7 @@ import Network
         tcp.noDelay = true
         tcp.connectionTimeout = 5
         let p = NWParameters(tls: nil, tcp: tcp)
+        p.serviceClass = .responsiveData  // somebody waits for it: goes before other traffic
         p.allowLocalEndpointReuse = true  // the same port again right after a restart
         return p
     }

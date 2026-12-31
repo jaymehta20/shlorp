@@ -12,7 +12,7 @@ import Network
     public private(set) var computer = "", got: [(Data, UInt8, Data)] = [], acked: [Data] = [],
         roster = Data()
     public var answers = true
-    public private(set) var pings = 0
+    public private(set) var pings = 0, smallTalk = 0
     public var pipe: Wire?
     private var channel: Channel?
     let name: String
@@ -104,6 +104,7 @@ import Network
             case .ack: acked.append(body)
             case .ping:
                 if body.isEmpty { pings += 1 }
+                if body.first == 5 { smallTalk += 1 }
                 if answers { try? post(.pong) }
             case .roster: roster = body
             default: break

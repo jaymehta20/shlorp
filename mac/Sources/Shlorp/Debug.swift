@@ -105,6 +105,7 @@
             case "close": model.close()
             case "yes": model.link.confirm()
             case "wake": model.link.wakePhones()
+            case "soon": model.clipboard.lookClosely()
             case "pair": model.link.startPairing()
             case "tap": model.link.found.first { $0.name == rest }.map(model.link.pair)
             case "sendto":

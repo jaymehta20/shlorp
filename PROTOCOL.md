@@ -60,7 +60,7 @@ Plaintext is one kind byte and a body:
 | 2 CLIP | clip id (16), age in milliseconds (4), type (1 = UTF-8 text, 2 = image file: PNG, JPEG, WebP, HEIC, 3 = any other file), bytes. Type 3 starts with its name: length (1), UTF-8 |
 | 3 ACK | clip id |
 | 4 CONFIRM | empty, pairing only |
-| 5 PING / 6 PONG | empty. PING with one byte `1`, from a phone to a computer: "send me a PING every 4 minutes while somebody uses you". PING with one byte `2`, from everyone, right after ROSTER: "I take files" |
+| 5 PING / 6 PONG | empty. PING with one byte `1`, from a phone to a computer: "send me a PING every 4 minutes while somebody uses you". PING with one byte `2`, from everyone, right after ROSTER: "I take files". PING with byte `3` or `4`, from a phone: "somebody looks at me", or "not any more". PING with byte `5`, from a computer to a phone that said `3`: only to keep its Wi-Fi awake, every 100 ms around a copy |
 | 7 ROSTER | entries: `1`, id (16), kind (1), identity key (65), port (2), host length (1), host, name length (1), name; or `0`, id (16) for a removed device |
 
 A clip goes from the device it was copied on straight to each other device; nobody passes it on. It stays queued

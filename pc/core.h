@@ -169,6 +169,7 @@ struct Link {
   void keepWaiting(const std::vector<Clip> &kept);
   void check();
   void wakePhones();
+  void keepAwake(int64_t ms);
 
  private:
   using P = std::shared_ptr<Pipe>;

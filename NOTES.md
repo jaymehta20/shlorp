@@ -39,6 +39,11 @@ carries things through it.
   not let apps read the clipboard in the background: the text menu, the share sheet, the quick
   settings button, or opening the app. An Accessibility service could do it without the tap, but
   some banking apps refuse to run next to one.
+- **A phone is woken before the copy is there.** Its Wi-Fi naps between messages, and a copy then
+  waits a tenth of a second for it. So a computer sends it a few bytes every 0.1 s: for a second when
+  ⌘ goes down on a Mac, and for five seconds after a copy. Only a phone whose screen is on asks for
+  that. While Shlorp is on the screen of the phone, it asks Android for fast Wi-Fi too, which Android
+  does not give to an app that is not.
 - **Bluetooth is only for text without a shared Wi-Fi, and off until you switch it on,** on the phone
   and on the Mac. It speaks the same protocol over an L2CAP channel. The phone does the looking: six
   seconds when the screen goes on, at most once a minute, and it lets go 30 s after the screen goes
@@ -90,7 +95,9 @@ carries things through it.
 - macOS asks before an app may read the clipboard, and again at every copy unless it is set to
   Allow. So setup has a step for it, and Shlorp reads nothing before that.
 - macOS does not tell when something is copied. The app looks at a counter every 0.25 s, every
-  second when nobody has touched the Mac for a minute, and not at all while the screens sleep.
+  second when nobody has touched the Mac for a minute, and not at all while the screens sleep. For
+  1.5 s after ⌘ goes down it looks every 0.01 s. macOS tells any app about ⌘ without a permission,
+  but about no key that is typed.
 - `log show --last 1d --predicate 'subsystem == "app.shlorp"'` says when a device came and left, and
   nothing about what was copied.
 - The settings menu opens on mouse **up**. On the way down it swallows the way up, and AppKit then
@@ -267,9 +274,15 @@ Release builds, Apple silicon and a Pixel 7.
 | | Mac | Android |
 |---|---|---|
 | Size | 1.1 MB | 2.0 MB |
+| From ⌘C to the phone has it, another app open | 81 ms on a Pixel 7, 119 on a Poco F1 | |
 | Opens in | 13 ms | 0.15 to 0.4 s, from nothing |
 | Memory at rest | 31 MB | 11 MB, or 35 after you have opened it |
 | Processor at rest | 0.01 s in 6 s | nothing until something happens |
+
+The Windows and Linux apps are 0.6 MB each: built for size (`-Os`), without the names of types that
+C++ keeps for a crash. Before 0.5.0-alpha.2 a copy took 0.37 s to a phone. One in ten still takes
+twice as long as usual, because the Wi-Fi of the Mac itself pauses now and then, also to the router.
+Of the Android app, 4% is ours. The rest is mostly Compose.
 
 ## Not done yet
 

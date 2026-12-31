@@ -5,6 +5,7 @@ Run: uv run --with fonttools --with pillow python3 make.py
 
 from pathlib import Path
 
+from fontTools.otlLib.optimize import compact
 from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 from PIL import Image
@@ -32,6 +33,7 @@ def make_font(weight, style):
     names.setName(f'Shlorp UI {weight}', UNIQUE_NAME, *WINDOWS_ENGLISH)
     names.setName(f'Shlorp UI {weight}', FULL_NAME, *WINDOWS_ENGLISH)
     names.setName(f'ShlorpUI-{weight}', POSTSCRIPT_NAME, *WINDOWS_ENGLISH)
+    compact(font, 9)
     font.save(root / f'pc/ui-{weight}.ttf')
 
 

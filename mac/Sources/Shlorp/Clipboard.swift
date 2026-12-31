@@ -3,14 +3,17 @@ import Core
 import UniformTypeIdentifiers
 
 /// Watches what is copied and puts received copies there. macOS has no notification for this, so it
-/// looks at a counter four times a second, less often when nobody touches the Mac, and not at all
-/// while the screen is off.
+/// looks at a counter: all the time while ⌘ is down, otherwise four times a second, less often when
+/// nobody touches the Mac, and not at all while the screen is off.
 @MainActor final class Clipboard {
     var copied: (Clip.Body) -> Void = { _ in }
     /// Something too big to send is on the clipboard: its name. nil: not any more.
     var tooBig: (String?) -> Void = { _ in }
     /// Somebody is at the Mac. Called many times a second.
     var used: () -> Void = {}
+    /// ⌘ is down, and a copy may be next.
+    var soon: () -> Void = {}
+    private var closelyUntil = ContinuousClock.now
     private let board: NSPasteboard
     private var count: Int, seen = 0
     private var timer: Timer?
@@ -46,6 +49,17 @@ import UniformTypeIdentifiers
         center.addObserver(
             forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        // macOS shows any app that ⌘, ⇧ and such are pressed, but no other key
+        NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard event.modifierFlags.contains(.command) else { return }
+            MainActor.assumeIsolated { self?.lookClosely() }
+        }
+        tick()
+    }
+
+    func lookClosely() {
+        closelyUntil = .now + .seconds(1.5)
+        soon()
         tick()
     }
 
@@ -62,11 +76,13 @@ import UniformTypeIdentifiers
             && CGEventSource.secondsSinceLastEventType(
                 .combinedSessionState, eventType: CGEventType(rawValue: ~0)!) > 60
         if !away { used() }
-        let t = Timer(timeInterval: fresh ? 0.05 : away ? 1 : 0.25, repeats: false) {
-            [weak self] _ in
+        let closely = .now < closelyUntil
+        let (wait, tolerance) =
+            fresh ? (0.05, 0.01) : closely ? (0.01, 0) : away ? (1, 0.5) : (0.25, 0.1)
+        let t = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        t.tolerance = fresh ? 0.01 : away ? 0.5 : 0.1
+        t.tolerance = tolerance
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }

@@ -542,6 +542,9 @@ struct Session {
   uint64_t sent = 0, received = 0;
   bool dozes = false;  // it waits for login codes, and sleeps too deeply unless it hears from us
   bool takesFiles = false;  // older versions hang up when they get a file
+  bool isUsed = false;      // somebody looks at that phone
+  bool talks = false;
+  int64_t talksUntil = 0;
   Session(std::shared_ptr<Pipe> p, const Bytes &shared, const Bytes &pairSecret,
           const Bytes &transcript, bool called)
       : pipe(std::move(p)) {
@@ -1056,6 +1059,7 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
         case Ping:
           if (!body.empty() && body[0] == 1) s->dozes = true;
           s->post(Pong);
+          if (!body.empty() && (body[0] == 3 || body[0] == 4)) s->isUsed = body[0] == 3;
           if (!body.empty() && body[0] == 2 && !s->takesFiles) {
             s->takesFiles = true;
             changed();
@@ -1103,6 +1107,7 @@ void Link::send(const Clip &c, const std::vector<Bytes> *to) {
     line.push_back(c);
     sessions.count(id) ? flush(id) : wake(id);
   }
+  keepAwake(5000);  // the next copy often comes soon
   changed();
 }
 /// Only what is still in the history can still leave.
@@ -1131,6 +1136,20 @@ void Link::flush(const Bytes &id) {
     return !s || s->sending != id;
   };
   s->pipe->closeAfter(5000 + 4000 * int64_t(c.body->size >> 20), done, 3000);
+}
+static void smallTalk(std::shared_ptr<Session> s) {
+  s->talks = s->isUsed && !s->pipe->closed && steadyMs() < s->talksUntil;
+  if (!s->talks) return;
+  if (s->sending.empty()) s->post(Ping, "\5");
+  after(100, [s] { smallTalk(s); });
+}
+/// The Wi-Fi of a phone naps between messages, and a copy then waits a tenth of a second for it.
+/// Small talk keeps it awake: only around a copy, and only while somebody looks at that phone.
+void Link::keepAwake(int64_t ms) {
+  for (auto &[id, s] : std::map(sessions)) {
+    s->talksUntil = std::max(s->talksUntil, steadyMs() + ms);
+    if (!s->talks) smallTalk(s);
+  }
 }
 /// Somebody uses this computer, and may be about to ask for a login code.
 void Link::wakePhones() {
@@ -1164,3 +1183,12 @@ void Link::stop() {
   for (auto &[id, s] : std::map(sessions))
     s->pipe->close();
 }
+
+#ifdef __GLIBCXX__
+// What only makes the program bigger: the names of types, for a crash that nobody would see.
+namespace __gnu_cxx {
+void __verbose_terminate_handler() {
+  abort();
+}
+}  // namespace __gnu_cxx
+#endif

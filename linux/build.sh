@@ -15,7 +15,7 @@ if [ "${1:-release}" = debug ]; then
   files+=(test/remote.cpp)
   link=()
 else
-  flags+=(-O2 -D_FORTIFY_SOURCE=2 -fPIE -ffunction-sections -fdata-sections)
+  flags+=(-Os -D_FORTIFY_SOURCE=2 -fPIE -ffunction-sections -fdata-sections)
   link=(-pie -s -static-libstdc++ -static-libgcc -Wl,-z,relro,-z,now,--gc-sections,--as-needed)
 fi
 # the headers of the libraries are not ours to check

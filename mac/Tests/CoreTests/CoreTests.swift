@@ -282,6 +282,30 @@ import XCTest
         XCTAssertEqual([a.pings, b.pings], [1, 0])
     }
 
+    /// The Wi-Fi of a phone is kept awake around a copy, but not when nobody looks at it.
+    func testKeepsPhonesAwake() async throws {
+        await start()
+        let a = try await paired("A")
+        let b = try await paired("B")
+        try await online(a)
+        try await online(b)
+        try a.post(.ping, Data([3]))
+        try a.send(1, Data("then".utf8))
+        await until("heard") { !self.clips.isEmpty }
+        link.keepAwake(for: .milliseconds(500))
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue((3...6).contains(a.smallTalk), "\(a.smallTalk)")
+        XCTAssertEqual(b.smallTalk, 0)
+        try a.post(.ping, Data([4]))
+        try a.send(1, Data("screen off".utf8))
+        await until("heard again") { self.clips.count == 2 }
+        let before = a.smallTalk
+        link.send(Clip(.text("later")))
+        await until("it came") { a.got.count == 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(a.smallTalk, before)
+    }
+
     /// An older version hangs up on a file, so it only goes to a device that said it takes them.
     func testFiles() async throws {
         await start()

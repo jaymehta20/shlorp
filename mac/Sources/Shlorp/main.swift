@@ -92,6 +92,7 @@ enum Saved {
             woke = .now
             link.wakePhones()
         }
+        clipboard.soon = { link.keepAwake(for: .seconds(1)) }
         clipboard.start()
         link.start()
         NSWorkspace.shared.notificationCenter.addObserver(

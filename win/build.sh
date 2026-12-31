@@ -24,7 +24,8 @@ if [ "$kind" = debug ]; then
   flags+=(-DDEBUG -O1 -g)
   files+=(test/remote.cpp)
 else
-  flags+=(-O2 -ffunction-sections -fdata-sections -fno-ident)
+  # without the last one, -Os needs something the library does not have
+  flags+=(-Os -ffunction-sections -fdata-sections -fno-ident -fno-declone-ctor-dtor)
   link+=(-s)
 fi
 

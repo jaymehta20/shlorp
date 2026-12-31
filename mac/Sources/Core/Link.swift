@@ -68,6 +68,9 @@ public struct Found: Identifiable, Equatable, Sendable {
         var dozes = false
         /// Older versions hang up when they get a file.
         var takesFiles = false
+        /// Somebody looks at that phone.
+        var isUsed = false
+        var talksUntil = ContinuousClock.now, talks = false
         init(_ pipe: Wire, _ channel: Channel) { (self.pipe, self.channel) = (pipe, channel) }
         @MainActor func post(_ kind: Kind, _ body: Data = Data()) {
             guard let sealed = try? channel.seal(kind, body) else { return pipe.close() }
@@ -571,6 +574,7 @@ public struct Found: Identifiable, Equatable, Sendable {
             case .ping:
                 s.dozes = body.first == 1 || s.dozes
                 s.post(.pong)
+                if body.first == 3 || body.first == 4 { s.isUsed = body.first == 3 }
                 if body.first == 2, !s.takesFiles {
                     s.takesFiles = true
                     changed()
@@ -602,6 +606,7 @@ public struct Found: Identifiable, Equatable, Sendable {
             waiting[d.id, default: []].append(clip)
             sessions[d.id] == nil ? wake(d.id) : flush(d.id)
         }
+        keepAwake(for: .seconds(5))  // the next copy often comes soon
         changed()
     }
 
@@ -626,6 +631,23 @@ public struct Found: Identifiable, Equatable, Sendable {
 
     private func fits(_ clip: Clip, _ s: Session) -> Bool {
         (!s.pipe.slow || clip.size <= maxAir) && (clip.look != .file || s.takesFiles)
+    }
+
+    /// The Wi-Fi of a phone naps between messages, and a copy then waits a tenth of a second for it.
+    /// Small talk keeps it awake: only around a copy, and only while somebody looks at that phone.
+    public func keepAwake(for time: Duration) {
+        for s in sessions.values where s.isUsed && !s.pipe.slow {
+            s.talksUntil = max(s.talksUntil, .now + time)
+            if s.talks { continue }
+            s.talks = true
+            Task {
+                while s.talksUntil > .now, s.isUsed, !s.pipe.closed {
+                    if s.sending == nil { s.post(.ping, Data([5])) }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                s.talks = false
+            }
+        }
     }
 
     /// Somebody uses this computer, and may be about to ask for a login code.

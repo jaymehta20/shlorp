@@ -49,6 +49,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
       app->toggle();
       return 0;
     case WM_CLIPBOARDUPDATE:
+      app->link.keepAwake(500);  // the phone wakes up while we wait for all of the copy
       app->board.changed();
       return 0;
     case WM_RENDERFORMAT:

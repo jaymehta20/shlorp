@@ -97,7 +97,17 @@ class Link(
     var wifi by mutableStateOf<Network?>(null)
         private set
 
+    /** Android answers faster over Wi-Fi for the app that is on the screen, if it asks for that. */
+    private val quick =
+        app.getSystemService(WifiManager::class.java)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "shlorp")
+            .apply { setReferenceCounted(false) }
     var visible = false
+        set(on) {
+            field = on
+            if (on) quick.acquire() else quick.release()
+        }
+
     /** The ones that get our copies by themselves. */
     val targets
         get() = devices.filter { !it.muted }
@@ -478,6 +488,7 @@ class Link(
             s.post(Kind.ROSTER, circle.roster())
             s.post(Kind.PING, byteArrayOf(2)) // files are welcome
             if (awaitCode()) s.post(Kind.PING, byteArrayOf(1))
+            if (awake()) s.post(Kind.PING, byteArrayOf(3))
             flush(d)
             while (true) {
                 // a clip becomes a Clip right there, so the big message is garbage before the next
@@ -522,7 +533,7 @@ class Link(
                             d.files = true
                             flush(d)
                         }
-                        awaitCode()
+                        if (body.isEmpty()) awaitCode()
                     }
                     Kind.ROSTER -> heard(body)
                 }
@@ -577,6 +588,15 @@ class Link(
         devices.forEach { d ->
             d.waiting.removeAll { it !== d.session?.sending && (only == null || it.clip === only) }
         }
+
+    /**
+     * Somebody looks at this phone, or not any more. Only then do computers keep its Wi-Fi awake
+     * around a copy.
+     */
+    fun screen(on: Boolean) {
+        for (d in devices) d.session?.post(Kind.PING, byteArrayOf(if (on) 3 else 4))
+        if (on) check() else sleep()
+    }
 
     /** Notice a device that left without saying so. */
     fun check() {
@@ -660,7 +680,7 @@ class Link(
     }
 
     /** The screen is off. A connection over Bluetooth costs a little all the time, so not then. */
-    fun sleep() {
+    private fun sleep() {
         scope.launch {
             delay(30_000)
             if (!awake()) devices.forEach { if (it.air) it.session?.wire?.close() }

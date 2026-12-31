@@ -37,9 +37,9 @@ class Stay : Service() {
     private val screen =
         object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
-                if (i.action == Intent.ACTION_SCREEN_OFF) return model.link.sleep()
-                model.link.check()
-                model.codes.listen()
+                val on = i.action == Intent.ACTION_SCREEN_ON
+                model.link.screen(on)
+                if (on) model.codes.listen()
             }
         }
 

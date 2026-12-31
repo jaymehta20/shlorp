@@ -8,6 +8,7 @@ import io
 import sys
 
 from fontTools import subset
+from fontTools.otlLib.optimize import compact
 from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 
@@ -36,4 +37,6 @@ subsetter.subset(font)
 smaller = io.BytesIO()
 font.save(smaller)
 smaller.seek(0)
-instancer.instantiateVariableFont(TTFont(smaller), AXES).save(target)
+font = instancer.instantiateVariableFont(TTFont(smaller), AXES)
+compact(font, 9)  # the same distances between letters, in fewer bytes
+font.save(target)
