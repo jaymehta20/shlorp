@@ -17,6 +17,9 @@ static GtkWidget *window;
 static GtkIMContext *letters;            // what is typed, in any language
 static std::vector<GtkWidget *> around;  // Wayland: these get the clicks next to the list
 static bool onWayland, focused, ticking;
+// GNOME: we are an X11 app there, but only a real window gets the keyboard, and never over the
+// panel
+static bool onGnome;
 static float text = 1;  // bigger when someone asked the desktop for bigger letters
 static int64_t lastFrame;
 static Box body;  // in the window, both without the size of the letters
@@ -87,7 +90,8 @@ void chooseScreen(App &a) {
   int x = 0, y = 0;
   GdkRectangle r;
   gdk_device_get_position(gdk_seat_get_pointer(gdk_display_get_default_seat(d)), nullptr, &x, &y);
-  gdk_monitor_get_geometry(gdk_display_get_monitor_at_point(d, x, y), &r);
+  auto place = onGnome ? gdk_monitor_get_workarea : gdk_monitor_get_geometry;
+  place(gdk_display_get_monitor_at_point(d, x, y), &r);
   gtk_window_move(GTK_WINDOW(window), r.x + (r.width - w) / 2, r.y);
 }
 
@@ -186,21 +190,40 @@ static void grab(int tries = 25) {
   else
     app->close();  // without the keyboard there would be no way out
 }
+/// What makes a window of GNOME look like none: no frame, not in the dock, above the others.
+static void bare(GtkWindow *w) {
+  gtk_window_set_type_hint(w, GDK_WINDOW_TYPE_HINT_UTILITY);
+  gtk_window_set_decorated(w, FALSE);
+  gtk_window_set_skip_taskbar_hint(w, TRUE);
+  gtk_window_set_skip_pager_hint(w, TRUE);
+  gtk_window_set_keep_above(w, TRUE);
+  gtk_window_stick(w);
+}
+/// Clear windows next to the list, because Wayland says nothing about a click elsewhere.
 static void surround() {
   GdkDisplay *d = gdk_display_get_default();
   for (int i = 0; i < gdk_display_get_n_monitors(d); i++) {
     GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_widget_set_app_paintable(w, TRUE);
     gtk_widget_set_visual(w, gdk_screen_get_rgba_visual(gdk_screen_get_default()));
-    gtk_layer_init_for_window(GTK_WINDOW(w));
-    gtk_layer_set_namespace(GTK_WINDOW(w), "shlorp-around");
-    gtk_layer_set_layer(GTK_WINDOW(w), GTK_LAYER_SHELL_LAYER_TOP);  // the list is one higher
-    gtk_layer_set_monitor(GTK_WINDOW(w), gdk_display_get_monitor(d, i));
-    gtk_layer_set_exclusive_zone(GTK_WINDOW(w), -1);
-    for (auto edge : {GTK_LAYER_SHELL_EDGE_LEFT, GTK_LAYER_SHELL_EDGE_RIGHT,
-                      GTK_LAYER_SHELL_EDGE_TOP, GTK_LAYER_SHELL_EDGE_BOTTOM})
-      gtk_layer_set_anchor(GTK_WINDOW(w), edge, TRUE);
-    gtk_widget_set_size_request(w, 1, 1);
+    if (onGnome) {
+      GdkRectangle r;
+      gdk_monitor_get_workarea(gdk_display_get_monitor(d, i), &r);
+      bare(GTK_WINDOW(w));
+      gtk_window_set_accept_focus(GTK_WINDOW(w), FALSE);
+      gtk_window_move(GTK_WINDOW(w), r.x, r.y);
+      gtk_widget_set_size_request(w, r.width, r.height);
+    } else {
+      gtk_layer_init_for_window(GTK_WINDOW(w));
+      gtk_layer_set_namespace(GTK_WINDOW(w), "shlorp-around");
+      gtk_layer_set_layer(GTK_WINDOW(w), GTK_LAYER_SHELL_LAYER_TOP);  // the list is one higher
+      gtk_layer_set_monitor(GTK_WINDOW(w), gdk_display_get_monitor(d, i));
+      gtk_layer_set_exclusive_zone(GTK_WINDOW(w), -1);
+      for (auto edge : {GTK_LAYER_SHELL_EDGE_LEFT, GTK_LAYER_SHELL_EDGE_RIGHT,
+                        GTK_LAYER_SHELL_EDGE_TOP, GTK_LAYER_SHELL_EDGE_BOTTOM})
+        gtk_layer_set_anchor(GTK_WINDOW(w), edge, TRUE);
+      gtk_widget_set_size_request(w, 1, 1);
+    }
     gtk_widget_add_events(w, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
     // on the way up: GTK waits for that, and hears nothing else when the window is gone by then
     g_signal_connect(w, "button-release-event", G_CALLBACK(+[]() -> gboolean {
@@ -218,24 +241,29 @@ static void openAround() {
 }
 void showWindow(bool focus) {
   closeMenu();
+  if (!wantsKeys())
+    openAround();
+  else if ((onWayland || onGnome) && around.empty())
+    surround();
   if (onWayland) {
-    if (!wantsKeys())
-      openAround();
-    else if (around.empty())
-      surround();
     // with a number to compare, Esc works after a click; news never takes the keyboard
     gtk_layer_set_keyboard_mode(GTK_WINDOW(window),
                                 wantsKeys() ? GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE
                                 : app->face == Face::looking || app->face == Face::code
                                     ? GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND
                                     : GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+  } else if (onGnome) {
+    gtk_window_set_accept_focus(GTK_WINDOW(window), wantsKeys());
   } else if (!wantsKeys())
     gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
   gtk_widget_show(window);
   if (!focus) return;
   gtk_im_context_reset(letters);
   gtk_im_context_focus_in(letters);
-  if (!onWayland) {
+  if (onGnome) {
+    GdkWindow *w = gtk_widget_get_window(window);
+    gtk_window_present_with_time(GTK_WINDOW(window), gdk_x11_get_server_time(w));
+  } else if (!onWayland) {
     gdk_window_raise(gtk_widget_get_window(window));
     grab();
   }
@@ -244,7 +272,8 @@ void hideWindow() {
   closeMenu();
   openAround();
   gtk_im_context_focus_out(letters);
-  if (!onWayland) gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
+  if (!onWayland && !onGnome)
+    gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
   gtk_widget_hide(window);
   focused = false;
 }
@@ -253,12 +282,6 @@ void hideWindow() {
 void openAt(int x, int y) {
   icon = {x, y};
   app->trayClicked();
-}
-void menuAt(int x, int y) {
-  icon = {x, y};
-  if (app->face != Face::list) app->openUp(true);
-  mouse = {body.right() - 24, body.y + 30};  // where its button is
-  app->menu();
 }
 
 // ---- mouse and keys
@@ -414,13 +437,15 @@ void takeShortcut() {
 
 void makeWindow() {
   onWayland = GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default());
-  window = gtk_window_new(onWayland ? GTK_WINDOW_TOPLEVEL : GTK_WINDOW_POPUP);
+  onGnome = !onWayland && getenv("WAYLAND_DISPLAY");
+  window = gtk_window_new(onWayland || onGnome ? GTK_WINDOW_TOPLEVEL : GTK_WINDOW_POPUP);
   gtk_window_set_title(GTK_WINDOW(window), "Shlorp");
   gtk_window_set_type_hint(GTK_WINDOW(window), GDK_WINDOW_TYPE_HINT_NOTIFICATION);
   gtk_widget_set_app_paintable(window, TRUE);
   if (auto *clear = gdk_screen_get_rgba_visual(gdk_screen_get_default()))
     gtk_widget_set_visual(window, clear);
   gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
+  if (onGnome) bare(GTK_WINDOW(window));
   if (onWayland) {
     gtk_layer_init_for_window(GTK_WINDOW(window));
     gtk_layer_set_namespace(GTK_WINDOW(window), "shlorp");
@@ -448,7 +473,7 @@ void makeWindow() {
   on("focus-out-event", G_CALLBACK(+[]() -> gboolean {
        focused = false;
        after(60, [] {  // sometimes it goes away and comes back at once
-         if (!focused && onWayland && wantsKeys()) leave();
+         if (!focused && (onWayland || onGnome) && wantsKeys()) leave();
        });
        return FALSE;
      }));

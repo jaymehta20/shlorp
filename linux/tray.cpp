@@ -1,11 +1,13 @@
 // The icon next to the clock: a StatusNotifierItem on the session bus. KDE, Cinnamon, XFCE, waybar
-// and others show it; GNOME does with the AppIndicator extension. Without any of them there is
-// none.
+// and others show it; GNOME does with the AppIndicator extension, which Ubuntu has. Without any of
+// them there is none.
 #include "linux.h"
 #include <gio/gio.h>
+#include <cstring>
 #include <unistd.h>
 
 static constexpr const char *place = "/StatusNotifierItem", *kind = "org.kde.StatusNotifierItem";
+static constexpr const char *menuPath = "/StatusNotifierItem/menu";
 static constexpr const char *watcher = "org.kde.StatusNotifierWatcher";
 static constexpr const char *look = "org.freedesktop.appearance";
 static constexpr const char *settings = "org.freedesktop.portal.Settings";
@@ -14,7 +16,6 @@ static bool light = false;  // the desktop is light, so the icon is black
 
 static const char description[] = R"xml(<node><interface name="org.kde.StatusNotifierItem">
   <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
-  <method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <property name="Category" type="s" access="read"/>
   <property name="Id" type="s" access="read"/>
   <property name="Title" type="s" access="read"/>
@@ -23,7 +24,29 @@ static const char description[] = R"xml(<node><interface name="org.kde.StatusNot
   <property name="IconPixmap" type="a(iiay)" access="read"/>
   <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
   <property name="ItemIsMenu" type="b" access="read"/>
+  <property name="Menu" type="o" access="read"/>
   <signal name="NewIcon"/>
+</interface><interface name="com.canonical.dbusmenu">
+  <method name="GetLayout">
+    <arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="as" direction="in"/>
+    <arg type="u" direction="out"/><arg type="(ia{sv}av)" direction="out"/>
+  </method>
+  <method name="GetGroupProperties">
+    <arg type="ai" direction="in"/><arg type="as" direction="in"/>
+    <arg type="a(ia{sv})" direction="out"/>
+  </method>
+  <method name="GetProperty">
+    <arg type="i" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/>
+  </method>
+  <method name="Event">
+    <arg type="i" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/>
+    <arg type="u" direction="in"/>
+  </method>
+  <method name="AboutToShow"><arg type="i" direction="in"/><arg type="b" direction="out"/></method>
+  <property name="Version" type="u" access="read"/>
+  <property name="Status" type="s" access="read"/>
+  <property name="TextDirection" type="s" access="read"/>
+  <property name="IconThemePath" type="as" access="read"/>
 </interface></node>)xml";
 
 /// The husky, as big as it is and twice as big for a sharp screen.
@@ -57,14 +80,89 @@ static GVariant *tell(GDBusConnection *, const char *, const char *, const char 
   if (name == "IconPixmap") return icon();
   if (name == "ToolTip") return g_variant_new("(sa(iiay)ss)", "", nullptr, "Shlorp", "");
   if (name == "ItemIsMenu") return g_variant_new_boolean(FALSE);
+  if (name == "Menu") return g_variant_new_object_path(menuPath);
   return g_variant_new_string("Shlorp");
 }
-static void clicked(GDBusConnection *, const char *, const char *, const char *, const char *how,
+static void clicked(GDBusConnection *, const char *, const char *, const char *, const char *,
                     GVariant *where, GDBusMethodInvocation *call, void *) {
   int x, y;
   g_variant_get(where, "(ii)", &x, &y);
   g_dbus_method_invocation_return_value(call, nullptr);
-  Bytes(how) == "Activate" ? openAt(x, y) : menuAt(x, y);
+  openAt(x, y);
+}
+
+// ---- its menu, for the panel to draw. GNOME shows no icon without one. The real one is in the
+// list
+static const std::vector<Item> choices{
+    {"Open Shlorp", [] { app->openUp(false); }, {}, {}},
+    {"Quit Shlorp", quit, {}, {}},
+};
+static bool isChoice(int id) {
+  return id > 0 && size_t(id) <= choices.size();
+}
+/// What there is to know about a row. Row 0 is the menu around them.
+static GVariant *about(int id) {
+  GVariantBuilder all;
+  g_variant_builder_init(&all, G_VARIANT_TYPE_VARDICT);
+  if (isChoice(id))
+    g_variant_builder_add(&all, "{sv}", "label",
+                          g_variant_new_string(choices[size_t(id - 1)].title.c_str()));
+  else
+    g_variant_builder_add(&all, "{sv}", "children-display", g_variant_new_string("submenu"));
+  return g_variant_builder_end(&all);
+}
+static GVariant *row(int id) {
+  GVariantBuilder inside;
+  g_variant_builder_init(&inside, G_VARIANT_TYPE("av"));
+  if (!id)
+    for (int i = 1; isChoice(i); i++)
+      g_variant_builder_add(&inside, "v", row(i));
+  return g_variant_new("(i@a{sv}av)", id, about(id), &inside);
+}
+static void menuCalled(GDBusConnection *, const char *, const char *, const char *, const char *how,
+                       GVariant *with, GDBusMethodInvocation *call, void *) {
+  Bytes name = how;
+  GVariant *answer = nullptr;
+  int id = 0;
+  if (name == "GetGroupProperties") {
+    GVariantBuilder all;
+    g_variant_builder_init(&all, G_VARIANT_TYPE("a(ia{sv})"));
+    GVariant *ids = g_variant_get_child_value(with, 0);
+    size_t n = g_variant_n_children(ids);
+    for (size_t i = 0; i < (n ? n : choices.size() + 1); i++) {  // none: all of them
+      id = int(i);
+      if (n) g_variant_get_child(ids, i, "i", &id);
+      if (!id || isChoice(id)) g_variant_builder_add(&all, "(i@a{sv})", id, about(id));
+    }
+    g_variant_unref(ids);
+    answer = g_variant_new("(a(ia{sv}))", &all);
+  } else {
+    g_variant_get_child(with, 0, "i", &id);
+  }
+  if (name == "GetLayout") answer = g_variant_new("(u@(ia{sv}av))", 1, row(isChoice(id) ? id : 0));
+  if (name == "GetProperty") {
+    const char *what;
+    g_variant_get_child(with, 1, "&s", &what);
+    GVariant *known = g_variant_ref_sink(about(id));
+    GVariant *value = g_variant_lookup_value(known, what, nullptr);
+    answer = g_variant_new("(v)", value ? value : g_variant_new_string(""));
+    if (value) g_variant_unref(value);
+    g_variant_unref(known);
+  }
+  if (name == "AboutToShow") answer = g_variant_new("(b)", FALSE);
+  const char *event = "";
+  if (name == "Event") g_variant_get_child(with, 1, "&s", &event);
+  bool chosen = isChoice(id) && Bytes(event) == "clicked";
+  g_dbus_method_invocation_return_value(call, answer);  // `with` is gone after this
+  if (chosen) choices[size_t(id - 1)].act();
+}
+static GVariant *aboutMenu(GDBusConnection *, const char *, const char *, const char *,
+                           const char *what, GError **, void *) {
+  Bytes name = what;
+  if (name == "Version") return g_variant_new_uint32(3);
+  if (name == "Status") return g_variant_new_string("normal");
+  if (name == "TextDirection") return g_variant_new_string("ltr");
+  return g_variant_new_strv(nullptr, 0);
 }
 
 // ---- black or white
@@ -78,6 +176,8 @@ static void setLight(GVariant *v) {
   g_dbus_connection_emit_signal(bus, nullptr, place, kind, "NewIcon", nullptr, nullptr);
 }
 static void followLook() {
+  const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+  if (desktop && strstr(desktop, "GNOME")) return;  // its bar is always dark
   const char *portal = "org.freedesktop.portal.Desktop", *at = "/org/freedesktop/portal/desktop";
   g_dbus_connection_signal_subscribe(
       bus, portal, settings, "SettingChanged", at, look, G_DBUS_SIGNAL_FLAGS_NONE,
@@ -105,9 +205,12 @@ static void followLook() {
 void showIcon() {
   bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
   if (!bus) return;
-  static const GDBusInterfaceVTable does{clicked, tell, nullptr, {}};
+  static const GDBusInterfaceVTable does{clicked, tell, nullptr, {}},
+      menu{menuCalled, aboutMenu, nullptr, {}};
   GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(description, nullptr);
   g_dbus_connection_register_object(bus, place, info->interfaces[0], &does, nullptr, nullptr,
+                                    nullptr);
+  g_dbus_connection_register_object(bus, menuPath, info->interfaces[1], &menu, nullptr, nullptr,
                                     nullptr);
   g_dbus_node_info_unref(info);
   followLook();

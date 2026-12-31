@@ -50,5 +50,4 @@ std::pair<float, float> mousePlace();
 void makeWindow();
 int64_t drawIfNeeded();
 void openAt(int x, int y);  // like a click on the icon next to the clock, which is there
-void menuAt(int x, int y);
-void takeShortcut();  // only X11 lets an app take one for itself
+void takeShortcut();        // only X11 lets an app take one for itself

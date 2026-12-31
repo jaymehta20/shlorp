@@ -38,6 +38,7 @@ try() {
   fi
 }
 try ubuntu:22.04 "$deb" & all=($!)
+try ubuntu:24.04 "$deb" & all+=($!)
 try ubuntu:latest "$deb" & all+=($!)
 try debian:12 "$deb" & all+=($!)
 try fedora:latest 'dnf install -yq /made/Shlorp.rpm >/dev/null 2>&1' & all+=($!)

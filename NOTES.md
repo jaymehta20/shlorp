@@ -119,6 +119,8 @@ carries things through it.
 - It works on X11, and on Wayland with KDE, Sway, Hyprland and others that have
   layers (`wlr-layer-shell`) and data control. Still missing: GNOME, which has neither of the two and
   needs an extension. Until then it runs there as an X11 app, and only sees some of the copies.
+- On GNOME the list is a normal window without a frame, because only those get the keyboard there. It
+  hangs under the bar, and clear windows around it notice a click next to it.
 - GTK 3 for the window and what is typed, because it can still put an X11 window at a place. Cairo and
   Pango draw into a picture, and GTK only shows it. OpenSSL, and Avahi to find devices.
 - The window is clear, at the top of the screen, and always has the same size. Only the black shape
@@ -129,7 +131,9 @@ carries things through it.
 - The shortcut on X11 is Super Alt V, or Ctrl Alt V. On Wayland no app can take one: there you give
   `shlorp` a shortcut in the settings of the desktop, because starting it again opens the list.
 - `tray` is the icon next to the clock, a StatusNotifierItem. The panel says where it was clicked, and
-  the list opens there. It is black when the desktop is light, and white otherwise.
+  the list opens there. It is black when the desktop is light, and white otherwise, and always white on
+  GNOME, where the bar is dark. It has a small menu because Ubuntu hides an icon without one: there a
+  click opens the menu, and a double click the list.
 - `package.sh` makes a `.deb` and an `.rpm` of 0.3 MB. Releases build them on Ubuntu 22.04, so they run
   on that and on everything newer, such as Debian 12, Fedora and openSUSE. Only for Intel processors.
 - A package is where only an administrator can write, so updates go in `~/.local/share/shlorp/app`, and
@@ -211,7 +215,7 @@ folder and its own clipboard, never yours. The scripts share `test/kit.ts` and r
 | `bun linux/test/find.ts` | Two Linux computers that find each other, and a phone |
 | `bun linux/test/drive.ts photo.jpg`, and again with `wayland` | The Linux app on an X11 and a Wayland desktop, used with keys and a mouse |
 | `bun linux/test/update.ts` | An update on Linux, next to an installed package |
-| `linux/test/package.sh` | The packages, installed on five clean Linux machines |
+| `linux/test/package.sh` | The packages, installed on six clean Linux machines |
 | `win/test/wine.sh`, then `bun win/test/drive.ts photo.jpg` | The Windows app in Wine |
 | `bun win/test/real.ts` | The Windows app on a real Windows. GitHub runs it at every push |
 | `bun win/test/update.ts` | Moving in and updating, in Wine |

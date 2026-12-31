@@ -1,11 +1,16 @@
 // The files inside the program: the husky and the font.
 #include "app.h"
 
-#define FILE_INSIDE(id, path)                                           \
-  asm(".section .rodata\n file" #id ": .incbin \"" path "\"\n file" #id \
-      "end:\n"                                                          \
-      ".previous");                                                     \
+// The names are global because on ARM the linker loses local ones, and then every file is empty.
+// clang-format off
+#define FILE_INSIDE(id, path)                                  \
+  asm(".section .rodata\n"                                     \
+      ".globl file" #id ", file" #id "end\n"                   \
+      "file" #id ": .incbin \"" path "\"\n"                    \
+      "file" #id "end:\n"                                      \
+      ".previous");                                            \
   extern const char file##id[] asm("file" #id), file##id##end[] asm("file" #id "end");
+// clang-format on
 FILE_INSIDE(1, "../shared/dog.png")
 FILE_INSIDE(2, "../shared/dog-blink.png")
 FILE_INSIDE(3, "../shared/dog-menu.png")

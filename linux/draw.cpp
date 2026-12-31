@@ -2,6 +2,7 @@
 #include "linux.h"
 #include <cmath>
 #include <fontconfig/fontconfig.h>
+#include <pango/pangofc-fontmap.h>
 #include <pango/pangocairo.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -29,6 +30,8 @@ static void loadFonts() {
     Bytes path = "/proc/self/fd/" + std::to_string(f);  // it stays open: read when it is needed
     FcConfigAppFontAddFile(FcConfigGetCurrent(), reinterpret_cast<const FcChar8 *>(path.c_str()));
   }
+  // GTK has sometimes looked for fonts already, and then remembers what there was
+  pango_fc_font_map_config_changed(PANGO_FC_FONT_MAP(pango_cairo_font_map_get_default()));
 }
 
 void Canvas::begin(int w, int h) {

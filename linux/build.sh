@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 out=${OUT:-build}
-libraries=(gtk+-3.0 gtk-layer-shell-0 wayland-client x11 avahi-client libcrypto fontconfig)
+libraries=(gtk+-3.0 gtk-layer-shell-0 wayland-client x11 avahi-client libcrypto pangoft2 fontconfig)
 flags=(
   -std=c++20 -Wall -Wextra -Wno-missing-field-initializers -Wno-psabi -fstack-protector-strong
   -I. -I../pc -I"$out"

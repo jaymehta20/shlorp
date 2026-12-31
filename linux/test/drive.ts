@@ -196,27 +196,34 @@ async function menus() {
 
 /** What a panel says when the icon next to the clock is clicked, there. */
 async function icon() {
-  const click = (how: string, y: number) =>
+  const call = (what: string) =>
     shell(`export DBUS_SESSION_BUS_ADDRESS=${bus}
       item=$(gdbus call --session -d org.freedesktop.DBus -o /org/freedesktop/DBus \
         -m org.freedesktop.DBus.ListNames | grep -o 'org.kde.StatusNotifierItem-[0-9-]*')
-      gdbus call --session -d $item -o /StatusNotifierItem -m org.kde.StatusNotifierItem.${how} 1420 ${y}`)
+      gdbus call --session -d $item -o /StatusNotifierItem${what}`)
+  const click = (y: number) => call(` -m org.kde.StatusNotifierItem.Activate 1420 ${y}`)
+  const menu = (words: string) => call(`/menu -m com.canonical.dbusmenu.${words}`)
+  const picture = call(
+    ' -m org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem IconPixmap',
+  )
+  ok('the icon has a picture', picture.includes('0xff'), picture.slice(0, 80))
   await sleep(600)
-  click('Activate', 890)
+  click(890)
   await pc.until(/face list/, 'a click on the icon opens the list')
   await shot('11-icon-below', '+880+380')
-  click('Activate', 890)
+  click(890)
   await pc.until(/face idle/, 'and one more closes it')
-  click('Activate', 10)
+  click(10)
   await pc.until(/face list/, 'also at the top of the screen')
   await shot('12-icon-above', '+880+0')
   press('Escape')
   await pc.until(/face idle/, 'Esc closes it')
-  click('ContextMenu', 890)
-  await shot('13-icon-menu', '+880+380')
+  const rows = menu('GetLayout -- 0 -1 []')
+  ok('it has a menu', /Open Shlorp.*Quit Shlorp/.test(rows), rows)
+  menu("Event 1 clicked '<0>' 0")
+  await pc.until(/face list/, 'which opens the list too')
   press('Escape')
-  press('Escape')
-  await pc.until(/face idle/, 'its menu closes too')
+  await pc.until(/face idle/, 'and Esc closes it')
 }
 
 await test(
