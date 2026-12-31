@@ -66,13 +66,19 @@ function screen(name: string, desktop: Desktop) {
 
 /** `name` is one computer, with a folder of its own. A new start ends the one before it.
  * `on` is the Bonjour name to look for others on. */
-export function linuxApp(name: string, on = 'none', desktop: Desktop = 'plain x11', more = {}) {
+export function linuxApp(
+  name: string,
+  on = 'none',
+  desktop: Desktop = 'plain x11',
+  more = {},
+  program = '/build/shlorp',
+) {
   if (!screens.includes(name)) screens.push(name)
   const folder = folderOf(name)
   const command = `
-    pkill -9 -f '^/build/shlorp ${folder}$'
+    pkill -9 -f '^${program} ${folder}$'
     ${screen(name, desktop)}
-    exec /build/shlorp ${folder}`
+    exec ${program} ${folder}`
   const settings = {
     ...screenOf(name, desktop),
     SHLORP_TEST: folder,

@@ -133,7 +133,8 @@ void announce(const Bytes &name, uint16_t port, const Bytes &id) {
     shown = nullptr;
 }
 
-std::optional<Bytes> download(const Wide &url, size_t most) {
+std::optional<Bytes> download(const Bytes &from, size_t most) {
+  Wide url = wide(from);
   struct Close {
     void operator()(void *h) { WinHttpCloseHandle(h); }
   };

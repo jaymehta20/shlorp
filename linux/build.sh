@@ -16,7 +16,7 @@ if [ "${1:-release}" = debug ]; then
   link=()
 else
   flags+=(-O2 -D_FORTIFY_SOURCE=2 -fPIE -ffunction-sections -fdata-sections)
-  link=(-pie -s -Wl,-z,relro,-z,now,--gc-sections,--as-needed)
+  link=(-pie -s -static-libstdc++ -static-libgcc -Wl,-z,relro,-z,now,--gc-sections,--as-needed)
 fi
 # the headers of the libraries are not ours to check
 read -ra headers <<<"$(pkg-config --cflags "${libraries[@]}" | sed 's/-I/-isystem /g')"

@@ -3,6 +3,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
+const char *const platform = "windows";
 static constexpr const wchar_t *runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static constexpr const wchar_t *uninstallKey =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Shlorp";

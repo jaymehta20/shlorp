@@ -48,7 +48,7 @@ async function onDisk() {
   shell(`head -c 5000000 /dev/urandom > ${big}`)
   await desk.say('copyfile ' + big)
   await laptop.until(/board big.bin/, 'a file of 5 MB')
-  const names = shell(`ls -A ${folder}; ls -A ${folderOf('Laptop')}`)
+  const names = shell(`ls -A -I .config ${folder}; ls -A -I .config ${folderOf('Laptop')}`)
   ok('a big copy leaves no name on the disk', names === 'devices.dat\ndevices.dat', names)
 }
 

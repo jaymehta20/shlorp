@@ -36,9 +36,12 @@ jobs:
           done
       - name: The downloads that are online now
         run: |
-          for file in latest.txt Shlorp.zip Shlorp.apk Shlorp.exe Shlorp.dmg; do
-            curl -fsS "https://getshlorp.vercel.app/$file" -o "public/$file"
-          done
+          get() {
+            for file; do curl -fsS "https://getshlorp.vercel.app/$file" -o "public/$file"; done
+          }
+          get latest.txt Shlorp.zip Shlorp.apk Shlorp.exe Shlorp.dmg
+          # shortcut: only until the first version with Linux is online
+          if grep -q ^linux- public/latest.txt; then get Shlorp.linux Shlorp.deb Shlorp.rpm; fi
           awk 'NR > 1 { n = split($6, path, "/"); print $5 "  public/" path[n] }' public/latest.txt | sha256sum --check --strict
           awk 'NR == 2 { print $3, $2 }' public/latest.txt >../VERSION
         working-directory: site

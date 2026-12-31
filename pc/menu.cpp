@@ -23,11 +23,10 @@ void App::menu() {
   }
   all.push_back({});
   all.push_back({"Version " SHLORP_VERSION, {}, {}, {}});
-  if (canUpdate)
-    all.push_back({update ? "Restart into " + update->version : "Check for updates",
-                   [this] { update ? install() : checkForUpdate(true); },
-                   {},
-                   {}});
+  all.push_back({update ? "Restart into " + update->version : "Check for updates",
+                 [this] { update ? install() : checkForUpdate(true); },
+                 {},
+                 {}});
   all.push_back({"Quit Shlorp", quit, {}, {}});
   popUp(all);
 }

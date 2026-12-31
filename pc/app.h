@@ -3,7 +3,7 @@
 #include "board.h"  // the clipboard: each system has its own
 #include "draw.h"
 #include "update.h"
-#include "version.h"
+#include "number.h"  // the version, made by build.sh from ../VERSION
 #include <string_view>
 
 inline constexpr bool isAlpha =
@@ -62,6 +62,8 @@ struct App {
   void refreshFace(bool animated = true);
   void browseAgain();
   void tell(Bytes title, Bytes detail, Bytes clip = "");
+
+  // update.cpp
   void checkForUpdate(bool asked = false);
 
   // shape.cpp: how big it is right now
@@ -88,7 +90,7 @@ struct App {
   void menu();
   void rowMenu(float x, float y);
 
-  // win/install.cpp
+  // install.cpp of each system: puts the update in place, and install() also restarts into it
   void install();
   bool swap();
 
@@ -158,6 +160,8 @@ bool opensAtLogin();
 void setOpensAtLogin(bool);
 void popUp(std::vector<Item>);  // a menu at the mouse
 void quit();
+std::optional<Bytes> download(const Bytes &url, size_t most);  // blocks: only in background()
+extern const char *const platform;     // what the list of updates calls this system
 extern const char *const networkHint;  // what to do when nothing is found
 
 // the window: only big enough for the shape and its shadow

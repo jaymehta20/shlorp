@@ -8,7 +8,7 @@ out=build/$kind
 gcc=x86_64-w64-mingw32
 files=(*.cpp ../pc/*.cpp)
 flags=(
-  -std=c++20 -Wall -Wextra -I. -I../pc
+  -std=c++20 -Wall -Wextra -I. -Ibuild -I../pc
   -Wno-missing-field-initializers -Wno-cast-function-type -Wno-misleading-indentation
   -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DNTDDI_VERSION=0x0A00000B
 )
@@ -33,7 +33,7 @@ mkdir -p "$out"
 read -r name number <<<"${SHLORP_VERSION:-$(cat ../VERSION)}"
 printf '#define SHLORP_VERSION "%s"\n#define SHLORP_BUILD %s\n' "$name" "$number" >build/number.h
 
-$gcc-windres shlorp.rc -O coff -o "$out/res.o"
+$gcc-windres -Ibuild shlorp.rc -O coff -o "$out/res.o"
 pids=()
 for f in "${files[@]}"; do
   o=${f#../}  # both folders have an input.cpp

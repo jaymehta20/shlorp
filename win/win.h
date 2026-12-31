@@ -25,9 +25,6 @@ Bytes encodePng(const Bytes &anyImage);  // empty when Windows cannot read it
 Bytes encodePng(const Pic &);
 Bytes asDib(const Bytes &image);  // what a paste of CF_DIB wants
 
-// net.cpp
-std::optional<Bytes> download(const Wide &url, size_t most);  // blocks: only in background()
-
 // draw.cpp
 SIZE drawn(const Canvas &);  // in pixels
 void put(const Canvas &, HWND, POINT at, float opacity);

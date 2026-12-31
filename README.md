@@ -23,10 +23,10 @@ curl -fsSL https://getshlorp.vercel.app/install.sh | sh
 | [`android/`](android) | Kotlin and Compose. Android 10 |
 | [`win/`](win) | C++ and Direct2D, built on a Mac. Windows 10 |
 | [`site/`](site) | The website |
-| [`release/`](release) | Makes and signs a new version of all three |
+| [`release/`](release) | Makes and signs a new version of all the apps |
 | [`shared/`](shared) | The font and the husky, used by every app |
 | [`design/`](design) | The icon, and the scripts that make its pictures |
-| [`test/`](test) | What the tests of all three share |
+| [`test/`](test) | What the tests of all the apps share |
 | [`PROTOCOL.md`](PROTOCOL.md) | How the devices find each other and talk |
 | [`NOTES.md`](NOTES.md) | How it works inside, and why |
 
@@ -69,7 +69,7 @@ uvx ruff format .
 release/tag.sh 0.4.0-alpha.2
 ```
 
-That raises `VERSION` and pushes a tag. GitHub then tests, builds and signs all three, keeps them as a
+That raises `VERSION` and pushes a tag. GitHub then tests, builds and signs all the apps, keeps them as a
 [release](../../releases), and puts them online. From then on everybody's app updates.
 
 The signing keys are not in this repository and must never be. See [`NOTES.md`](NOTES.md#updates-release).

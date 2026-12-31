@@ -1,4 +1,4 @@
-# A new version, started by release/tag.sh. The tests run while all three apps are built and signed, and
+# A new version, started by release/tag.sh. The tests run while all apps are built and signed, and
 # only when both are good it becomes a release here and goes online. Then everybody's app updates.
 name: Release
 on:
@@ -17,7 +17,24 @@ jobs:
   test:
     uses: ./.github/workflows/test.yml
 
+  linux:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04 # what is built here also runs on everything newer
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: apt-get update && apt-get install -y --no-install-recommends file rpm $(cat linux/needs.txt)
+      - run: linux/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: |
+            linux/build/shlorp
+            linux/build/Shlorp.*
+          retention-days: 7
+
   build:
+    needs: linux
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -42,6 +59,10 @@ jobs:
           base64 -d <<<"$KEYS" | tar xz -C ~/.shlorp-release
           # codesign only looks in keychains that are on this list
           security list-keychains -d user -s ~/.shlorp-release/mac.keychain-db login.keychain-db
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+          path: linux/build
       - run: python3 release/release.py
       - name: The keys are not needed any more
         if: always()
@@ -82,7 +103,7 @@ jobs:
         run: |
           version=$(cut -d' ' -f1 VERSION)
           mkdir out
-          for end in dmg zip apk exe aab; do
+          for end in dmg zip apk exe deb rpm aab; do
             cp "made/Shlorp.$end" "out/Shlorp-$version.$end"
           done
           rm made/Shlorp.aab

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Shlorp
+Comment=Copy here, paste there
+Exec=shlorp
+Icon=app.shlorp
+Categories=Utility;
+Keywords=clipboard;copy;paste;sync;
+StartupNotify=false

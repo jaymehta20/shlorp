@@ -1,0 +1,11 @@
+Package: shlorp
+Version: @version@
+Architecture: @processor@
+Maintainer: Jay Mehta <23277339+jaymehta20@users.noreply.github.com>
+Homepage: https://getshlorp.vercel.app
+Section: utils
+Priority: optional
+Depends: avahi-daemon, libavahi-client3, libcurl4t64 | libcurl4, libgtk-3-0t64 | libgtk-3-0, libgtk-layer-shell0, libssl3t64 | libssl3
+Description: Copy here, paste there
+ What you copy on one device can be pasted on all your others,
+ straight over your Wi-Fi and without an account.

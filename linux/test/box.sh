@@ -17,7 +17,7 @@ COPY needs.txt /
 ADD https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/raw/master/unstable/wlr-virtual-pointer-unstable-v1.xml /mouse.xml
 RUN apt-get update -qq \
   && apt-get install -y -qq --no-install-recommends $(cat /needs.txt) \
-    avahi-daemon dbus dbus-x11 procps python3 \
+    avahi-daemon dbus dbus-x11 libglib2.0-bin procps python3 \
     xvfb picom xclip xdotool imagemagick hsetroot \
     sway swaybg grim wl-clipboard wtype libgl1-mesa-dri fonts-noto-core \
   && rm -rf /var/lib/apt/lists/*

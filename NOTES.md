@@ -102,14 +102,14 @@ carries things through it.
 - `core.cpp` is the Core of the Mac again. It has nothing of a system in it, so it also builds on a
   Mac, where the tests run it against the real Mac app.
 - `app` is what the app does, `shape` how big it is, `view` what is in it, `input` and `menu` what the
-  mouse and the keys mean. `draw.h` and the end of `app.h` say what each system has to bring: drawing,
-  a window, the clipboard, menus, files.
+  mouse and the keys mean, `update` looks for a new version. `draw.h` and the end of `app.h` say what
+  each system has to bring: drawing, a window, the clipboard, menus, files.
 
 ## Windows (`win/`)
 
 - Plain Win32, and Direct2D in a layered window. No GPU, which would cost 40 MB, and no packages.
 - `shape` is where the window is and the icon next to the clock, `voice` Narrator, `install` moving in
-  and `update` updating, `board` the clipboard, `net` Bonjour and downloads.
+  and updating, `board` the clipboard, `net` Bonjour and downloads.
 - One exe that installs itself: opened from Downloads it moves to `%LOCALAPPDATA%\Programs\Shlorp`,
   adds itself to the Start menu and to login, and can be removed in Settings.
 - The shortcut is Win Alt V, or Ctrl Alt V when that is taken.
@@ -117,9 +117,8 @@ carries things through it.
 ## Linux (`linux/`)
 
 - Not released yet. It works on X11, and on Wayland with KDE, Sway, Hyprland and others that have
-  layers (`wlr-layer-shell`) and data control. Still missing: an icon next to the clock, updates,
-  packages, and GNOME, which has neither of the two and needs an extension. Until then it runs there as
-  an X11 app, and only sees some of the copies.
+  layers (`wlr-layer-shell`) and data control. Still missing: GNOME, which has neither of the two and
+  needs an extension. Until then it runs there as an X11 app, and only sees some of the copies.
 - GTK 3 for the window and what is typed, because it can still put an X11 window at a place. Cairo and
   Pango draw into a picture, and GTK only shows it. OpenSSL, and Avahi to find devices.
 - The window is clear, at the top of the screen, and always has the same size. Only the black shape
@@ -129,6 +128,13 @@ carries things through it.
 - The menu is drawn in our own window (`menu.cpp`). The menus of GTK do not always open next to a layer.
 - The shortcut on X11 is Super Alt V, or Ctrl Alt V. On Wayland no app can take one: there you give
   `shlorp` a shortcut in the settings of the desktop, because starting it again opens the list.
+- `tray` is the icon next to the clock, a StatusNotifierItem. The panel says where it was clicked, and
+  the list opens there. It is black when the desktop is light, and white otherwise.
+- `package.sh` makes a `.deb` and an `.rpm` of 0.3 MB. Releases build them on Ubuntu 22.04, so they run
+  on that and on everything newer, such as Debian 12, Fedora and openSUSE. Only for Intel processors.
+- A package is where only an administrator can write, so updates go in `~/.local/share/shlorp/app`, and
+  the program of the package starts the newest one there (`install.cpp`). No password, and nothing of
+  it starts any more once the package is removed.
 - To the others it says that it is a Windows computer. Older versions refuse a kind they do not know,
   and for them it only matters that it is a computer and not a Mac.
 
@@ -148,9 +154,10 @@ carries things through it.
   that only ever goes up. Everything reads it: the apps, the names of the downloads and the website.
   The word Alpha in the apps comes from it too, so it leaves by itself.
 - `tag.sh 0.4.0-alpha.2` raises it, commits, tags and pushes. `.github/workflows/release.yml` then
-  runs the tests and, at the same time, `release.py` (builds and signs all three into `site/public`).
-  When both are good it makes a release on GitHub and runs `site/publish.sh`. The two scripts also
-  work by hand on a Mac with the keys, but `release.py` does not test anything.
+  runs the tests and, at the same time, builds the Linux packages and then runs `release.py` (builds and
+  signs the others, and puts them all into `site/public`). When both are good it makes a release on
+  GitHub and runs `site/publish.sh`. The two scripts also work by hand on a Mac with the keys and the
+  Linux files, but `release.py` does not test anything.
 - A change in `site/` goes online by itself when it is pushed (`site.yml`), with the downloads that are
   already there. Vercel does not build anything: the apps are not in the repository, so a page it built
   would have no downloads. `vercel.json` at the top switches that off.
@@ -164,7 +171,7 @@ carries things through it.
   those apps.
 - `latest.txt` has a signature and a line for each platform. An app takes only what this key has
   signed, only something newer, and only a file that is the same byte for byte.
-- Mac and Windows look 15 s after starting and every hour, fetch quietly, and say once that it is
+- Mac, Windows and Linux look 15 s after starting and every hour, fetch quietly, and say once that it is
   ready. Who never clicks Restart gets the update when the app quits. Android looks when you open
   the app, at most once an hour. "Check for updates" in the menu, or under your devices on a phone,
   looks at once.
@@ -203,6 +210,8 @@ folder and its own clipboard, never yours. The scripts share `test/kit.ts` and r
 | `linux/test/box.sh`, then `bun win/test/core.ts photo.jpg linux` | The Linux app in a small Linux machine, with the real Mac app and on a bad network |
 | `bun linux/test/find.ts` | Two Linux computers that find each other, and a phone |
 | `bun linux/test/drive.ts photo.jpg`, and again with `wayland` | The Linux app on an X11 and a Wayland desktop, used with keys and a mouse |
+| `bun linux/test/update.ts` | An update on Linux, next to an installed package |
+| `linux/test/package.sh` | The packages, installed on five clean Linux machines |
 | `win/test/wine.sh`, then `bun win/test/drive.ts photo.jpg` | The Windows app in Wine |
 | `bun win/test/real.ts` | The Windows app on a real Windows. GitHub runs it at every push |
 | `bun win/test/update.ts` | Moving in and updating, in Wine |

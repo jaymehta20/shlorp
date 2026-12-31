@@ -21,6 +21,11 @@ static float text = 1;  // bigger when someone asked the desktop for bigger lett
 static int64_t lastFrame;
 static Box body;  // in the window, both without the size of the letters
 static std::pair<float, float> mouse;
+static std::pair<int, int> icon;  // where the one next to the clock was clicked
+static bool low;                  // it is at the bottom, so the list opens above it
+static float lift;                // where the picture starts in the window, and how clear it is
+static float opacity = 1;
+static constexpr float gap = 10, side = 34;  // to the panel, and the room for the shadow
 
 static float screenScale() {
   if (!onWayland || gtk_widget_get_mapped(window))
@@ -32,14 +37,53 @@ static float screenScale() {
     most = std::max(most, gdk_monitor_get_scale_factor(gdk_display_get_monitor(d, i)));
   return float(most);
 }
+/// The window is next to the panel, the list `gap` from it, and its shadow may fall on the panel.
+static void nextToIcon(GdkDisplay *d, int w, int h) {
+  auto [x, y] = icon;
+  if (!onWayland) {  // these are real pixels there
+    x /= gtk_widget_get_scale_factor(window);
+    y /= gtk_widget_get_scale_factor(window);
+  }
+  GdkMonitor *m = gdk_display_get_monitor_at_point(d, x, y);
+  GdkRectangle all, r;
+  gdk_monitor_get_geometry(m, &all);
+  gdk_monitor_get_workarea(m, &r);
+  low = y > all.y + all.height / 2;
+  int half = int((200 + gap) * text), over = int((side - gap) * text);
+  x = std::clamp(x, r.x + half, std::max(r.x + half, r.x + r.width - half)) - w / 2;
+  if (!onWayland)
+    return gtk_window_move(GTK_WINDOW(window), x, low ? r.y + r.height + over - h : r.y - over);
+  auto *l = GTK_WINDOW(window);
+  if (gtk_layer_get_monitor(l) != m) gtk_layer_set_monitor(l, m);
+  gtk_layer_set_anchor(l, GTK_LAYER_SHELL_EDGE_TOP, !low);
+  gtk_layer_set_anchor(l, GTK_LAYER_SHELL_EDGE_BOTTOM, low);
+  gtk_layer_set_anchor(l, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
+  gtk_layer_set_margin(l, low ? GTK_LAYER_SHELL_EDGE_BOTTOM : GTK_LAYER_SHELL_EDGE_TOP, -over);
+  gtk_layer_set_margin(l, GTK_LAYER_SHELL_EDGE_LEFT, x - all.x);
+  gtk_layer_set_exclusive_zone(l, 0);
+}
+/// On the screen that is in use, from its edge and also over a panel.
+static void hangFromTop() {
+  auto *l = GTK_WINDOW(window);
+  if (gtk_layer_get_monitor(l)) gtk_layer_set_monitor(l, nullptr);
+  gtk_layer_set_anchor(l, GTK_LAYER_SHELL_EDGE_TOP, TRUE);
+  for (auto edge : {GTK_LAYER_SHELL_EDGE_BOTTOM, GTK_LAYER_SHELL_EDGE_LEFT})
+    gtk_layer_set_anchor(l, edge, FALSE);
+  gtk_layer_set_margin(l, GTK_LAYER_SHELL_EDGE_TOP, 0);
+  gtk_layer_set_exclusive_zone(l, -1);
+}
 void chooseScreen(App &a) {
+  // it can still be fading away. GTK forgets the next place of a window that moved while it was
+  // open
+  if (gtk_widget_get_mapped(window)) gtk_widget_hide(window);
   text = std::clamp(float(gdk_screen_get_resolution(gdk_screen_get_default())) / 96, 1.f, 3.f);
   a.canvas.scale = screenScale() * text;
   int w = int(wide * text);
   // a layer of Wayland without a size that it asks for is never drawn
   gtk_widget_set_size_request(window, w, int(tall * text));
-  if (onWayland) return;  // it opens on the screen that is in use
   GdkDisplay *d = gdk_display_get_default();
+  if (a.under) return nextToIcon(d, w, int(tall * text));
+  if (onWayland) return hangFromTop();
   int x = 0, y = 0;
   GdkRectangle r;
   gdk_device_get_position(gdk_seat_get_pointer(gdk_display_get_default_seat(d)), nullptr, &x, &y);
@@ -52,10 +96,10 @@ static void paintInto(cairo_t *c, cairo_surface_t *picture) {
   float s = app->canvas.scale / text;
   double left = (wide * text - cairo_image_surface_get_width(picture) / s) / 2;
   cairo_save(c);
-  cairo_translate(c, std::round(left), 0);
+  cairo_translate(c, std::round(left), std::round(lift * text));
   cairo_scale(c, 1 / s, 1 / s);
   cairo_set_source_surface(c, picture, 0, 0);
-  cairo_paint(c);
+  cairo_paint_with_alpha(c, opacity);
   cairo_restore(c);
   cairo_scale(c, text, text);
   drawMenu(c);
@@ -81,11 +125,14 @@ static void cutOut(GdkWindow *w) {
   cairo_region_destroy(shape);
   cairo_surface_destroy(bits);
 }
-/// shortcut: there is no icon next to the clock yet, so the shape always hangs from the top; when
-/// it can also open there, use the slide and the opacity.
 void present(App &, const Spot &spot) {
   lastFrame = steadyMs();
-  body = {(wide - spot.shapeWidth) / 2, spot.shapeTop, spot.shapeWidth, spot.shapeHeight};
+  bool under = spot.shapeTop > 0;
+  opacity = spot.opacity;
+  lift = !under ? 0
+         : low  ? tall - side - spot.shapeTop - spot.shapeHeight + spot.slide
+                : -spot.slide;
+  body = {(wide - spot.shapeWidth) / 2, spot.shapeTop + lift, spot.shapeWidth, spot.shapeHeight};
   GdkWindow *w = gtk_widget_get_window(window);
   auto *shape = cairo_region_create();
   for (Box b : {body, menuPlace()}) {
@@ -202,6 +249,18 @@ void hideWindow() {
   focused = false;
 }
 
+// ---- the icon next to the clock
+void openAt(int x, int y) {
+  icon = {x, y};
+  app->trayClicked();
+}
+void menuAt(int x, int y) {
+  icon = {x, y};
+  if (app->face != Face::list) app->openUp(true);
+  mouse = {body.right() - 24, body.y + 30};  // where its button is
+  app->menu();
+}
+
 // ---- mouse and keys
 Box shapePlace() {
   return body;
@@ -213,7 +272,7 @@ static std::pair<float, float> at(double x, double y) {
   auto *picture = drawn(app->canvas);
   if (!picture) return {-1, -1};
   float w = float(cairo_image_surface_get_width(picture)) / app->canvas.scale;
-  return {float(x) / text - (wide - w) / 2, float(y) / text};
+  return {float(x) / text - (wide - w) / 2, float(y) / text - lift};
 }
 static gboolean moved(GtkWidget *, GdkEventMotion *e, void *) {
   static double lastX = -1, lastY = -1;
@@ -366,8 +425,7 @@ void makeWindow() {
     gtk_layer_init_for_window(GTK_WINDOW(window));
     gtk_layer_set_namespace(GTK_WINDOW(window), "shlorp");
     gtk_layer_set_layer(GTK_WINDOW(window), GTK_LAYER_SHELL_LAYER_OVERLAY);
-    gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_TOP, TRUE);
-    gtk_layer_set_exclusive_zone(GTK_WINDOW(window), -1);  // from the edge, also over a panel
+    hangFromTop();
   }
   gtk_widget_add_events(window, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK |
                                     GDK_BUTTON_RELEASE_MASK | GDK_LEAVE_NOTIFY_MASK |

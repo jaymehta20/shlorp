@@ -1,5 +1,5 @@
 #include <windows.h>
-#include "version.h"
+#include "number.h"
 1 ICON "res/shlorp.ico"
 1 RCDATA "../shared/dog.png"
 2 RCDATA "../shared/dog-blink.png"

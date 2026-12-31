@@ -14,16 +14,18 @@ copyFileSync(photo, inBox + '/photo.jpg')
 writeFileSync(pdf, 'a tax return')
 for (const file of [inBox + '/photo.jpg', pdf]) bring(file)
 
-const pc = linuxApp('PC', 'none', desktop, { SHLORP_KEYS: '1' })
+const bus = `unix:path=/tmp/bus-${process.pid}`
+shell(`dbus-daemon --session --fork --address=${bus}`)
+const pc = linuxApp('PC', 'none', desktop, { SHLORP_KEYS: '1', DBUS_SESSION_BUS_ADDRESS: bus })
 const studio = linuxApp('Studio', 'none', desktop, { SHLORP_OLDER: '1' })
 const here = (words: string) => at('PC', desktop, words)
 
 /** A picture of the whole screen, and the part of it where the shape can be. */
-async function shot(name: string) {
+async function shot(name: string, corner = '+440+0') {
   await sleep(700) // until nothing moves
   const file = `/tmp/${name}-${desktop}.png`
   here(desktop === 'wayland' ? `grim ${file}` : `import -window root ${file}`)
-  shell(`convert ${file} -crop 560x520+440+0 +repage ${file}`)
+  shell(`convert ${file} -crop 560x520${corner} +repage ${file}`)
   const black = shell(
     `convert ${file} -fill white +opaque black -format '%[fx:100*(1-mean)]' info:`,
   )
@@ -192,6 +194,31 @@ async function menus() {
   console.log('     ' + pc.lines.findLast((line) => line.startsWith('speed open')))
 }
 
+/** What a panel says when the icon next to the clock is clicked, there. */
+async function icon() {
+  const click = (how: string, y: number) =>
+    shell(`export DBUS_SESSION_BUS_ADDRESS=${bus}
+      item=$(gdbus call --session -d org.freedesktop.DBus -o /org/freedesktop/DBus \
+        -m org.freedesktop.DBus.ListNames | grep -o 'org.kde.StatusNotifierItem-[0-9-]*')
+      gdbus call --session -d $item -o /StatusNotifierItem -m org.kde.StatusNotifierItem.${how} 1420 ${y}`)
+  await sleep(600)
+  click('Activate', 890)
+  await pc.until(/face list/, 'a click on the icon opens the list')
+  await shot('11-icon-below', '+880+380')
+  click('Activate', 890)
+  await pc.until(/face idle/, 'and one more closes it')
+  click('Activate', 10)
+  await pc.until(/face list/, 'also at the top of the screen')
+  await shot('12-icon-above', '+880+0')
+  press('Escape')
+  await pc.until(/face idle/, 'Esc closes it')
+  click('ContextMenu', 890)
+  await shot('13-icon-menu', '+880+380')
+  press('Escape')
+  press('Escape')
+  await pc.until(/face idle/, 'its menu closes too')
+}
+
 await test(
   async () => {
     await pairing()
@@ -199,10 +226,12 @@ await test(
     await staysHere()
     await list()
     await menus()
+    await icon()
   },
   async () => {
     await Promise.all([pc.quit(), studio.quit()])
     removeScreens()
+    shell(`pkill -f ${bus}`)
     shell(`rm -rf ${folderOf('')}*`)
     rmSync(inBox, { recursive: true, force: true })
   },

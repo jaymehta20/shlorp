@@ -155,7 +155,10 @@ export function run(...command: string[]) {
 }
 
 /** A key of our own, and lists of updates signed with it. release/release.py makes the real ones. */
-export function updates(platform: 'mac' | 'windows' | 'android', extension: string) {
+export function updates(
+  platform: 'mac' | 'windows' | 'android' | `linux-${string}`,
+  extension: string,
+) {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const key = publicKey.export({ type: 'spki', format: 'der' }).subarray(-65).toString('hex')
   const list = (file: Buffer, build = 99) => {

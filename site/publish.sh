@@ -6,6 +6,8 @@ cd "$(dirname "$0")"
 
 site=https://getshlorp.vercel.app
 files=(latest.txt Shlorp.zip Shlorp.apk Shlorp.exe Shlorp.dmg)
+# shortcut: only until the first version with Linux is online
+grep -q ^linux- public/latest.txt && files+=(Shlorp.linux Shlorp.deb Shlorp.rpm)
 for file in "${files[@]}"; do
   if [ ! -f "public/$file" ]; then
     echo "public/$file is missing: run ../release/release.py"

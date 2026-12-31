@@ -50,6 +50,8 @@ struct AppDoor : Door {
     if (word == "secret") offer({{"UTF8_STRING", rest}, {"x-kde-passwordManagerHint", "secret"}});
     if (word == "open") app->openUp(false);
     if (word == "toggle") app->toggle();
+    if (word == "updates") app->checkForUpdate(true);
+    if (word == "install") app->install();
     if (word == "shut") app->close();
     if (word == "news") app->tell(rest, "Ready to paste");
     if (word == "speed") {
@@ -69,7 +71,7 @@ struct AppDoor : Door {
     static const char *faces[] = {"idle", "news", "list", "looking", "code"};
     Bytes s = Bytes(" | face ") + faces[int(app->face)] + " | at " + std::to_string(app->at()) +
               " | tall " + std::to_string(int(app->listHeight())) + " | search [" + app->query +
-              "] | shows [";
+              "] | update " + (app->update ? app->update->version : "-") + " | shows [";
     for (auto &c : app->rows)
       s += "\"" + c.title + "\" ";
     // where a test can click, from the middle of the top edge

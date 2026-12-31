@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Builds and signs all three apps, in the version that is in ../VERSION. GitHub does this for every new version (see tag.sh).
-Puts Shlorp.dmg, .zip (the Mac's update), .apk, .exe and the signed latest.txt in ../site/public. Nothing goes online: that is a separate step.
+"""Builds and signs the apps, in the version that is in ../VERSION. GitHub does this for every new version (see tag.sh).
+Linux has to be there already, from ../linux/package.sh on an Ubuntu 22.04 with an Intel processor.
+Puts Shlorp.dmg, .zip (the Mac's update), .apk, .exe, .deb, .rpm, .linux (its update) and the signed latest.txt in ../site/public. Nothing goes online: that is a separate step.
 Needs the keys in ~/.shlorp-release. Losing them means nobody can be updated any more, so keep a copy somewhere safe."""
 
 import hashlib, os, plistlib, shutil, subprocess, tempfile
@@ -94,24 +95,35 @@ def windows(tmp):
     shutil.copy(exe, tmp / 'Shlorp.exe')
 
 
+def linux(tmp):
+    made = root / 'linux/build'
+    program = (made / 'shlorp').read_bytes()
+    if program[:4] != b'\x7fELF' or program[18] != 0x3E or name.encode() not in program:
+        raise SystemExit('linux/build/shlorp is not this version for Intel processors')
+    shutil.copy(made / 'shlorp', tmp / 'Shlorp.linux')
+    for package in 'Shlorp.deb', 'Shlorp.rpm':
+        shutil.copy(made / package, tmp / package)
+
+
 name, build = (root / 'VERSION').read_text().split()
 build = int(build)
 for f in (
     'mac/Sources/Core/Update.swift',
     'android/app/src/main/kotlin/Update.kt',
-    'win/version.h',
+    'pc/update.h',
 ):
     if public(key) not in (root / f).read_text():
         raise SystemExit(f'{f} has another key, so it would refuse this update')
 with tempfile.TemporaryDirectory() as t, ThreadPoolExecutor() as pool:
     t = Path(t)
-    for job in [pool.submit(f, t) for f in (mac, android, windows)]:
+    for job in [pool.submit(f, t) for f in (linux, mac, android, windows)]:
         job.result()
     lines = ''
     for platform, file in (
         ('mac', 'Shlorp.zip'),
         ('android', 'Shlorp.apk'),
         ('windows', 'Shlorp.exe'),
+        ('linux-x86_64', 'Shlorp.linux'),
     ):
         b = (t / file).read_bytes()
         digest = hashlib.sha256(b).hexdigest()

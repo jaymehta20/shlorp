@@ -11,10 +11,6 @@
 const char *const networkHint =
     "Stay on the same Wi-Fi. A firewall on this computer can also be in the way.";
 
-// shortcut: no updates yet, they come with the packages
-void App::checkForUpdate(bool) {}
-void App::install() {}
-
 static bool testing() {
 #ifdef DEBUG
   return getenv("SHLORP_TEST");
@@ -34,6 +30,7 @@ static Bytes computerName() {
 static void everyTenMinutes() {  // rarely: every ping wakes the phone
   after(600'000, [] {
     app->link.check();
+    app->checkForUpdate();
     everyTenMinutes();
   });
 }
@@ -53,24 +50,37 @@ void setOpensAtLogin(bool on) {
   }
   makeFolders(file.substr(0, file.rfind('/')));
   Bytes exec;
-  for (char c : itself()) {
+  for (char c : startedAs()) {
     if (strchr("\"`$\\", c)) exec += "\\\\";
     exec += c;
     if (c == '%') exec += c;
   }
-  Bytes text = "[Desktop Entry]\nType=Application\nName=Shlorp\nExec=\"" + exec + "\" --quiet\n";
+  // TryExec: nothing happens when the package is gone
+  Bytes text =
+      "[Desktop Entry]\nType=Application\nName=Shlorp\nIcon=app.shlorp\nTryExec=" + startedAs() +
+      "\nExec=\"" + exec + "\" --quiet\n";
   g_file_set_contents(file.c_str(), text.c_str(), gssize(text.size()), nullptr);
 }
 
 /// Only one runs. Starting it again opens the list, so any desktop can have a shortcut for it.
+static GApplication *one;
 static bool handOver(bool quiet) {
-  auto *one = g_application_new("app.shlorp", G_APPLICATION_DEFAULT_FLAGS);
+  one = g_application_new("app.shlorp", GApplicationFlags(0));
   g_signal_connect(one, "activate", G_CALLBACK(+[] { app->toggle(); }), nullptr);
   if (!g_application_register(one, nullptr, nullptr) || !g_application_get_is_remote(one))
     return false;
   if (!quiet) g_application_activate(one);
   g_dbus_connection_flush_sync(g_application_get_dbus_connection(one), nullptr, nullptr);
   return true;
+}
+/// So that the one that starts after us is the only one.
+static void letGo() {
+  auto *bus = one ? g_application_get_dbus_connection(one) : nullptr;
+  if (!bus) return;
+  auto *answer = g_dbus_connection_call_sync(
+      bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
+      g_variant_new("(s)", "app.shlorp"), nullptr, G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, nullptr);
+  if (answer) g_variant_unref(answer);
 }
 static void noticeWakingUp() {
   auto *bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, nullptr);
@@ -88,9 +98,12 @@ static void noticeWakingUp() {
 }
 
 int main(int count, char **words) {
-  bool quiet = false;
-  for (int i = 1; i < count; i++)
+  startNewest(words);
+  bool quiet = false, updated = false;
+  for (int i = 1; i < count; i++) {
     quiet |= !strcmp(words[i], "--quiet");
+    updated |= !strcmp(words[i], "--updated");
+  }
   signal(SIGPIPE, SIG_IGN);  // a device that hangs up shows at the next write
   sigset_t goodbyes, before;
   sigemptyset(&goodbyes);
@@ -115,6 +128,7 @@ int main(int count, char **words) {
   if (!testing() && handOver(quiet)) return 0;
 
   whenReadable(signalfd(-1, &goodbyes, SFD_CLOEXEC), quit);
+  if (isNew()) setOpensAtLogin(true);
   static App it(load(), computerName());
   app = &it;
   makeWindow();
@@ -123,16 +137,27 @@ int main(int count, char **words) {
   app->link.start();
   everyTenMinutes();
   noticeWakingUp();
+  if (!testing() || getenv("DBUS_SESSION_BUS_ADDRESS")) showIcon();
+  if (!testing() || getenv("SHLORP_UPDATES"))
+    after(testing() ? 0 : 15'000, [] { app->checkForUpdate(); });
   if (!testing() || getenv("SHLORP_KEYS")) takeShortcut();
 #ifdef DEBUG
   if (testing()) remoteControl();
 #endif
   if (app->link.circle.devices.empty())
     app->link.startPairing();
+  else if (updated)
+    app->tell("Shlorp " SHLORP_VERSION, "Up to date");
   else if (!testing() && !quiet)
     app->openUp(false);
   loop(drawIfNeeded);
+  if (!wantsRestart()) app->swap();  // who never clicks Restart gets the update the next time
   app->link.stop();
   goodbye();
   app->board.tidy({});
+  if (!wantsRestart()) return 0;
+  letGo();
+  sigprocmask(SIG_SETMASK, &before, nullptr);
+  restart();
+  return 1;
 }

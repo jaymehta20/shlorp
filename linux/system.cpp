@@ -177,6 +177,9 @@ std::shared_ptr<Blob> keep(Bytes b) {
 static Bytes devicesFile() {
   return folder() + "/devices.dat";
 }
+bool isNew() {
+  return access(devicesFile().c_str(), F_OK);
+}
 void save(const Circle &c) {
   Bytes next = devicesFile() + ".new";
   int file = open(next.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);

@@ -17,7 +17,9 @@ struct Canvas::Tools {
   void shape(Box, bool under);
 };
 Canvas::Canvas() : tools(std::make_unique<Tools>()) {}
-Canvas::~Canvas() = default;
+Canvas::~Canvas() {
+  release();
+}
 
 /// The font is inside the program, and fontconfig only takes files: these have no place on a disk.
 static void loadFonts() {
