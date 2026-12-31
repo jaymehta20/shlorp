@@ -24,9 +24,9 @@ const device = phone(anyDevice())
 const macbook = mac('MacBook')
 
 /** Puts an update on the phone itself, as if it were a website. */
-function publish(folder: string, app: Buffer) {
+function publish(folder: string, app: Buffer, text = list(newApp)) {
   device.shell(`mkdir -p ${there}/${folder}; chmod 755 ${there} ${there}/${folder}`)
-  writeFileSync(temp + '/latest.txt', list(newApp))
+  writeFileSync(temp + '/latest.txt', text)
   writeFileSync(temp + '/Shlorp.apk', app)
   for (const file of ['latest.txt', 'Shlorp.apk'])
     adb(device.serial, 'push', `${temp}/${file}`, `${there}/${folder}/${file}`)
@@ -74,13 +74,16 @@ await test(
     await setUp()
     const old = version()
     publish('broken', damaged(newApp))
+    publish('early', newApp, list(newApp, 98, '9.8'))
     publish('good', newApp)
     await device.say(`update file://${there}/broken/latest.txt ${key}`)
     await sleep(1200)
     const state = await device.say()
     ok('a changed file is refused', /update null/.test(state), state)
+    await device.say(`update file://${there}/early/latest.txt ${key}`)
+    await device.until(/update 9\.8/, 'a new version is ready')
     await device.say(`update file://${there}/good/latest.txt ${key}`)
-    await device.until(/update 9\.9/, 'the new version is ready')
+    await device.until(/update 9\.9/, 'and an even newer one takes its place')
     await sleep(400)
     await device.shot('50-update')
 

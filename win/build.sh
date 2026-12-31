@@ -15,6 +15,7 @@ flags=(
 link=(
   -static -municode -mwindows
   -Wl,--gc-sections,--dynamicbase,--nxcompat,--high-entropy-va
+  -Wl,-u,_load_config_used  # in main.cpp. Nothing calls it, so it would go
 )
 libs=(
   d2d1 dwrite ole32 oleaut32 windowscodecs shlwapi bcrypt crypt32 dnsapi winhttp ws2_32

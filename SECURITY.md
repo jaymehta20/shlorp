@@ -18,6 +18,9 @@ How that works is in [`PROTOCOL.md`](PROTOCOL.md).
 
 ## What it does not
 
+- Protect you from a device you connected yourself. It gets your copies, and can bring in others, because
+  you only connect a new device to one of yours. All of them are in the list, so remove what you do not know.
+- Ask before another app on your phone shares a text through Shlorp. That is what the share sheet does.
 - Protect you from a program that already runs as you. It can read your clipboard anyway, and the keys
   and the history of Shlorp too.
 - Know a password that nothing marks as one. It looks like any other word.

@@ -161,9 +161,9 @@ export function updates(
 ) {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const key = publicKey.export({ type: 'spki', format: 'der' }).subarray(-65).toString('hex')
-  const list = (file: Buffer, build = 99) => {
+  const list = (file: Buffer, build = 99, version = '9.9') => {
     const url = 'https://example.com/Shlorp.' + extension
-    const text = `${platform} ${build} 9.9 ${file.length} ${sha256(file)} ${url}\n`
+    const text = `${platform} ${build} ${version} ${file.length} ${sha256(file)} ${url}\n`
     const signature = sign('sha256', Buffer.from(text), {
       key: privateKey,
       dsaEncoding: 'ieee-p1363',

@@ -78,6 +78,20 @@ export async function guesses(port: string) {
   return Infinity
 }
 
+/** Asks to pair and waits. What it returns goes on, and says whether the app still wants it. */
+export async function slowStranger(port: string) {
+  const socket = connect(Number(port), '127.0.0.1')
+  socket.on('error', () => {})
+  say(socket, Buffer.of(0x11), randomBytes(16))
+  const commit = await answer(socket)
+  if (commit?.length !== 32) throw 'it did not even start'
+  return async () => {
+    if (socket.destroyed) return false
+    say(socket, createECDH('prime256v1').generateKeys(), randomBytes(16))
+    return (await answer(socket)) !== undefined
+  }
+}
+
 /** Holds many connections open and says nothing. */
 export function idlers(port: string) {
   const all = Array.from({ length: 40 }, () => connect(Number(port), '127.0.0.1'))

@@ -33,6 +33,8 @@ import javax.crypto.spec.SecretKeySpec
 /** Others may only send tiny messages until they have proved who they are. */
 const val MAX_HANDSHAKE = 512
 const val MAX_ROSTER = 64 shl 10
+/** Nobody removes that many devices. One that says so must not make the roster too big to send. */
+const val MAX_REMOVED = 1000
 const val MAX_CLIP = 64 shl 20
 const val MAX_FRAME = MAX_CLIP + 1024
 

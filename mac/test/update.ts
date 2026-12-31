@@ -36,7 +36,8 @@ mkdirSync(data)
 mkdirSync(place)
 run('ditto', macApp, installed)
 
-const newApp = makeNewApp()
+const newApp = makeNewApp('9.9', '99')
+const almostNew = makeNewApp('9.8', '98')
 const { key, list } = updates('mac', 'zip')
 const site = serveUpdate(list(newApp), damaged(newApp))
 const app = mac(
@@ -54,12 +55,12 @@ const app = mac(
   installed,
 )
 
-function makeNewApp() {
+function makeNewApp(version: string, build: string) {
   const copy = temp + '/new/Shlorp.app'
   const plist = copy + '/Contents/Info.plist'
   run('ditto', macApp, copy)
-  run('plutil', '-replace', 'CFBundleVersion', '-string', '99', plist)
-  run('plutil', '-replace', 'CFBundleShortVersionString', '-string', '9.9', plist)
+  run('plutil', '-replace', 'CFBundleVersion', '-string', build, plist)
+  run('plutil', '-replace', 'CFBundleShortVersionString', '-string', version, plist)
   run('codesign', '--force', '-s', '-', copy)
   run('ditto', '-c', '-k', '--keepParent', copy, temp + '/Shlorp.zip')
   return readFileSync(temp + '/Shlorp.zip')
@@ -104,11 +105,16 @@ await test(
     site.served.list = 'nonsense'
     await app.quit()
 
-    site.served.list = list(newApp)
+    site.served.file = almostNew
+    site.served.list = list(almostNew, 98, '9.8')
     run('mkfifo', temp + '/in')
     writeFileSync(temp + '/out', '')
     app.start()
-    await app.until(/update 9\.9/, 'the new version is ready')
+    await app.until(/update 9\.8/, 'a new version is ready')
+    site.served.file = newApp
+    site.served.list = list(newApp)
+    app.tell('updates')
+    await app.until(/update 9\.9/, 'and an even newer one takes its place')
     await app.say('close')
     await app.say('open')
     await sleep(500)

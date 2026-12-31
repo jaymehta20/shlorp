@@ -93,7 +93,13 @@ void Board::gotFiles(const Bytes &list) {
   }
   g_strfreev(uri);
   if (!good || all.empty()) return;
-  auto nameOf = [](const Bytes &path) { return path.substr(path.rfind('/') + 1); };
+  auto nameOf = [](const Bytes &path) {
+    char *text =
+        g_utf8_make_valid(path.c_str() + path.rfind('/') + 1, -1);  // Linux takes any bytes
+    Bytes name = text;
+    g_free(text);
+    return name;
+  };
   if (all.size() > 1)
     for (auto &path : all)
       size += nameOf(path).size() + 5;

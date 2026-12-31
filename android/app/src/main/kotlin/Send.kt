@@ -3,6 +3,7 @@ package app.shlorp
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Parcelable
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -55,10 +56,10 @@ open class Send : ComponentActivity() {
         @Suppress("DEPRECATION")
         val uris =
             (if (intent.action == Intent.ACTION_SEND_MULTIPLE)
-                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
-                else listOf(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)))
+                    intent.getParcelableArrayListExtra<Parcelable>(Intent.EXTRA_STREAM)
+                else listOf(intent.getParcelableExtra<Parcelable>(Intent.EXTRA_STREAM)))
                 .orEmpty()
-                .filterNotNull()
+                .filterIsInstance<Uri>()
                 .filter { it.scheme == "content" }
         when {
             saved != null -> finish()

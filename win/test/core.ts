@@ -15,7 +15,7 @@ import {
   start,
   test,
 } from '../../test/kit'
-import { guesses, idlers, network } from '../../test/network'
+import { guesses, idlers, network, slowStranger } from '../../test/network'
 import { bring, linuxApp, removeScreens, thisMac } from '../../linux/test/box'
 import { buildPeer } from './peer'
 
@@ -47,12 +47,17 @@ async function meet(x: App, y: App, kind: number) {
   const { id, port } = await y.about()
   await x.say(`meet ${id} ${host} ${port} ${kind} ${y.name}`)
 }
-async function pair(x: App, y: App) {
+async function pair(x: App, y: App, stranger?: () => Promise<boolean>) {
   await x.until(new RegExp(`found \\[[^\\]]*"${y.name}"`), `${x.name} finds ${y.name}`)
   await x.say('tap ' + y.name)
   const codeIn = /(?:code\("|pairing 3 )(\d{6})/
   const state = await x.until(codeIn, 'a code on ' + x.name)
-  ok('the same code on ' + y.name, (await y.say()).includes(state.match(codeIn)![1]))
+  const code = state.match(codeIn)![1]
+  ok('the same code on ' + y.name, (await y.say()).includes(code))
+  if (stranger) {
+    ok('a slow stranger is too late', !(await stranger()))
+    ok('and the code stays', (await x.say()).includes(code))
+  }
   await y.say('yes')
   await x.say('yes')
 }
@@ -89,7 +94,7 @@ async function threeDevices() {
   await meet(studio, macbook, aMac) // in a machine of its own, the address that the PC saw is wrong
   await studio.say('pair')
   await pc.say('pair')
-  await pair(pc, studio)
+  await pair(pc, studio, await slowStranger((await pc.about()).port))
   await studio.until(/devices \[(?=[^\]]*"PC")(?=[^\]]*"Mac")/, 'Studio is connected to both')
   await macbook.until(/devices \[(?=[^\]]*"PC")(?=[^\]]*"Studio")/, 'and the Mac knows Studio')
   await studio.say('copyimage ' + photo)

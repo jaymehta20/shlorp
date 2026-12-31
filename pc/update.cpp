@@ -13,17 +13,17 @@ static Bytes updateFrom(const char *name, const char *real) {
 }
 /// Called often, looks at most once an hour. Without a connection it tries again the next time.
 void App::checkForUpdate(bool asked) {
-  if (update) return;
   askedForUpdate |= asked;
   if (checking || (!asked && checkedAt && steadyMs() - checkedAt < 3600 * 1000)) return;
   checking = true;
-  background([this]() -> Do {
+  // also while one waits, so a restart never gives you yesterday's
+  background([this, than = update ? update->build : SHLORP_BUILD]() -> Do {
     std::optional<Update> u;
     Bytes file, from = updateFrom("SHLORP_UPDATES", SHLORP_UPDATES);
     auto list = download(from, 64 << 10);
     bool online = list.has_value(), failed = !online;
     if (list)
-      if ((u = newer(*list, unhex(updateFrom("SHLORP_KEY", SHLORP_KEY)), platform, SHLORP_BUILD))) {
+      if ((u = newer(*list, unhex(updateFrom("SHLORP_KEY", SHLORP_KEY)), platform, than))) {
         if (from != SHLORP_UPDATES)
           u->url = from.substr(0, from.rfind('/')) + u->url.substr(u->url.rfind('/'));
         auto b = download(u->url, 64 << 20);
@@ -37,10 +37,11 @@ void App::checkForUpdate(bool asked) {
       checking = false;
       if (online) checkedAt = steadyMs();
       if (u) {
+        bool news = !update;
         update = u;
         updateFile = file;
         if (open) return refreshFace();  // the list has a row for it
-        tell("Shlorp " + u->version + " is ready", "Click to update");
+        if (news) tell("Shlorp " + u->version + " is ready", "Click to update");
       } else if (wanted && failed)
         tell("Could not look for updates", "Is this computer online?");
       else if (wanted)

@@ -44,6 +44,8 @@ These are throwaway keys. Both sides send HELLO (which carries the identity key)
 Each side sends CONFIRM after its user confirms. A side that has both CONFIRMs sends ROSTER, and remembers the other
 when it has the other's ROSTER. If that says one of the two was removed earlier, nothing is remembered, and the removed
 one starts clean and can pair again; both do if both were removed. Then a session starts. If two devices call each other at once, the call from the lower id counts.
+Only one attempt at a time gets as far as the code. Choosing a device ends the one of somebody who asked meanwhile,
+and an attempt that was overtaken stops after HELLO.
 
 ## Session
 
@@ -81,9 +83,12 @@ and other clips go past it. A file without bytes or without a name is refused. T
 can be empty but not all, and its 64 MB count the names too. Two with the same name, whatever the capitals: the later
 one gets a number. The receiver never trusts the name: letters that turn the
 writing direction go, control characters and `/\:*?"<>|` become `_`, spaces in front and dots and spaces at the end go,
-an empty one becomes `File`, and it is cut to 180 bytes, keeping an extension of up to 20.
+an empty one becomes `File`, and it is cut to 180 bytes, keeping an extension of up to 20. Without one, dots and spaces
+at the new end go too.
 A new session from the same device replaces the old one, but only after its HELLO has been checked.
 
 Both sides send ROSTER when a session starts and whenever theirs changes. Unknown members are added, a known id never
-changes its key, and removed wins for good: a removed id never comes back. A device that reads that it was removed itself
+changes its key, and removed wins for good: a removed id never comes back. A device that was just removed still has its
+connection for a moment, to hear so, and nothing it says counts any more. A ROSTER over 64 KB is refused, and after 1000
+removed ids only those of devices one knows are added. A damaged ROSTER changes nothing. A device that reads that it was removed itself
 forgets everyone and takes a new id and key.

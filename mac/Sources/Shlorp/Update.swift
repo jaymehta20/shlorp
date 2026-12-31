@@ -10,7 +10,7 @@ import Core
     }
     /// What came of a look, and if someone had asked for it.
     var found: (Answer, _ asked: Bool) -> Void = { _, _ in }
-    private(set) var waiting: URL?
+    private(set) var waiting: (app: URL, build: Int)?
     private var checked: ContinuousClock.Instant?, busy = false, asked = false
     private let build =
         Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? .max
@@ -27,7 +27,6 @@ import Core
 
     /// Called often, looks at most once an hour. Without a connection it tries again the next time.
     func check(asked: Bool = false) {
-        guard waiting == nil else { return }
         self.asked = self.asked || asked
         guard !busy, asked || checked.map({ $0.duration(to: .now) > .seconds(3600) }) ?? true
         else { return }
@@ -41,9 +40,11 @@ import Core
     }
 
     private func look() async -> Answer {
-        guard let list = await get(from) else { return .failed }
+        guard let list = await get(from, most: 64 << 10) else { return .failed }
         checked = .now
-        guard let new = Update.newer(in: list, for: "mac", than: build, key: key) else {
+        // also while one waits, so a restart never gives you yesterday's
+        let than = max(build, waiting?.build ?? 0)
+        guard let new = Update.newer(in: list, for: "mac", than: than, key: key) else {
             return .newest
         }
         var url = new.url
@@ -52,26 +53,38 @@ import Core
                 url = from.deletingLastPathComponent().appending(path: url.lastPathComponent)
             }
         #endif
-        guard let zip = await get(url), new.matches(zip) else { return .failed }
+        guard let zip = await get(url, most: new.size), new.matches(zip) else { return .failed }
         let build = new.build
-        waiting = await Task.detached(priority: .utility) { try? unpack(zip, build: build) }.value
-        return waiting == nil ? .failed : .ready(new.version)
+        guard
+            let app = await Task.detached(
+                priority: .utility, operation: { try? unpack(zip, build: build) }
+            ).value
+        else { return .failed }
+        if let old = waiting?.app { forget(old) }
+        waiting = (app, build)
+        return .ready(new.version)
+    }
+    /// The folder it was unpacked in.
+    private func forget(_ app: URL) {
+        try? FileManager.default.removeItem(at: app.deletingLastPathComponent())
     }
 
-    private func get(_ url: URL) async -> Data? {
+    private func get(_ url: URL, most: Int) async -> Data? {
         let session = URLSession(configuration: .ephemeral)  // no cookies, no cache
         defer { session.finishTasksAndInvalidate() }
-        guard let (data, answer) = try? await session.data(from: url),
-            (answer as? HTTPURLResponse)?.statusCode == 200
+        guard let (file, answer) = try? await session.download(from: url) else { return nil }
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard (answer as? HTTPURLResponse)?.statusCode == 200,
+            let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= most
         else { return nil }
-        return data
+        return try? Data(contentsOf: file)
     }
 
     /// Two renames, so a crash or a full disk never leaves half an app.
     func swap() -> Bool {
-        guard let new = waiting else { return false }
+        guard let new = waiting?.app else { return false }
         waiting = nil
-        defer { try? FileManager.default.removeItem(at: new.deletingLastPathComponent()) }
+        defer { forget(new) }
         do {
             _ = try FileManager.default.replaceItemAt(Bundle.main.bundleURL, withItemAt: new)
             return true

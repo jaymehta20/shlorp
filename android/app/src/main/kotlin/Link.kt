@@ -501,19 +501,22 @@ class Link(
                 val (kind, body, clip) =
                     withContext(IO) {
                         s.channel.open(wire.read()).let {
-                            if (it.kind == Kind.CLIP)
-                                Triple(
-                                    it.kind,
-                                    it.copyOfRange(1, 17),
-                                    Clip.fromMessage(it, folder, hi.name, wire.began),
-                                )
-                            else Triple(it.kind, it.body, null)
+                            if (it.kind != Kind.CLIP) return@let Triple(it.kind, it.body, null)
+                            val id = it.copyOfRange(1, 17)
+                            // nothing may write over the file of one that we have
+                            val known = folder.list().orEmpty().any { f -> f.startsWith(id.hex()) }
+                            val clip =
+                                if (known) null
+                                else Clip.fromMessage(it, folder, hi.name, wire.began)
+                            Triple(it.kind, id, clip)
                         }
                     }
                 if (d.session !== s) return
+                // removed a moment ago: it only still hears so, and cannot bring somebody new
+                if (d !in devices) continue
                 when (kind) {
                     Kind.CLIP -> {
-                        if (clip!!.id !in seen) {
+                        if (clip != null && clip.id !in seen) {
                             seen += clip.id
                             if (seen.size > 200) seen.removeFirst()
                             // computers send by themselves, people with a phone mean it
@@ -774,6 +777,8 @@ class Link(
 
     fun pair(f: Found) {
         if (pairing != Pairing.Looking) return
+        pairWire?.close() // somebody who asked us, and has no number yet
+        pairWire = null
         pairing = Pairing.Asking(f.name)
         asking =
             f.id to
@@ -874,7 +879,6 @@ class Link(
         transcript: ByteArray,
         called: Boolean,
     ) {
-        pairWire = wire
         try {
             val s =
                 Session(
@@ -891,6 +895,10 @@ class Link(
                         Hello(it.body)
                     }
                 }
+            // a slow stranger must not change the number while you look at another one
+            if (pairing == Pairing.Off || pairWire !== if (called) wire else null)
+                throw BadMessage()
+            pairWire = wire
             wire.greeted = true
             wire.limit = MAX_ROSTER // many devices do not fit in a tiny message
             wire.patience = 120_000 // now people are reading numbers

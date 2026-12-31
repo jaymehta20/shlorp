@@ -29,13 +29,14 @@ static void report() {
   if (tell) tell(std::move(all));
 }
 
+/// By number, because Windows may answer one question twice, on any thread.
 struct Asked {
   Wide name;
   uintptr_t round;
 };
+static std::map<uintptr_t, Asked> asked;
 static void WINAPI resolved(DWORD status, void *ctx, DNS_SERVICE_INSTANCE *i) {
-  std::unique_ptr<Asked> a((Asked *)ctx);
-  if (status || !i) return;
+  if (status || !i) return post([ticket = uintptr_t(ctx)] { asked.erase(ticket); });
   Found f{};
   bool v2 = false;
   for (DWORD k = 0; k < i->dwPropertyCount; k++) {
@@ -51,15 +52,16 @@ static void WINAPI resolved(DWORD status, void *ctx, DNS_SERVICE_INSTANCE *i) {
     f.host = s;
   }
   f.port = i->wPort;
-  Wide n = a->name;
-  f.name = tidy(narrow(n.substr(0, n.size() - std::min(n.size(), service().size() + 1)).c_str()));
   DnsServiceFreeInstance(i);
   if (v2 && f.id.size() == 16 && f.kind >= mac && f.kind <= phone && !f.host.empty() && f.port)
-    post([f, n, r = a->round] {
-      if (r == round_) {
-        seen[n] = f;
-        report();
-      }
+    post([f, ticket = uintptr_t(ctx)]() mutable {
+      auto a = asked.extract(ticket);
+      if (!a || a.mapped().round != round_) return;
+      Wide n = a.mapped().name;
+      f.name =
+          tidy(narrow(n.substr(0, n.size() - std::min(n.size(), service().size() + 1)).c_str()));
+      seen[n] = f;
+      report();
     });
 }
 static void WINAPI browsed(DWORD status, void *ctx, DNS_RECORD *list) {
@@ -76,14 +78,15 @@ static void WINAPI browsed(DWORD status, void *ctx, DNS_RECORD *list) {
         if (seen.erase(name)) report();
         continue;
       }
-      auto *a = new Asked{name, r};
+      static uintptr_t ticket = 0;
+      auto &a = asked[++ticket] = {name, r};
       DNS_SERVICE_RESOLVE_REQUEST q{};
       static DNS_SERVICE_CANCEL c;
       q.Version = DNS_QUERY_REQUEST_VERSION1;
-      q.QueryName = a->name.data();
+      q.QueryName = a.name.data();
       q.pResolveCompletionCallback = resolved;
-      q.pQueryContext = a;
-      if (DnsServiceResolve(&q, &c) != DNS_REQUEST_PENDING) delete a;
+      q.pQueryContext = (void *)ticket;
+      if (DnsServiceResolve(&q, &c) != DNS_REQUEST_PENDING) asked.erase(ticket);
     }
   });
 }

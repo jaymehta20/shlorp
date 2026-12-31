@@ -159,7 +159,8 @@ extension [Clip.File] {
         }
         var names: Set<String> = []
         while !rest.isEmpty {
-            guard let raw = String(data: try take(try take(1).number), encoding: .utf8),
+            guard count < maxFiles,
+                let raw = String(data: try take(try take(1).number), encoding: .utf8),
                 !raw.isEmpty
             else { throw WireError.badMessage }
             let name = raw.asFileName
@@ -172,7 +173,7 @@ extension [Clip.File] {
             }
             append(Clip.File(name: own, data: try take(try take(4).number)))
         }
-        guard (2...maxFiles).contains(count), contains(where: { !$0.data.isEmpty }) else {
+        guard count > 1, contains(where: { !$0.data.isEmpty }) else {
             throw WireError.badMessage
         }
     }
@@ -192,13 +193,17 @@ extension String {
             default: name.unicodeScalars.append(u)
             }
         }
+        func trim(_ s: inout String) {
+            while let last = s.last, last == "." || last == " " { s.removeLast() }
+        }
         name = name.trimmingCharacters(in: .whitespaces)
-        while let last = name.last, last == "." || last == " " { name.removeLast() }
+        trim(&name)
         let dot = name.lastIndex(of: ".") ?? name.endIndex
         let kind = name[dot...].utf8.count <= 20 ? name[dot...] : ""
-        var stem = name.dropLast(kind.count)
+        var stem = String(name.dropLast(kind.count))
         while stem.utf8.count + kind.utf8.count > 180 { stem.removeLast() }
-        return name.isEmpty ? "File" : String(stem + kind)
+        if kind.isEmpty { trim(&stem) }  // Windows drops them, and it would be another name
+        return stem.isEmpty && kind.isEmpty ? "File" : stem + kind
     }
 }
 

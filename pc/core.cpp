@@ -40,6 +40,8 @@ static void closeSock(Sock s) {
 }
 #endif
 constexpr size_t maxHandshake = 512, maxRoster = 64 << 10, maxFrame = maxClip + 1024;
+/// Nobody removes that many devices. One that says so must not make the roster too big to send.
+constexpr size_t maxRemoved = 1000;
 enum Msg : uint8_t { Hello = 1, ClipMsg, Ack, Confirm, Ping, Pong, Roster };
 
 // ---- small things
@@ -149,11 +151,13 @@ Bytes fileName(const Bytes &s) {
   if (kind.size() > 20) kind.clear();
   Bytes stem = name.substr(0, name.size() - kind.size());
   while (stem.size() + kind.size() > 180) {
-    while ((uint8_t(stem.back()) & 0xC0) == 0x80)
+    while (stem.size() > 1 && (uint8_t(stem.back()) & 0xC0) == 0x80)
       stem.pop_back();
     stem.pop_back();
   }
-  return stem + kind;
+  // Windows drops these at the end, and it would be another name
+  if (kind.empty()) stem.erase(stem.find_last_not_of(". ") + 1);
+  return stem.empty() && kind.empty() ? "File" : stem + kind;
 }
 
 Bytes hkdf(const Bytes &secret, const Bytes &salt, const Bytes &info, size_t count) {
@@ -296,7 +300,8 @@ Clip Clip::several(Bytes packed, Bytes from, Bytes id, int64_t date) {
   while (!r.done()) {
     Bytes raw = r.take(r.byte());
     size_t size = num(r.take(4));
-    if (raw.empty() || !isText(raw) || packed.size() - r.at < size) throw Bad("files");
+    if (raw.empty() || !isText(raw) || packed.size() - r.at < size || c.parts.size() == maxFiles)
+      throw Bad("files");
     Bytes name = fileName(raw), own = name;
     size_t dot = std::min(name.size(), name.rfind('.'));
     auto small = [](Bytes s) {
@@ -310,7 +315,7 @@ Clip Clip::several(Bytes packed, Bytes from, Bytes id, int64_t date) {
     r.at += size;
     some |= size > 0;
   }
-  if (!some || c.parts.size() < 2 || c.parts.size() > maxFiles) throw Bad("files");
+  if (!some || c.parts.size() < 2) throw Bad("files");
   c.id = id.empty() ? randomBytes(16) : std::move(id);
   c.from = std::move(from);
   c.date = date ? date : wallMs();
@@ -422,6 +427,7 @@ Bytes Circle::roster() const {
 /// What another device knows. Unknown ones are added, a known id never changes its key, removed
 /// wins for good.
 Circle::News Circle::merge(const Bytes &roster) {
+  if (roster.size() > maxRoster) throw Bad("roster");
   Reader r{roster};
   News n;
   while (!r.done()) {
@@ -431,13 +437,13 @@ Circle::News Circle::merge(const Bytes &roster) {
         n.me = true;
         continue;
       }
-      removed.insert(gone);
+      if (find(gone) || removed.size() < maxRemoved) removed.insert(gone);
       if (std::erase_if(devices, [&](auto &d) { return d.id == gone; })) n.gone.push_back(gone);
       std::erase_if(n.fresh, [&](auto &d) { return d.id == gone; });
     } else {
       Device d = entry(r);
       if (d.kind < mac || d.kind > phone || d.id == id || removed.count(d.id) || find(d.id) ||
-          devices.size() >= 32)
+          devices.size() >= 32 || removed.size() >= maxRemoved)
         continue;
       devices.push_back(d);
       n.fresh.push_back(d);
@@ -785,6 +791,8 @@ void Link::stopPairing() {
 void Link::pair(const Bytes &id) {
   auto f = nearby.find(id);
   if (pairing != looking || f == nearby.end()) return;
+  // somebody who asked us, and has no number yet
+  if (auto p = std::exchange(pairingPipe, nullptr)) p->close();
   askingId = id;
   askingName = f->second.name;
   set(asking);
@@ -814,14 +822,15 @@ void Link::ask(Found f, int turn) {
   auto key = std::make_shared<Key>(newKey());
   Bytes mine = key->pub + randomBytes(16);
   p->write('\x11' + circle.id);
-  p->got = [this, w, key, mine, f, refused](const Bytes &commit) {
+  p->got = [this, w, key, mine, f, refused, turn](const Bytes &commit) {
     auto p = w.lock();
     if (commit.size() != 32) {
       *refused = true;
       return p->close();
     }
     p->write(mine);
-    p->got = [this, w, key, mine, f, commit](const Bytes &theirs) {
+    p->got = [this, w, key, mine, f, commit, turn](const Bytes &theirs) {
+      if (turn != askTurn) throw Bad("late");
       if (theirs.size() != 97 || theirs.substr(0, 16) != f.id ||
           sha256(theirs.substr(16)) != commit)
         throw Bad("commitment");
@@ -865,9 +874,11 @@ void Link::compare(P p, Bytes id, Bytes shared, Bytes transcript, bool called) {
   auto s = std::make_shared<Session>(p, shared, hkdf(shared, transcript, "shlorp2 pair"),
                                      transcript, called);
   s->post(Hello, hello());
-  p->got = [this, s, id, shared, transcript](const Bytes &b) {
+  p->got = [this, s, id, shared, transcript, turn = askTurn](const Bytes &b) {
     auto [k, body] = s->open(b);
     if (k != Hello) throw Bad("hello");
+    // a slow stranger must not change the number while you look at another one
+    if (turn != askTurn) throw Bad("late");
     Hi hi(body);
     auto p = s->pipe;
     pairingPipe = p;
@@ -962,7 +973,9 @@ void Link::rosterChanged() {
   changed();
 }
 void Link::heard(const Bytes &roster) {
-  auto n = circle.merge(roster);
+  Circle now = circle;
+  auto n = now.merge(roster);
+  circle = now;
   if (n.me) {  // removed by another device: start clean, as somebody new
     for (auto &d : std::vector(circle.devices))
       drop(d.id);
@@ -1107,6 +1120,8 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
       auto [k, body] = s->open(b);
       if (auto i = sessions.find(id); i == sessions.end() || i->second != s)
         return s->pipe->close();
+      // removed a moment ago: it only still hears so, and cannot bring somebody new
+      if (!circle.find(id)) return;
       switch (k) {
         case ClipMsg: {
           Clip c = Clip::parse(body, from, s->pipe->began);

@@ -289,7 +289,13 @@ private constructor(
                     val raw = ByteArray(all.readUnsignedByte()).also(all::readFully)
                     val size = all.readInt()
                     val at = all.filePointer
-                    if (raw.isEmpty() || size < 0 || at + size > all.length()) throw BadMessage()
+                    if (
+                        raw.isEmpty() ||
+                            size < 0 ||
+                            at + size > all.length() ||
+                            parts.size == MAX_FILES
+                    )
+                        throw BadMessage()
                     val name = raw.decodeToString().asFileName()
                     val stem = name.substringBeforeLast('.')
                     var own = name
@@ -299,7 +305,7 @@ private constructor(
                     parts += Part(own, at, size)
                     all.seek(at + size)
                 }
-                if (parts.size !in 2..MAX_FILES || parts.all { it.size == 0 }) throw BadMessage()
+                if (parts.size < 2 || parts.all { it.size == 0 }) throw BadMessage()
                 parts
             }
 
@@ -371,5 +377,7 @@ fun String.asFileName(): String {
     }
     while ((stem + kind).toByteArray().size > 180) stem =
         stem.dropLast(if (stem.last().isLowSurrogate()) 2 else 1)
-    return stem + kind
+    // Windows drops these at the end, and it would be another name
+    if (kind.isEmpty()) stem = stem.trimEnd(' ', '.')
+    return (stem + kind).ifEmpty { "File" }
 }

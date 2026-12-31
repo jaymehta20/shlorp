@@ -42,7 +42,9 @@ def mac(tmp):
     run(
         'uvx',
         '-q',
-        'dmgbuild',
+        '--exclude-newer',
+        '2026-12-01',  # also for what it needs itself
+        'dmgbuild@2.0.0',
         '-s',
         here / 'dmg.py',
         '-D',

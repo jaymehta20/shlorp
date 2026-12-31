@@ -74,17 +74,18 @@ static int selfTest() {
             look("14 Hill Road") == Look::text && look("") == Look::text,
         "code");
   // the same names as in CoreTests.swift and WireTest.kt
-  for (auto [name, safe] :
-       std::vector<std::pair<Bytes, Bytes>>{{"Tax 2026.pdf", "Tax 2026.pdf"},
-                                            {".env", ".env"},
-                                            {"..", "File"},
-                                            {"", "File"},
-                                            {"../a/b.txt", ".._a_b.txt"},
-                                            {"a:b?.pdf ", "a_b_.pdf"},
-                                            {"a. . ", "a"},
-                                            {"a‮gpj.exe", "agpj.exe"},
-                                            {"नमस्ते 👋.md", "नमस्ते 👋.md"},
-                                            {Bytes(300, 'x') + ".pdf", Bytes(176, 'x') + ".pdf"}})
+  for (auto [name, safe] : std::vector<std::pair<Bytes, Bytes>>{
+           {"Tax 2026.pdf", "Tax 2026.pdf"},
+           {".env", ".env"},
+           {"..", "File"},
+           {"", "File"},
+           {"../a/b.txt", ".._a_b.txt"},
+           {"a:b?.pdf ", "a_b_.pdf"},
+           {"a. . ", "a"},
+           {"a‮gpj.exe", "agpj.exe"},
+           {"नमस्ते 👋.md", "नमस्ते 👋.md"},
+           {Bytes(300, 'x') + ".pdf", Bytes(176, 'x') + ".pdf"},
+           {Bytes(175, 'x') + ".exe and twenty letters", Bytes(175, 'x') + ".exe"}})
     check(fileName(name) == safe, name.c_str());
   Clip pdf = Clip::parse(Clip(false, "%PDF", "", "", 0, "a/b.pdf").wire(), "Mac");
   check(pdf.look == Look::file && pdf.title == "a_b.pdf" && pdf.text() == "%PDF", "a file");
@@ -121,6 +122,16 @@ static int selfTest() {
   try {
     other.merge("\1short");
     check(false, "short roster");
+  } catch (Bad &) {}
+  check(fileName(Bytes(300, '\x80')) == "File", "a name that is not text");
+  Bytes gone;
+  for (int i = 0; i < 3000; i++)
+    gone += '\0' + randomBytes(16);
+  other.merge(gone + '\0' + me.devices[0].id);
+  check(other.devices.empty() && other.roster().size() < 32 << 10, "the roster stays small");
+  try {
+    other.merge(gone + gone);
+    check(false, "a huge roster");
   } catch (Bad &) {}
   for (Bytes bad : {Bytes(16, 1) + Bytes(4, 0) + "\1\xff\xfe", Bytes(16, 1) + Bytes(4, 0) + "\5hi",
                     Bytes("x"), Bytes(20, 1) + Bytes("\3\0a", 3), Bytes(20, 1) + "\3\3a.b"})

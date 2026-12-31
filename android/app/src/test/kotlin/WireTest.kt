@@ -257,6 +257,7 @@ class WireTest {
                 "a\u202Egpj.exe" to "agpj.exe",
                 "नमस्ते 👋.md" to "नमस्ते 👋.md",
                 "x".repeat(300) + ".pdf" to "x".repeat(176) + ".pdf",
+                "x".repeat(175) + ".exe and twenty letters" to "x".repeat(175) + ".exe",
             )) assertEquals(safe, name.asFileName())
     }
 
@@ -315,6 +316,14 @@ class WireTest {
         b.merge(Circle().apply { devices += c.asDevice("Studio") }.roster())
         assertTrue("removed wins for good", b.devices.isEmpty())
         assertTrue(c.merge(a.roster()).me)
-        assertThrows(BadMessage::class.java) { b.merge(byteArrayOf(1, 2, 3)) }
+        val fresh = Circle().apply { devices += a.asDevice("Pixel") }.roster()
+        assertThrows(BadMessage::class.java) { b.merge(fresh + byteArrayOf(1, 2, 3)) }
+        assertTrue("nothing of a damaged one counts", b.devices.isEmpty())
+        b.merge(fresh)
+        var many = byteArrayOf()
+        repeat(3000) { many += byteArrayOf(0) + randomBytes(16) }
+        assertEquals("Pixel", b.merge(many + 0 + a.id).gone.single().name)
+        assertTrue("the roster stays small", b.roster().size < MAX_ROSTER / 2)
+        assertThrows(BadMessage::class.java) { b.merge(many + many) }
     }
 }

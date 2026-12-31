@@ -164,6 +164,8 @@ carries things through it.
 - Plain Win32, and Direct2D in a layered window. No GPU, which would cost 40 MB, and no packages.
 - `shape` is where the window is and the icon next to the clock, `voice` Narrator, `install` moving in
   and updating, `board` the clipboard, `net` Bonjour and downloads.
+- `_load_config_used` in `main.cpp` tells Windows to take libraries only from its own folder, not from
+  the Downloads folder the exe may be in. `build.sh` names it, or the linker throws half of it away.
 - One exe that installs itself: opened from Downloads it moves to `%LOCALAPPDATA%\Programs\Shlorp`,
   adds itself to the Start menu and to login, and can be removed in Settings.
 - The shortcut is Win Alt V, or Ctrl Alt V when that is taken.
@@ -203,6 +205,9 @@ carries things through it.
 - `src/theme.js` makes the page dark when the system is, and the button in the header turns it around.
   `vite.config.ts` puts it in the head of every page, so nothing flashes.
 - The page has a notch of its own that reacts when you copy something, and the list on it works.
+- `android-mac.html` and the three like it are for people who search for exactly that. Each is written by
+  hand and says something of its own, because search engines ignore pages that only swap a name. A new
+  page goes in `vite.config.ts` and `public/sitemap.xml`, and `check.mjs` looks at all of them.
 - `new.html` is What's new, written by hand: a version gets a few lines when people would notice it.
 - `art/land.py` draws the landscapes. `release/window.py` uses the same one for the window of the
   disk image, which has to look right with and without the bars at the bottom of Finder.
@@ -217,9 +222,9 @@ carries things through it.
   signs the others, and puts them all into `site/public`). When both are good it makes a release on
   GitHub and runs `site/publish.sh`. The two scripts also work by hand on a Mac with the keys and the
   Linux files, but `release.py` does not test anything.
-- A change in `site/` goes online by itself when it is pushed (`site.yml`), with the downloads that are
-  already there. Vercel does not build anything: the apps are not in the repository, so a page it built
-  would have no downloads. `vercel.json` at the top switches that off.
+- A change in `site/` goes online by itself when it is pushed (`site.yml`), with the downloads of the
+  newest release on GitHub. Vercel does not build anything: the apps are not in the repository, so a
+  page it built would have no downloads. `vercel.json` at the top switches that off.
 - Everything from others that a build runs has an exact version, because the build has the keys.
   Dependabot asks once a month to raise them.
 - GitHub needs six secrets: `SHLORP_KEYS` (`tar cz -C ~/.shlorp-release . | base64`),
@@ -234,9 +239,9 @@ carries things through it.
 - `latest.txt` has a signature and a line for each platform. An app takes only what this key has
   signed, only something newer, and only a file that is the same byte for byte.
 - Mac, Windows and Linux look 15 s after starting and every hour, fetch quietly, and say once that it is
-  ready. Who never clicks Restart gets the update when the app quits. Android looks when you open
-  the app, at most once an hour. "Check for updates" in the menu, or under your devices on a phone,
-  looks at once.
+  ready. They go on looking while one waits, so a restart gives the newest. Who never clicks Restart
+  gets the update when the app quits. Android looks when you open the app, at most once an hour.
+  "Check for updates" in the menu, or under your devices on a phone, looks at once.
 - The certificates are our own. The Mac keeps its clipboard permission across updates that way, but
   macOS and Windows say once that they do not know the maker. The website explains what to click.
 - **Google Play** gets its own build, `bundlePlay`: Play updates the app itself and forbids an app to

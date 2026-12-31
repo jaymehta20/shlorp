@@ -4,6 +4,10 @@
 #include <shellapi.h>
 
 HWND window;
+/// Its libraries only come from Windows itself. The first time it runs from Downloads, where a
+/// website can put a file next to it.
+extern "C" const IMAGE_LOAD_CONFIG_DIRECTORY64 _load_config_used [[gnu::used]] = {
+    .Size = sizeof _load_config_used, .DependentLoadFlags = LOAD_LIBRARY_SEARCH_SYSTEM32};
 const char *const networkHint =
     "Stay on the same Wi-Fi. If Windows asks about the network, choose Allow.";
 

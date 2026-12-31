@@ -236,6 +236,8 @@ public struct Found: Identifiable, Equatable, Sendable {
 
     public func pair(with f: Found) {
         guard pairing == .looking else { return }
+        pairingPipe?.close()  // somebody who asked us, and has no number yet
+        pairingPipe = nil
         pairing = .asking(f.name)
         asking = (
             f.id,
@@ -260,7 +262,10 @@ public struct Found: Identifiable, Equatable, Sendable {
     private func askPair(_ pipe: Wire, _ id: Data) async throws {
         defer {
             pipe.close()
-            if pairingPipe === pipe { pairingPipe = nil }
+            if pairingPipe === pipe {
+                pairingPipe = nil
+                agree = nil
+            }
         }
         let key = P256.KeyAgreement.PrivateKey()
         let mine = key.publicKey.x963Representation + randomBytes(16)
@@ -325,6 +330,11 @@ public struct Found: Identifiable, Equatable, Sendable {
         let (k, body) = try await s.next()
         guard k == .hello else { throw WireError.badMessage }
         let hi = try Hello(body)
+        // a slow stranger must not change the number while you look at another one
+        try Task.checkCancellation()
+        guard pairing != .off, pairingPipe === (called ? pipe : nil) else {
+            throw WireError.refused
+        }
         pairingPipe = pipe
         pipe.greeted = true
         pipe.limit = maxRoster  // many devices do not fit in a tiny message
@@ -413,7 +423,9 @@ public struct Found: Identifiable, Equatable, Sendable {
     }
 
     private func heard(_ roster: Data) throws {
-        let (new, gone, me) = try circle.merge(roster)
+        var now = circle
+        let (new, gone, me) = try now.merge(roster)
+        circle = now
         if me {  // removed by another device: start clean, as somebody new
             for d in devices { drop(d.id) }
             let port = circle.port
@@ -556,6 +568,8 @@ public struct Found: Identifiable, Equatable, Sendable {
         while true {
             let (kind, body) = try await s.next()
             guard sessions[id] === s else { return }
+            // removed a moment ago: it only still hears so, and cannot bring somebody new
+            guard devices.contains(where: { $0.id == id }) else { continue }
             switch kind {
             case .clip:
                 var clip = try Clip(wire: body, from: hi.name, began: s.pipe.began)

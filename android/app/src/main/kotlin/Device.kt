@@ -81,45 +81,48 @@ class Circle(var id: ByteArray = randomBytes(16), var key: Key = Key(), var port
 
     /** What another device knows. */
     fun merge(roster: ByteArray): Change {
+        if (roster.size > MAX_ROSTER) throw BadMessage()
         val r = Reader(roster)
         val new = mutableListOf<Device>()
         val gone = mutableListOf<Device>()
         var me = false
-        while (!r.done) if (r.take(1)[0] == 0.toByte()) {
-            val id = r.take(16).hex()
-            if (id == this.id.hex()) {
-                me = true
-                continue
-            }
-            removed += id
-            devices
-                .firstOrNull { it.id == id }
-                ?.let {
-                    gone += it
-                    devices -= it
-                    new -= it
+        // all of it is read before anything changes, because the end can be damaged
+        val entries = buildList { while (!r.done) add(r.entry()) }
+        for ((id, d) in entries) {
+            val known = devices.firstOrNull { it.id == id }
+            if (id == this.id.hex()) me = me || d == null
+            else if (d == null) {
+                if (known != null || removed.size < MAX_REMOVED) removed += id
+                if (known != null) {
+                    gone += known
+                    devices -= known
+                    new -= known
                 }
-        } else {
-            val id = r.take(16).hex()
-            val kind = r.take(1)[0]
-            val key = r.take(65)
-            val port = r.take(2).port()
-            val host = r.take(r.take(1)[0].toInt() and 255).decodeToString()
-            val name = r.take(r.take(1)[0].toInt() and 255).tidy()
-            if (
-                kind !in MAC..PHONE ||
-                    id == this.id.hex() ||
-                    id in removed ||
-                    devices.size >= 32 ||
-                    devices.any { it.id == id }
-            )
-                continue
-            Device(id, key, kind, name, host, port).let {
-                devices += it
-                new += it
+            } else if (
+                known == null &&
+                    d.kind in MAC..PHONE &&
+                    id !in removed &&
+                    removed.size < MAX_REMOVED &&
+                    devices.size < 32
+            ) {
+                devices += d
+                new += d
             }
         }
         return Change(new, gone, me)
+    }
+
+    /** Its id, and nothing else when it was removed. */
+    private fun Reader.entry(): Pair<String, Device?> {
+        val here = take(1)[0] != 0.toByte()
+        val id = take(16).hex()
+        if (!here) return id to null
+        val kind = take(1)[0]
+        val key = take(65)
+        val port = take(2).port()
+        val host = take(take(1)[0].toInt() and 255).decodeToString()
+        val name = take(take(1)[0].toInt() and 255).tidy()
+        return id to Device(id, key, kind, name, host, port)
     }
 }
 

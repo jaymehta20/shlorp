@@ -34,6 +34,8 @@ public struct Circle: Codable, Sendable {
     public var me = Identity()
     public internal(set) var devices: [Device] = []
     var removed: Set<Data> = []
+    /// Nobody removes that many. A device that says so must not make the roster too big to send.
+    static let maxRemoved = 1000
     var port: UInt16 = 0
     public init() {}
 
@@ -59,6 +61,7 @@ public struct Circle: Codable, Sendable {
     /// What another device knows. Returns the new ones, the removed ones, and if we were removed
     /// ourselves.
     mutating func merge(_ roster: Data) throws -> (new: [Device], gone: [Data], me: Bool) {
+        guard roster.count <= maxRoster else { throw WireError.badMessage }
         var r = Reader(roster)
         var new: [Device] = []
         var gone: [Data] = []
@@ -70,8 +73,9 @@ public struct Circle: Codable, Sendable {
                     out = true
                     continue
                 }
-                removed.insert(id)
-                if devices.contains(where: { $0.id == id }) {
+                let known = devices.contains { $0.id == id }
+                if known || removed.count < Self.maxRemoved { removed.insert(id) }
+                if known {
                     gone.append(id)
                     devices.removeAll { $0.id == id }
                 }
@@ -84,7 +88,8 @@ public struct Circle: Codable, Sendable {
                 let host = String(decoding: try r.take(Int(r.take(1).first!)), as: UTF8.self)
                 let name = String(decoding: try r.take(Int(r.take(1).first!)), as: UTF8.self)
                 guard let kind, id != me.id, !removed.contains(id),
-                    !devices.contains(where: { $0.id == id }), devices.count < 32
+                    !devices.contains(where: { $0.id == id }), devices.count < 32,
+                    removed.count < Self.maxRemoved
                 else { continue }
                 let d = Device(
                     id: id, key: key, kind: kind, name: name.tidy, host: host, port: port)

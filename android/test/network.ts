@@ -2,7 +2,7 @@
 // Run: android/gradlew -p android assembleTrial && mac/build.sh debug &&
 // SERIAL=emulator-5554 bun android/test/network.ts photo.jpg (a small one: the Mac makes a PNG of it, and it has to take about 8 s)
 import { mac, ok, sleep, test } from '../../test/kit'
-import { guesses, idlers, network } from '../../test/network'
+import { guesses, idlers, network, slowStranger } from '../../test/network'
 import { adb, anyDevice, packageName, phone } from './phone'
 
 const photo = process.argv[2]
@@ -28,11 +28,15 @@ async function strangers() {
   ok('other apps cannot send the clipboard', /not exported/.test(sendCopy), sendCopy)
 }
 
-async function pair() {
+async function pair(stranger?: () => Promise<boolean>) {
   const { id, port } = await macbook.about()
   await macbook.say('connect')
   await device.say(`pair ${id} ${device.thisMac()} ${port}`)
-  await device.until(/Code\(/, 'a code')
+  const code = (await device.until(/Code\(/, 'a code')).match(/Code\([^)]*/)![0]
+  if (stranger) {
+    ok('a slow stranger is too late', !(await stranger()))
+    ok('and the code stays', (await device.say()).includes(code))
+  }
   await device.say('confirm')
   await macbook.say('yes')
 }
@@ -81,7 +85,9 @@ async function bothRemoved() {
   ok('they removed each other: the phone starts clean', (await device.about()).id !== old.id)
   ok('and the Mac too', (await macbook.about()).id !== oldMac.id)
   await macbook.say('close')
-  await pair()
+  const { port } = await device.about()
+  adb(device.serial, 'forward', 'tcp:' + port, 'tcp:' + port)
+  await pair(await slowStranger(port))
   await macbook.until(together, 'and then they can pair again')
 }
 

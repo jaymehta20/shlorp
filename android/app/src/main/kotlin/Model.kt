@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import java.io.File
+import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -479,12 +480,16 @@ class Model(private val app: App) {
         fun decode(file: File, width: Int): Bitmap? = runCatching {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { d, info, _ ->
                 d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val r = width / minOf(info.size.width, info.size.height).toFloat()
-                if (r < 1)
+                val (w, h) = info.size.width.toFloat() to info.size.height.toFloat()
+                // Android does not draw one of 100 MB, and a narrow one can be very long
+                val r = minOf(width / minOf(w, h), sqrt(16_000_000 / w / h))
+                if (r < 1) {
+                    val s = minOf(r, 4096 / maxOf(w, h))
                     d.setTargetSize(
-                        (info.size.width * r).toInt().coerceIn(1, 4096),
-                        (info.size.height * r).toInt().coerceIn(1, 4096),
+                        (w * s).toInt().coerceAtLeast(1),
+                        (h * s).toInt().coerceAtLeast(1),
                     )
+                }
             }
         }
             .getOrNull()

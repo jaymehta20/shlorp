@@ -235,6 +235,30 @@ import XCTest
         XCTAssertEqual(link.pairing, .looking)
     }
 
+    /// It still has its connection for a moment, to hear that it was removed.
+    func testRemovedCannotBringSomebody() async throws {
+        await start()
+        let p = try await paired()
+        try await online(p)
+        link.forget(link.devices[0])
+        let key = P256.KeyAgreement.PrivateKey().publicKey.x963Representation
+        try p.post(.roster, [1] + randomBytes(16) + [3] + key + Data([0, 0, 0, 1, 65]))
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(link.devices, [])
+    }
+
+    func testRosterStaysSmall() throws {
+        var circle = Circle()
+        let known = Device(
+            id: randomBytes(16), key: Data(count: 65), kind: .phone, name: "", host: "", port: 0)
+        circle.devices = [known]
+        let many = (0..<3000).reduce(into: Data()) { all, _ in all += [0] + randomBytes(16) }
+        _ = try circle.merge(many + [0] + known.id)
+        XCTAssertEqual(circle.devices, [], "one of ours can always be removed")
+        XCTAssertLessThan(circle.roster.count, maxRoster / 2)
+        XCTAssertThrowsError(try circle.merge(many + many))
+    }
+
     func testIdleStrangersKeepNobodyOut() async throws {
         await start()
         let p = try await paired()
@@ -437,6 +461,10 @@ import XCTest
             (
                 String(repeating: "x", count: 300) + ".pdf",
                 String(repeating: "x", count: 176) + ".pdf"
+            ),
+            (
+                String(repeating: "x", count: 175) + ".exe and twenty letters",
+                String(repeating: "x", count: 175) + ".exe"
             ),
         ] { XCTAssertEqual(name.asFileName, safe) }
     }
@@ -673,6 +701,31 @@ import XCTest
         }
         await pair(n[0], n[1])
         await until("connected") { n.allSatisfy { $0.near == 1 } }
+    }
+
+    /// One who asked, and waits until you look at the number of another device.
+    func testSlowStrangerCannotChangeTheNumber() async throws {
+        let a = await node("A")
+        let b = await node("B")
+        a.link.startPairing()
+        b.link.startPairing()
+        let port = NWEndpoint.Port(rawValue: a.link.port)!
+        let thief = Wire(
+            NWConnection(to: .hostPort(host: "127.0.0.1", port: port), using: Wire.tcp))
+        thief.write([0x11] + randomBytes(16))
+        let commit = try await thief.read()
+        XCTAssertEqual(commit.count, 32)
+        a.link.pair(with: b.found)
+        await until("the number") { if case .code = a.link.pairing { true } else { false } }
+        let number = a.link.pairing
+        thief.write(P256.KeyAgreement.PrivateKey().publicKey.x963Representation + randomBytes(16))
+        let answer = try? await thief.read()
+        XCTAssertNil(answer)
+        XCTAssertEqual(a.link.pairing, number)
+        await until("on both") { if case .code = b.link.pairing { true } else { false } }
+        a.link.confirm()
+        b.link.confirm()
+        await until("connected") { a.near == 1 && b.near == 1 }
     }
 
     func testBothTapEachOther() async {

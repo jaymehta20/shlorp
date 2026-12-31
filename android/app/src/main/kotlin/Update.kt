@@ -84,6 +84,7 @@ class Updater(private val app: App) {
     var ready by mutableStateOf<String?>(null)
         private set
 
+    private var readyBuild = BuildConfig.VERSION_CODE
     private val file = File(app.filesDir, "update.apk").apply { delete() }
     @Volatile private var checkedAt = 0L
     private var busy = false
@@ -107,7 +108,7 @@ class Updater(private val app: App) {
             asked = false
             if (app.packageManager.canRequestPackageInstalls()) return install()
         }
-        if (ready != null || from == LIST && BuildConfig.TRIAL) return
+        if (from == LIST && BuildConfig.TRIAL) return
         wanted = wanted || byHand
         val recent = System.currentTimeMillis() - checkedAt < 3600_000
         if (busy || from == LIST && recent && !byHand) return
@@ -115,7 +116,10 @@ class Updater(private val app: App) {
         app.scope.launch {
             val found = withContext(IO) { runCatching { look(from, key) } }
             busy = false
-            ready = found.getOrNull()
+            found.getOrNull()?.let {
+                readyBuild = it.build
+                ready = it.version
+            }
             if (wanted)
                 app.model.say(
                     if (found.isFailure) "Could not look for updates. Are you online?"
@@ -126,18 +130,20 @@ class Updater(private val app: App) {
         }
     }
 
-    /** The version that is ready now, or null when there is nothing newer. */
-    private fun look(from: String, key: String): String? {
+    /** The one that is ready now, or null when there is nothing newer than what already waits. */
+    private fun look(from: String, key: String): Update? {
         val list = get(from, 64 shl 10)
         checkedAt = System.currentTimeMillis()
-        val new = Update.newer(list, "android", BuildConfig.VERSION_CODE, key) ?: return null
+        val new = Update.newer(list, "android", readyBuild, key) ?: return null
         val url =
             if (from == LIST) new.url
             else from.substringBeforeLast('/') + "/" + new.url.substringAfterLast('/')
         val apk = get(url, 64 shl 20)
         check(new.matches(apk))
-        file.writeBytes(apk)
-        return new.version
+        val whole = File(app.filesDir, "update.new")
+        whole.writeBytes(apk)
+        check(whole.renameTo(file))
+        return new
     }
 
     private fun get(url: String, most: Int): ByteArray {
@@ -222,6 +228,7 @@ class Updater(private val app: App) {
 
     fun failed() {
         ready = null
+        readyBuild = BuildConfig.VERSION_CODE
         file.delete()
         app.model.say("The update did not work. Shlorp tries again later.")
     }

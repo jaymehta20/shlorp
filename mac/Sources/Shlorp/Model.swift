@@ -122,8 +122,10 @@ struct News: Equatable {
     private func looked(_ answer: Updater.Answer, asked: Bool) {
         switch answer {
         case .ready(let version):
+            let news = update == nil || asked
             update = version
             if isOpen { return fit() }  // the list has a row for it
+            guard news else { return }  // you know that one waits
             tell(News(title: "Shlorp \(version) is ready", detail: "Click to update"))
         case .newest where asked:
             tell(News(title: "Shlorp \(Self.version)", detail: "You have the newest version"))

@@ -1,9 +1,13 @@
 // The Windows app on a real Windows: two of them pair, share a copy and show it. About 15 s.
 // GitHub runs it. By hand, on a PC with Bun: bun win/test/real.ts
 import { dlopen } from 'bun:ffi'
+import { rmSync, writeFileSync } from 'fs'
 import { newFolder, ok, shotsIn, sleep, start, test } from '../../test/kit'
 
 const exe = import.meta.dir + '/../build/debug/Shlorp.exe'
+// It first runs from Downloads, where a website can put a library next to it. That must not count.
+const planted = ['dwmapi', 'winhttp', 'dnsapi'].map((name) => `${exe}/../${name}.dll`)
+for (const file of planted) writeFileSync(file, 'not a library')
 const { symbols: user32 } = dlopen('user32.dll', {
   keybd_event: { args: ['u8', 'u8', 'u32', 'usize'], returns: 'void' },
 })
@@ -55,5 +59,6 @@ await test(
   () => {
     pc.kill()
     studio.kill()
+    for (const file of planted) rmSync(file, { force: true })
   },
 )
