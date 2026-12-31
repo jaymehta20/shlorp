@@ -1,5 +1,6 @@
 // Text, files and threads: what the other files need from Windows.
 #include "win.h"
+#include <shellapi.h>
 #include <shlobj.h>
 #include <wincrypt.h>
 
@@ -132,6 +133,9 @@ void save(const Circle &c) {
     writeFile(devicesFile(), Bytes((char *)out.pbData, out.cbData));
     LocalFree(out.pbData);
   }
+}
+void openLink(const Bytes &to) {
+  ShellExecuteW(nullptr, L"open", wide(to).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 Circle load() {
   if (auto b = readFile(devicesFile())) {

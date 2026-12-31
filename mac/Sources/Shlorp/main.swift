@@ -228,6 +228,7 @@ enum Saved {
     }
 }
 
+if CommandLine.arguments.contains(Reader.argument) { Reader.run() }
 let app = NSApplication.shared
 let delegate = App()
 app.delegate = delegate

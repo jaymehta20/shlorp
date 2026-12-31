@@ -9,6 +9,8 @@ public struct Clip: Identifiable, Equatable, Sendable {
     }
     public enum Look: Equatable, Sendable {
         case text, link, code, image, file
+        /// A key or a card number: shown as dots, and only sent by hand.
+        case secret
         case color(UInt32)
     }
 
@@ -33,6 +35,10 @@ public struct Clip: Identifiable, Equatable, Sendable {
             self.body = .file(title, data.offMemory)
         case .text(let text):
             self.body = body
+            if let hidden = Smart.hidden(text) {
+                (look, title) = (.secret, hidden)
+                return
+            }
             let start = text.prefix(400)
             look = Self.look(start.trimmingCharacters(in: .whitespacesAndNewlines))
             title = start.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -159,13 +165,18 @@ public struct History {
         clips.removeLast(clips.count - max(1, keep))
     }
     public mutating func clear() { clips = [] }
+    public mutating func remove(_ id: Data) { clips.removeAll { $0.id == id } }
 
-    public func search(_ words: String) -> [Clip] {
+    /// `inside`: the words that were read in pictures.
+    public func search(_ words: String, inside: [Data: String] = [:]) -> [Clip] {
         let q = words.trimmingCharacters(in: .whitespaces)
         if q.isEmpty { return clips }
         return clips.filter {
-            if case .text(let t) = $0.body { return t.localizedCaseInsensitiveContains(q) }
+            if case .text(let t) = $0.body, $0.look != .secret {
+                return t.localizedCaseInsensitiveContains(q)
+            }
             return $0.title.localizedCaseInsensitiveContains(q)
+                || inside[$0.id]?.localizedCaseInsensitiveContains(q) == true
         }
     }
 }

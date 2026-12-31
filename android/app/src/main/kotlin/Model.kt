@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.PersistableBundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
@@ -68,8 +69,29 @@ class Model(private val app: App) {
         app.scope.launch { introduce() }
     }
 
+    var forgetAfter = 600_000L
+
+    /** Secrets and login codes that were here long enough. */
+    private fun forget() =
+        clips.filter { it.forgetAt <= System.currentTimeMillis() }.forEach(::delete)
+
+    /** Only from this list. What the clipboard has stays there. */
+    fun delete(clip: Clip) {
+        link.forgetWaiting(clip)
+        if (shown?.clip === clip) shown = null
+        if (gone === clip) gone = null
+        drop { it === clip }
+    }
+
     /** Newest first; one that arrives late takes its place in time. */
     private fun add(clip: Clip) {
+        if (clip.brief) {
+            clip.forgetAt = System.currentTimeMillis() + forgetAfter
+            app.scope.launch {
+                delay(forgetAfter + 50) // longer when the phone sleeps: then read() does it
+                forget()
+            }
+        }
         drop { it !== clip && it.same(clip) && it.left.isEmpty() }
         clips.remove(clip)
         clips.add(
@@ -226,6 +248,8 @@ class Model(private val app: App) {
         val data =
             if (clip.file == null) ClipData.newPlainText("Shlorp", clip.text)
             else ClipData.newUri(app.contentResolver, "Shlorp", address(clip))
+        if (clip.look == Clip.Look.Secret) // Android and keyboards then hide it too
+            data.description.extras = PersistableBundle().apply { putBoolean(SENSITIVE, true) }
         runCatching { board.setPrimaryClip(data) }
             .onSuccess { lend(clip.file) }
             .onFailure { say("Android refused this copy. It may be too long.") }
@@ -283,11 +307,12 @@ class Model(private val app: App) {
      * itself: you may have copied it hours ago, for something else.
      */
     fun read() {
+        forget()
         if (BuildConfig.TRIAL) return
         val about = board.primaryClipDescription ?: return
         if (about.timestamp == readAt) return
         readAt = about.timestamp
-        if (about.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+        if (about.extras?.getBoolean(SENSITIVE) == true)
             return // passwords stay where they are
         val data = board.primaryClip ?: return
         if (data.itemCount == 0) return
@@ -319,7 +344,7 @@ class Model(private val app: App) {
             say("Nothing on the clipboard")
             return then(null)
         }
-        if (about.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) {
+        if (about.extras?.getBoolean(SENSITIVE) == true) {
             say("This looks like a password, so it stays here")
             return then(null)
         }
@@ -404,6 +429,7 @@ class Model(private val app: App) {
     }
 
     companion object {
+        private const val SENSITIVE = "android.content.extra.IS_SENSITIVE"
         var trialBoard = ""
         var trialLight by mutableStateOf(false)
 

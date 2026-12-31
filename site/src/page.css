@@ -711,6 +711,9 @@ details[open]::details-content {
   color: var(--soft);
   text-wrap: pretty;
 }
+.words p + p {
+  margin-top: 12px;
+}
 .words time {
   display: block;
   margin-top: 56px;

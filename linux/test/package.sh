@@ -14,7 +14,7 @@ docker run --rm -v "$PWD:/w:ro" -v "$PWD/$made:/made" ubuntu:22.04 sh -ec '
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends file rpm $(cat /w/linux/needs.txt) >/dev/null 2>&1
   /w/linux/package.sh && cp $OUT/Shlorp.* /made
-  cd /w && g++ -std=c++20 -static-libstdc++ -static-libgcc -Ipc win/test/peer.cpp pc/core.cpp linux/crypto.cpp -lcrypto -o /made/peer
+  cd /w && g++ -std=c++20 -static-libstdc++ -static-libgcc -Ipc win/test/peer.cpp pc/core.cpp pc/smart.cpp linux/crypto.cpp -lcrypto -o /made/peer
   rpm -qpR $OUT/Shlorp.rpm | grep -v rpmlib | xargs'
 
 # `peer` tests the Core with the OpenSSL that is there: versions differ in more than their number.

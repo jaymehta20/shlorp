@@ -12,7 +12,7 @@ struct Clipboard {
 
 struct Board {
   std::function<void(bool image, Bytes, Bytes name)> copied;  // only a file has a name
-  Do tooBig;
+  std::function<void(Bytes)> tooBig;                          // its name; nothing: not any more
   void start();
   bool put(const Clip &);
   void read() {}  // what is copied here is fetched at once, so nothing waits for this

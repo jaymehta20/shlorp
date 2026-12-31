@@ -23,7 +23,7 @@ struct Hit {
   int row = -1;
 };
 
-enum class Press { esc, up, down, pageUp, pageDown, enter, back, backWord, clear };
+enum class Press { esc, up, down, pageUp, pageDown, enter, offer, back, backWord, clear, remove };
 
 struct Item {   // in a menu
   Bytes title;  // empty: a line between two groups
@@ -31,6 +31,8 @@ struct Item {   // in a menu
   std::optional<bool> checked;
   std::vector<Item> inside;
 };
+
+void openLink(const Bytes &);  // given by the system: in the browser, or the mail app
 
 struct App {
   App(Circle, Bytes name);
@@ -50,6 +52,12 @@ struct App {
   void setQuery(Bytes);
   void copySelected(bool byKeyboard = false);
   void sendTo(const Clip &, std::vector<Bytes> devices);
+  void remove(const Bytes &id);     // only from this list
+  Bytes offer(const Clip &) const;  // what it is good for besides pasting: a word, or nothing
+  void takeOffer(const Clip &);
+  std::function<void(const Bytes &)> openLink = ::openLink;  // tests only look
+  Bytes tooBig;           // the name of what is on the clipboard and too big to send
+  int forgetAfter = 600;  // seconds, for secrets and login codes
 
   // app.cpp: what is open
   Face face = Face::idle;
@@ -100,6 +108,7 @@ struct App {
   // app.cpp
   std::map<Bytes, Pic> thumbs;
   Bytes justCopied, justSent;
+  void tidyUp();
   std::optional<News> news;
   int newsCount = 0;
   bool open = false;
@@ -127,6 +136,8 @@ struct App {
   bool blink = false;
   int blinkTurn = 0;
   Box listBox() const;
+  float aboveList() const;
+  bool showsTooBig() const { return !tooBig.empty() && (under || query.empty()); }
   Bytes status() const;
   void paint(Box);
   void paintNews(Box);

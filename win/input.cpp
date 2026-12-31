@@ -43,7 +43,9 @@ static bool key(WPARAM k) {
     case VK_PRIOR:
       return app->key(Press::pageUp);
     case VK_RETURN:
-      return app->key(Press::enter);
+      return app->key(ctrl ? Press::offer : Press::enter);
+    case VK_DELETE:
+      return app->key(Press::remove);
     case VK_BACK:
       return app->key(ctrl ? Press::backWord : Press::back);
     case 'A':

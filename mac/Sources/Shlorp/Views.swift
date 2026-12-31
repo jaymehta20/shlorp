@@ -36,9 +36,7 @@ struct NotchView: View {
                     Color.clear.contentShape(Rectangle()).onTapGesture { model.openUp() }
                         .accessibilityHidden(true)
                 case .news(let n):
-                    NewsView(news: n, thumb: n.clip.flatMap { model.thumbs[$0.id] }) {
-                        model.openUp()
-                    }.onHover { model.reading = $0 }.id(n.id)
+                    NewsView(model: model, news: n).onHover { model.reading = $0 }.id(n.id)
                 case .list: ListView(model: model, notch: notch, menu: menu)
                 case .looking(let found, let asking):
                     Ask(
@@ -136,35 +134,49 @@ struct Husky: View {
 }
 
 private struct NewsView: View {
-    let news: News, thumb: CGImage?
-    let act: () -> Void
+    let model: Model, news: News
     var body: some View {
-        Button(action: act) {
-            HStack(spacing: 12) {
-                Husky()
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(news.title).font(.shlorp(14, 600)).lineLimit(1)
-                    Text(news.detail).font(.shlorp(12.5)).foregroundStyle(Color.soft).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if let clip = news.clip, thumb != nil || clip.isColor {
-                    Glyph(clip: clip, thumb: thumb)
+        HStack(spacing: 12) {
+            Button {
+                model.openUp()
+            } label: {
+                HStack(spacing: 12) {
+                    Husky()
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(news.title).font(.shlorp(14, 600)).lineLimit(1)
+                        Text(news.detail).font(.shlorp(12.5)).foregroundStyle(Color.soft)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if let clip = news.clip {
+                let thumb = model.thumbs[clip.id]
+                if thumb != nil || clip.isColor {
+                    Glyph(look: clip.look, thumb: thumb)
+                } else if let offer = model.offer(for: clip.id), offer != .send {
+                    Button {
+                        model.takeOffer(of: clip)
+                    } label: {
+                        Text(offer.name).font(.shlorp(13, 500)).foregroundStyle(Color.green)
+                            .padding(.horizontal, 12).frame(height: 30).background(
+                                .white.opacity(0.1), in: .rect(cornerRadius: 9, style: .continuous))
+                    }.buttonStyle(Press())
                 }
             }
-            .padding(.horizontal, 18).padding(.top, 6).frame(maxHeight: .infinity, alignment: .top)
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, 18).padding(.top, 6).frame(maxHeight: .infinity, alignment: .top)
     }
 }
 
 extension Clip { fileprivate var isColor: Bool { if case .color = look { true } else { false } } }
 
 private struct Glyph: View {
-    let clip: Clip, thumb: CGImage?
+    let look: Clip.Look, thumb: CGImage?
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         Group {
-            switch clip.look {
+            switch look {
             case .color(let rgb): shape.fill(Color(rgb: rgb))
             case .image:
                 if let thumb {
@@ -176,6 +188,7 @@ private struct Glyph: View {
             case .link: icon(.link)
             case .code: icon(.code)
             case .file: icon(.file)
+            case .secret: icon(.lock)
             }
         }
         .frame(width: 28, height: 28).clipShape(shape).overlay(
@@ -231,6 +244,7 @@ private struct ListView: View {
             if let v = model.update {
                 todo("Shlorp \(v) is ready", "Restart") { model.installUpdate() }
             }
+            if model.showsTooBig, let name = model.tooBig { tooBig(name) }
             if model.rows.isEmpty { empty } else { list }
         }
         .onAppear { searching = true }
@@ -246,6 +260,18 @@ private struct ListView: View {
             .padding(.horizontal, 12).frame(height: 38).background(
                 .white.opacity(0.1), in: .rect(cornerRadius: 11, style: .continuous))
         }.buttonStyle(Press()).padding(.horizontal, 7).padding(.vertical, 3)
+    }
+
+    /// Looks like a copy, but quieter: it is on the clipboard and goes nowhere.
+    private func tooBig(_ name: String) -> some View {
+        HStack(spacing: 11) {
+            Glyph(look: name == "Photo" ? .image : name == "Text" ? .text : .file, thumb: nil)
+            Text(name).font(.shlorp(14)).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            Text("Over 64 MB, stays here").font(.shlorp(12)).fixedSize()
+        }
+        .foregroundStyle(Color.soft).padding(.horizontal, 18).frame(height: 44)
+        .accessibilityElement(children: .combine)
     }
 
     private var status: String {
@@ -270,9 +296,12 @@ private struct ListView: View {
                             selected: clip.id == model.selected,
                             done: clip.id == model.justCopied
                                 ? "Copied"
-                                : clip.id == model.justSent && !model.waiting.contains(clip.id)
-                                    ? "Sent" : nil,
-                            waiting: model.waiting.contains(clip.id), age: age(clip.date)
+                                : clip.id == model.note?.id && !model.waiting.contains(clip.id)
+                                    ? model.note?.says : nil,
+                            waiting: model.waiting.contains(clip.id), age: age(clip.date),
+                            offer: clip.id == model.selected
+                                ? model.offer(for: clip.id)?.name : nil,
+                            take: { model.takeOffer(of: clip) }
                         )
                         .equatable()
                         .onHover { if $0, Mouse.moved { model.select(clip.id) } }
@@ -283,13 +312,20 @@ private struct ListView: View {
                         .help(clip.title)
                         .contextMenu {
                             let all = model.link.devices
+                            if let offer = model.offer(for: clip.id), offer != .send {
+                                Button(offer.name) { model.takeOffer(of: clip) }
+                            }
+                            if clip.look == .image {
+                                Button("Copy the text in it") { model.copyWords(in: clip) }
+                            }
                             ForEach(all) { d in
                                 Button("Send to \(d.name)") { model.send(clip, to: [d]) }
                             }
                             if all.count > 1 {
-                                Divider()
                                 Button("Send to all devices") { model.send(clip, to: all) }
                             }
+                            Divider()
+                            Button("Delete") { model.remove(clip.id) }
                         }
                         .transition(
                             clip.id == model.arrivedID
@@ -321,7 +357,8 @@ private struct ListView: View {
                 Text("Nothing here yet").font(.shlorp(15, 600))
                 Text("What you copy shows up here").font(.shlorp(13)).foregroundStyle(Color.soft)
             } else {
-                Text("Nothing found").font(.shlorp(15, 600))
+                Text(model.isReading ? "Looking in your pictures" : "Nothing found")
+                    .font(.shlorp(15, 600))
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.bottom, model.query.isEmpty ? 26 : 12)
@@ -347,13 +384,15 @@ private struct ListView: View {
 private struct Row: View, Equatable {
     let clip: Clip, thumb: CGImage?
     let selected: Bool, done: String?, waiting: Bool, age: String
+    let offer: String?, take: () -> Void
     nonisolated static func == (a: Row, b: Row) -> Bool {
         a.clip.id == b.clip.id && a.thumb === b.thumb && a.selected == b.selected
             && a.done == b.done && a.waiting == b.waiting && a.age == b.age
+            && a.offer == b.offer
     }
     var body: some View {
         HStack(spacing: 11) {
-            Glyph(clip: clip, thumb: thumb)
+            Glyph(look: clip.look, thumb: thumb)
             Text(clip.title).font(.shlorp(14)).lineLimit(1)
             Spacer(minLength: 0)
             Group {
@@ -365,7 +404,15 @@ private struct Row: View, Equatable {
                 } else if waiting {
                     Icon.clock.view().foregroundStyle(Color(red: 0.89, green: 0.63, blue: 0.25))
                 } else if selected {
-                    Text("↵ Copy")
+                    HStack(spacing: 14) {
+                        if let offer {
+                            Button(action: take) {
+                                Text("⌘↵ \(offer)").foregroundStyle(Color.green)
+                                    .frame(height: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                        Text("↵ Copy")
+                    }.fixedSize()
                 } else {
                     Text(age).foregroundStyle(Color.soft)
                 }

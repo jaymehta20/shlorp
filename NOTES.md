@@ -60,6 +60,18 @@ carries things through it.
   so does a file that was cut on Windows. A computer puts a file it gets in a temporary folder, marked
   as downloaded, and on the clipboard, and deletes it when something else is copied. A phone shows it
   with Open and Save, and leaves its clipboard alone.
+- **What is too big says nothing when you copy it,** because you may not want to send it at all. The
+  list has one quiet line about it, until something else is on the clipboard.
+- **A copy that is good for one more thing gets one button:** Open, Mail, Call, Maps or Calendar. It
+  only offers, never does it by itself, and there is no button when it is not clear. All of it is
+  found on the device. Windows and Linux know links and email addresses, and nothing else yet.
+- **Keys and card numbers stay where they are.** Shlorp knows the keys of the big services by how they
+  begin, and card numbers by their check digit. The list shows dots and the last four, they are only
+  sent when you say so, and leave the list after ten minutes. So does a login code from a phone.
+  A password looks like any other word, so only the mark of a password manager tells.
+- **Links lose what only follows you** (`utm_`, `fbclid` and the like) in the list and on the other
+  devices. The clipboard you copied to is left alone.
+- **Deleting a copy is only for that list.** The other devices keep theirs, and the clipboard too.
 - **The history is gone when the app quits.** It holds 100 copies or 128 MB, and one copy can be
   64 MB.
 
@@ -68,6 +80,11 @@ carries things through it.
 - `Sources/Core` is keys, connections, pairing, the waiting line and the history. `Device.swift` is
   who is yours, `Link.swift` the connections. `Sources/Shlorp` is the clipboard, the notch and the
   views. `Sources/PhoneSide` and `fakephone` are a pretend phone for the tests.
+- `Smart.swift` in Core is what a text is, and the one in Shlorp what to offer for it. The examples in
+  `test/copies.txt` are shared by the tests of all the apps.
+- Searching also finds words in pictures. Reading them takes over 100 MB, so the app starts itself
+  once more with `--read` for that: when it is done, all of the memory is back. Pictures are only read
+  when somebody searches, or asks to copy the text, and each one once.
 - The window server animates the shape (`Notch.swift`); what is in it is SwiftUI. Everything but
   photo work runs on the main thread, which rules out races.
 - macOS asks before an app may read the clipboard, and again at every copy unless it is set to
@@ -87,6 +104,8 @@ carries things through it.
   the history and the clipboard, `Hole.kt` the camera hole, `Look.kt` colours and cards, `Main.kt`
   and `Parts.kt` the screens, `Send.kt` and `Tile.kt` sending from other apps, `App.kt` the service
   that keeps it alive.
+- `Smart.kt` is what a text is and what to offer for it. Addresses and dates come from Android itself,
+  and not every phone knows them.
 - `Air.kt` is Bluetooth and `Codes.kt` the login codes. The switch for Bluetooth needs Android 12:
   before that, Android asks for your location to look for a device.
 - Google's library for the codes is the only one that is not from Android itself. A phone without
@@ -101,6 +120,7 @@ carries things through it.
 
 - `core.cpp` is the Core of the Mac again. It has nothing of a system in it, so it also builds on a
   Mac, where the tests run it against the real Mac app.
+- `smart.cpp` is what a text is, by hand, because the regular expressions of C++ are slow and big.
 - `app` is what the app does, `shape` how big it is, `view` what is in it, `input` and `menu` what the
   mouse and the keys mean, `update` looks for a new version. `draw.h` and the end of `app.h` say what
   each system has to bring: drawing, a window, the clipboard, menus, files.
@@ -246,7 +266,7 @@ Release builds, Apple silicon and a Pixel 7.
 
 | | Mac | Android |
 |---|---|---|
-| Size | 0.9 MB | 2.0 MB |
+| Size | 1.1 MB | 2.0 MB |
 | Opens in | 13 ms | 0.15 to 0.4 s, from nothing |
 | Memory at rest | 31 MB | 11 MB, or 35 after you have opened it |
 | Processor at rest | 0.01 s in 6 s | nothing until something happens |

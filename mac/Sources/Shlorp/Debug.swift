@@ -5,6 +5,7 @@
     /// Lets the test script drive the real app through stdin. Not in the released app.
     extension App {
         func remoteControl() {
+            model.open = { print("opens \($0)") }
             Thread.detachNewThread {
                 while let line = readLine() {
                     DispatchQueue.main.async {
@@ -140,9 +141,11 @@
             case "copyimage":
                 board.clearContents()
                 board.setData(try! Data(contentsOf: URL(fileURLWithPath: rest)), forType: .tiff)
-            case "key":
+            case "forget": model.forgetAfter = .seconds(Double(rest)!)
+            case "key", "command":
                 let e = NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    with: .keyDown, location: .zero, modifierFlags: word == "key" ? [] : .command,
+                    timestamp: 0,
                     windowNumber: notch.window.windowNumber,
                     context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
                     keyCode: UInt16(rest)!)!
@@ -169,10 +172,12 @@
                 "devices \(devices)",
                 "rows \(model.rows.map(\.title))",
                 "at \(selected)",
+                "offer \(model.selected.flatMap(model.offer)?.name ?? "-")",
+                "big \(model.tooBig ?? "-")",
                 "tall \(Int(model.listHeight))",
                 "waiting \(model.waiting.count)",
                 "update \(model.update ?? "-")",
-                "board \(copied)",
+                "board \(copied.replacing("\n", with: " "))",
                 "window \(Int(f.width))x\(Int(f.height)) key \(notch.window.isKeyWindow)",
                 "middle \(Int(f.midX)) top \(Int(f.maxY)) icon \(Int(i.midX)) \(Int(i.minY))",
             ]

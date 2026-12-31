@@ -1,0 +1,57 @@
+# What Shlorp makes of a copy: the same on every system, so all the tests read this file.
+# Tabs between the columns. ~ is left out before use: without it these made-up keys look real.
+#
+# secret: stays here until it is sent by hand. Then what the list shows
+secret	sk-pr~oj-9fK2mQ7xLw4ZtB8nVc3RyH6d	•••• yH6d
+secret	OPENAI_KEY="sk-pr~oj-9fK2mQ7xLw4ZtB8nVc3RyH6d"	•••• yH6d
+secret	sk-0123456789a~bcdef0123456789abcdef	•••• cdef
+secret	sk_li~ve_4eC39HqLyjWDarjtT1zdp7dc	•••• p7dc
+secret	gh~p_16C7e42F292c6912E7710c838347Ae178B4a	•••• 8B4a
+secret	gl~pat-7xKq29LmNp4RsTuVwXyZ	•••• wXyZ
+secret	AK~IAIOSFODNN7EXAMPL3	•••• MPL3
+secret	ey~JhbGciOiJIUzI1NiJ9.ey~JzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U	•••• sR8U
+secret	-----BEGIN OPENSSH PRIV~ATE KEY-----	Private key
+secret	4242 4242 4242 4242	•••• 4242
+secret	 5555-5555-5555-4444 	•••• 4444
+secret	378282246310005	•••• 0005
+# plain: these only look a little like one
+plain	sk-spinner-rotating-plane-2-large
+plain	task-0123456789abcdef0123456789abcdef
+plain	4242 4242 4242 4241
+plain	9876543210
+plain	1767182400000
+plain	14 Hill Road, second floor
+plain	The key is under the mat
+plain	
+# clean: a link without what only follows you around
+clean	https://a.example/x?utm_source=mail&id=7&UTM_Medium=b#top	https://a.example/x?id=7#top
+clean	https://a.example/x?fbclid=abc	https://a.example/x
+clean	https://youtu.be/dQw4w9WgXcQ?si=abc&t=42	https://youtu.be/dQw4w9WgXcQ?t=42
+clean	https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=abc	https://www.youtube.com/watch?v=dQw4w9WgXcQ
+clean	https://a.example/x?si=abc&q=a+b%20c&&	https://a.example/x?si=abc&q=a+b%20c&&
+clean	https://notyoutube.com/x?si=abc	https://notyoutube.com/x?si=abc
+clean	see https://a.example/x?utm_source=mail	see https://a.example/x?utm_source=mail
+clean	utm_source=mail	utm_source=mail
+# open: what its button opens, or nothing
+open	https://a.example/x?id=7	https://a.example/x?id=7
+open	github.com/x	https://github.com/x
+open	maya@mail.example	mailto:maya@mail.example
+open	a.b+c@d-e.example	mailto:a.b+c@d-e.example
+open	maya@mail.example?bcc=eve@evil.example	
+open	@maya	
+open	Order 40-2291	
+open	file:///etc/passwd	
+open	javascript:alert(1)//a.b/c	
+# call: the number to call, or nothing. Only the Mac and Android offer that
+call	+91 98765 43210	+919876543210
+call	(415) 555-0134	4155550134
+call	9876543210	9876543210
+call	098765 43210	09876543210
+call	1767182400	
+call	1767182400000	
+call	192.168.100.200	
+call	2026-12-31 10:00	
+call	40-2291	
+call	560001	
+call	+91	
+call	call +91 98765 43210	

@@ -248,6 +248,8 @@ Clip::Clip(bool image, Bytes data, Bytes from, Bytes id, int64_t date, Bytes nam
   } else if (!name.empty()) {
     look = Look::file;
     this->name = title = fileName(name);
+  } else if (title = hidden(data); !title.empty()) {
+    look = Look::secret;
   } else {
     Bytes start = firstLetters(data.data(), data.size(), 400);
     bool gap = false;
@@ -307,13 +309,16 @@ void History::add(const Clip &c) {
     n++;
   clips.resize(std::max<size_t>(1, n));
 }
+void History::remove(const Bytes &id) {
+  std::erase_if(clips, [&](auto &c) { return c.id == id; });
+}
 std::vector<Clip> History::search(const Bytes &words) const {
   size_t a = words.find_first_not_of(' '), z = words.find_last_not_of(' ');
   if (a == Bytes::npos) return clips;
   Bytes q = words.substr(a, z - a + 1);
   std::vector<Clip> out;
   for (auto &c : clips)
-    if (containsText(c.image ? c.title : c.text(), q)) out.push_back(c);
+    if (containsText(c.image || c.look == Look::secret ? c.title : c.text(), q)) out.push_back(c);
   return out;
 }
 

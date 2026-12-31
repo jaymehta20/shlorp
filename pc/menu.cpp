@@ -1,4 +1,4 @@
-// The two menus: settings, and where to send one copy.
+// The two menus: settings, and what to do with one copy.
 #include "app.h"
 
 void App::menu() {
@@ -36,17 +36,18 @@ void App::rowMenu(float x, float y) {
   if (face != Face::list || h < 0 || hits[size_t(h)].row < 0) return;
   Clip c = rows[size_t(hits[size_t(h)].row)];
   auto &devices = link.circle.devices;
-  if (devices.empty()) return;
   selected = c.id;
   std::vector<Item> items;
   std::vector<Bytes> all;
+  if (Bytes what = offer(c); !what.empty() && what != "Send")
+    items.push_back({what, [this, c] { takeOffer(c); }, {}, {}});
   for (auto &d : devices) {
     items.push_back({"Send to " + d.name, [this, c, id = d.id] { sendTo(c, {id}); }, {}, {}});
     all.push_back(d.id);
   }
-  if (all.size() > 1) {
-    items.push_back({});
+  if (all.size() > 1)
     items.push_back({"Send to all devices", [this, c, all] { sendTo(c, all); }, {}, {}});
-  }
+  if (!items.empty()) items.push_back({});
+  items.push_back({"Delete", [this, id = c.id] { remove(id); }, {}, {}});
   popUp(items);
 }

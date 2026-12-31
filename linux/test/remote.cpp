@@ -15,6 +15,7 @@ struct AppDoor : Door {
       copied(image, std::move(b), std::move(name));
       put(history.clips[0]);
     };
+    app->openLink = [](const Bytes &to) { printf("opens %s\n", to.c_str()); };
   }
 
  private:
@@ -54,6 +55,7 @@ struct AppDoor : Door {
     if (word == "install") app->install();
     if (word == "shut") app->close();
     if (word == "news") app->tell(rest, "Ready to paste");
+    if (word == "forget") app->forgetAfter = atoi(rest.c_str());
     if (word == "speed") {
       std::vector<int64_t> all;
       for (int i = 0; i < 40; i++) {
@@ -70,8 +72,10 @@ struct AppDoor : Door {
   Bytes more() override {
     static const char *faces[] = {"idle", "news", "list", "looking", "code"};
     Bytes s = Bytes(" | face ") + faces[int(app->face)] + " | at " + std::to_string(app->at()) +
-              " | tall " + std::to_string(int(app->listHeight())) + " | search [" + app->query +
-              "] | update " + (app->update ? app->update->version : "-") + " | shows [";
+              " | offer " + (app->at() < 0 ? "" : app->offer(app->rows[size_t(app->at())])) +
+              " | big " + app->tooBig + " | tall " + std::to_string(int(app->listHeight())) +
+              " | search [" + app->query + "] | update " +
+              (app->update ? app->update->version : "-") + " | shows [";
     for (auto &c : app->rows)
       s += "\"" + c.title + "\" ";
     // where a test can click, from the middle of the top edge

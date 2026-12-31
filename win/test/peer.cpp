@@ -5,6 +5,7 @@
 #include "update.h"
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <poll.h>
@@ -32,6 +33,35 @@ static void check(bool ok, const char *what) {
   if (!ok) {
     printf("FAIL %s\n", what);
     exit(1);
+  }
+}
+/// The examples that every system shares.
+static void copies() {
+  std::ifstream file(std::filesystem::path(__FILE__).parent_path() / "../../test/copies.txt");
+  int count = 0;
+  for (Bytes line; std::getline(file, line);) {
+    std::erase(line, '~');
+    if (line.starts_with("#") || line.starts_with("call")) continue;
+    std::vector<Bytes> part(1);
+    for (char c : line)
+      c == '\t' ? part.emplace_back() : (part.back() += c, part.back());
+    Clip c(false, part[1]);
+    bool secret = c.look == Look::secret;
+    check(part[0] == "secret"  ? secret && c.title == part[2]
+          : part[0] == "plain" ? !secret
+          : part[0] == "clean" ? clean(part[1]) == part[2]
+                               : part[0] == "open" && c.opens() == part[2],
+          line.c_str());
+    count++;
+  }
+  check(count > 30, "the examples are there");
+  for (const char *often : {"sk-", "eyJ", "a ", "1 ", "AIza-", "https://a.b/?utm_x&", "-"}) {
+    Bytes text;
+    while (text.size() < 2 << 20)
+      text += often;
+    int64_t began = steadyMs();
+    Clip(false, clean(text));
+    check(steadyMs() - began < 200, "a long text is quick");
   }
 }
 static int selfTest() {
@@ -71,6 +101,11 @@ static int selfTest() {
   h.add(Clip(false, "a", "", "", 9));
   check(h.clips.size() == 3 && h.clips[0].title == "a", "again moves up");
   check(h.search(" B ").size() == 1, "search");
+  h.add(Clip(false, "4242 4242 4242 4242", "", "", 10));
+  check(h.search("4242 4242").empty(), "a secret is not found by what is in it");
+  h.remove(h.clips[0].id);
+  check(h.clips[0].title == "a", "one is deleted");
+  copies();
   Circle me;
   me.port = 77;
   me.devices.push_back({randomBytes(16), newKey().pub, phone, "Pixel", "1.2.3.4", 5, true});

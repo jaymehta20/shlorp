@@ -24,11 +24,16 @@ App::App(Circle c, Bytes name_)
          n == 1 ? "Copy here, paste there" : "Copy on one, paste on all " + std::to_string(n + 1));
   };
   board.copied = [this](bool image, Bytes b, Bytes name) {
+    if (!image && name.empty()) b = clean(b);
     Clip c(image, std::move(b), "", "", 0, std::move(name));
     add(c);
-    link.send(c);
+    if (c.look != Look::secret) link.send(c);
   };
-  board.tooBig = [this] { tell("Too big to send", "The limit is 64 MB"); };
+  board.tooBig = [this](Bytes name) {  // the list says so: a copy is not always to send
+    if (name == tooBig) return;
+    tooBig = std::move(name);
+    if (face == Face::list) refreshFace();
+  };
 }
 
 // ---- copies
@@ -56,12 +61,34 @@ void App::add(const Clip &c) {
   bool first = rows.empty() || selected == rows[0].id;
   refresh();
   if (first && !rows.empty()) selected = rows[0].id;
+  tidyUp();
+  bool fromPhone = false;
+  for (auto &d : link.circle.devices)
+    fromPhone |= d.name == c.from && d.kind == phone;
+  if (c.look == Look::secret || (fromPhone && c.isCode()))
+    after(forgetAfter * 1000, [this, id = c.id] { remove(id); });
+}
+/// What is not in the history any more leaves nothing behind.
+void App::tidyUp() {
   std::erase_if(thumbs, [&](auto &t) {
     return std::none_of(history.clips.begin(), history.clips.end(),
                         [&](auto &c) { return c.id == t.first; });
   });
   link.keepWaiting(history.clips);
   board.tidy(history.clips);
+}
+/// What the clipboard has stays there.
+void App::remove(const Bytes &id) {
+  Bytes was = selected;
+  int i = at();
+  history.remove(id);
+  refresh();
+  if (was == id) {
+    i = std::min(i, int(rows.size()) - 1);
+    selected = i < 0 ? "" : rows[size_t(i)].id;
+    speakRow();
+  }
+  tidyUp();
 }
 void App::refresh(bool animated) {
   rows = history.search(query);
@@ -111,10 +138,28 @@ void App::sendTo(const Clip &c, std::vector<Bytes> to) {
 }
 void App::clear() {
   history.clips.clear();
-  thumbs.clear();
-  link.keepWaiting({});
-  board.tidy({});
   refresh();
+  tidyUp();
+}
+
+Bytes App::offer(const Clip &c) const {
+  if (c.look == Look::secret) return link.circle.devices.empty() ? "" : "Send";
+  Bytes to = c.opens();
+  return to.empty() ? "" : to.starts_with("mailto:") ? "Mail" : "Open";
+}
+void App::takeOffer(const Clip &c) {
+  Bytes what = offer(c);
+  if (what == "Send") {
+    std::vector<Bytes> to;
+    for (auto &d : link.circle.devices)
+      if (!d.muted) to.push_back(d.id);
+    speak("Sent");
+    sendTo(c, to);
+  } else if (!what.empty()) {
+    Bytes to = c.opens();  // closing may forget the copy
+    close(false);
+    openLink(to);
+  }
 }
 
 // ---- what is open

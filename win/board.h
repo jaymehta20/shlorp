@@ -3,7 +3,7 @@
 #include "core.h"
 struct Board {
   std::function<void(bool image, Bytes, Bytes name)> copied;  // only a file has a name
-  Do tooBig;
+  std::function<void(Bytes)> tooBig;                          // its name; nothing: not any more
   void start();
   void changed();  // WM_CLIPBOARDUPDATE
   bool put(const Clip &);

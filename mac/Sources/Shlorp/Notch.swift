@@ -68,7 +68,14 @@ import SwiftUI
             case 126 where model.face == .list: model.move(-1)
             case 36, 76:
                 guard model.face == .list else { return false }
-                model.copySelected(byKeyboard: true)
+                if e.modifierFlags.contains(.command) {
+                    model.takeOffer()
+                } else {
+                    model.copySelected(byKeyboard: true)
+                }
+            case 51 where model.face == .list && model.query.isEmpty:
+                guard e.modifierFlags.contains(.command), !e.isARepeat else { return false }
+                model.removeSelected()
             case 53: model.query.isEmpty ? model.close(animated: false) : (model.query = "")
             default: return false
             }

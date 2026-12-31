@@ -171,6 +171,47 @@ async function list() {
   await pc.until(/face idle/, 'a click next to it closes')
 }
 
+/** What Shlorp notices by itself, and what it then leaves to you. */
+async function smart() {
+  await pc.say('copy 4242 4242 4242 4242')
+  await pc.until(/rows \["•••• 4242"/, 'a card number shows as dots')
+  await sleep(300)
+  await pc.say('copy https://maya.example/menu?utm_source=mail&day=5')
+  await studio.until(/rows \["maya.example\/menu\?day=5"/, 'a link is sent clean')
+  ok('and the secret is not', !/•••• 4242/.test(await studio.say()))
+  const kept = pasted('"text/plain;charset=utf-8"')
+  ok('your own clipboard keeps the link', kept.includes('utm_source=mail'), kept)
+  await pc.say('toggle')
+  await pc.until(/face list.*offer Open/, 'a link can be opened')
+  await shot('13-link')
+  press('Down')
+  await pc.until(/at 1 .*offer Send/, 'a secret can be sent')
+  press('ctrl+Return')
+  await studio.until(/rows \["•••• 4242"/, 'and then it is')
+  press('Delete')
+  await pc.until(/at 1 .*shows \["maya[^"]*" (?!"••••)/, 'Delete deletes one copy')
+  press('Up')
+  press('ctrl+Return')
+  await pc.until(/face idle/, 'Ctrl Enter opens the link')
+  ok('the clean one', pc.lines.includes('opens https://maya.example/menu?day=5'))
+
+  await pc.say('forget 1')
+  await pc.say('copy 5555 5555 5555 4444')
+  await pc.until(/shows \["•••• 4444"/, 'another secret')
+  await pc.until(/shows \["maya/, 'is forgotten after a while', 4000)
+  await pc.say('forget 600')
+
+  shell(`truncate -s 65M '${inBox}/Holiday film.mov'`)
+  await pc.say(`copyfile ${inBox}/Holiday film.mov`)
+  await pc.until(/face idle.*big Holiday film.mov/, 'too big: says nothing')
+  await pc.say('toggle')
+  await shot('14-too-big')
+  await pc.say('copy small')
+  await pc.until(/big  \|/, 'until something else is copied')
+  press('Escape')
+  await pc.until(/face idle/, 'closed')
+}
+
 async function menus() {
   await pc.say('open')
   await sleep(600)
@@ -232,6 +273,7 @@ await test(
     await arrives()
     await staysHere()
     await list()
+    await smart()
     await menus()
     await icon()
   },

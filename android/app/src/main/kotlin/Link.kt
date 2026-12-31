@@ -573,7 +573,10 @@ class Link(
     }
 
     /** Clearing the history also takes back what has not left yet. */
-    fun forgetWaiting() = devices.forEach { d -> d.waiting.removeAll { it !== d.session?.sending } }
+    fun forgetWaiting(only: Clip? = null) =
+        devices.forEach { d ->
+            d.waiting.removeAll { it !== d.session?.sending && (only == null || it.clip === only) }
+        }
 
     /** Notice a device that left without saying so. */
     fun check() {

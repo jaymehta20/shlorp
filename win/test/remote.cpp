@@ -111,6 +111,14 @@ static void obey(const Bytes &line) {
     app->update = Update{2, 1, rest, "", ""};
     app->refreshFace();
   }
+  if (word == "forget") app->forgetAfter = atoi(rest.c_str());
+  if (word == "control") {  // a key together with Ctrl
+    BYTE keys[256]{}, none[256]{};
+    keys[VK_CONTROL] = 0x80;
+    SetKeyboardState(keys);
+    SendMessageW(window, WM_KEYDOWN, WPARAM(atoi(rest.c_str())), 0);
+    SetKeyboardState(none);
+  }
   if (word == "install") app->install();
   if (word == "updates") app->checkForUpdate(true);
   if (word == "speed") {
@@ -172,16 +180,19 @@ static void obey(const Bytes &line) {
   for (auto &c : app->rows)
     printf("\"%s\" ", c.title.c_str());
   printf(
-      "] | at %d | tall %d | waiting %d | update %s | board %s | window %ldx%ld at %ld,%ld visible "
+      "] | at %d | offer %s | big %s | tall %d | waiting %d | update %s | board %s | window "
+      "%ldx%ld at %ld,%ld visible "
       "%d key "
       "%d\n",
-      app->at(), int(app->listHeight()), waiting, app->update ? app->update->version.c_str() : "-",
-      board.c_str(), r.right - r.left, r.bottom - r.top, r.left, r.top, IsWindowVisible(window),
-      GetForegroundWindow() == window);
+      app->at(), app->at() < 0 ? "-" : app->offer(app->rows[size_t(app->at())]).c_str(),
+      app->tooBig.c_str(), int(app->listHeight()), waiting,
+      app->update ? app->update->version.c_str() : "-", board.c_str(), r.right - r.left,
+      r.bottom - r.top, r.left, r.top, IsWindowVisible(window), GetForegroundWindow() == window);
   fflush(stdout);
 }
 void remoteControl() {
   writeFile(folder() + L"\\started", SHLORP_VERSION);  // for update.ts
+  app->openLink = [](const Bytes &to) { printf("opens %s\n", to.c_str()); };
   HANDLE h = CreateThread(
       nullptr, 0,
       [](void *) -> DWORD {

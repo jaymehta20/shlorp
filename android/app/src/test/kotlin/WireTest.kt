@@ -79,6 +79,26 @@ class WireTest {
         assertEquals(90.0, (System.currentTimeMillis() - c.at) / 1000.0, .5)
     }
 
+    /** The examples that every system shares. */
+    @Test
+    fun copies() {
+        val lines =
+            File("../../test/copies.txt").readText().replace("~", "").trimEnd('\n').split('\n')
+        val examples = lines.filter { !it.startsWith("#") }.map { it.split('\t') }
+        assertTrue(examples.size > 30)
+        for ((kind, text, want) in examples.map { it + "" }) {
+            val clip = Clip.of(text)
+            when (kind) {
+                "secret" -> assertEquals(Clip.Look.Secret to want, clip.look to clip.title)
+                "plain" -> assertNotEquals(text, Clip.Look.Secret, clip.look)
+                "clean" -> assertEquals(want, clean(text))
+                "open" -> assertEquals(want, clip.opens ?: "")
+                "call" -> assertEquals(want, clip.calls ?: "")
+                else -> fail(kind)
+            }
+        }
+    }
+
     @Test
     fun pictures() {
         val folder = Files.createTempDirectory("shlorp").toFile()

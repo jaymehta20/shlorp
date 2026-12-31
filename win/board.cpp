@@ -127,6 +127,7 @@ void Board::read(int tries) {
   struct Shut {
     ~Shut() { CloseClipboard(); }
   } shut;
+  tooBig("");
   // password managers mark what nobody else should keep
   static const UINT secret[] = {RegisterClipboardFormatW(
                                     L"ExcludeClipboardContentFromMonitorProcessing"),
@@ -151,14 +152,15 @@ void Board::read(int tries) {
     WIN32_FILE_ATTRIBUTE_DATA a{};
     if (!GetFileAttributesExW(path, GetFileExInfoStandard, &a)) return;
     if (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return;
-    if (a.nFileSizeHigh || a.nFileSizeLow > maxClip) return tooBig();
     Wide p = path, ext = p.substr(std::min(p.size(), p.rfind(L'.')));
+    Bytes title = narrow(p.substr(p.find_last_of(L"\\/") + 1).c_str());
+    if (a.nFileSizeHigh || a.nFileSizeLow > maxClip) return tooBig(title);
     bool picture = false;
     for (auto e : {L".png", L".jpg", L".jpeg", L".heic", L".webp"})
       picture |= !lstrcmpiW(ext.c_str(), e);
-    background([this, p, picture]() -> Do {
+    background([this, p, picture, title]() -> Do {
       auto b = readFile(p);
-      Bytes name = picture ? "" : narrow(p.substr(p.find_last_of(L"\\/") + 1).c_str());
+      Bytes name = picture ? "" : title;
       return [this, b, picture, name] {
         if (b && !b->empty()) got(picture, *b, name);
       };
@@ -175,13 +177,13 @@ void Board::read(int tries) {
       if (text[i] != '\r' || i + 1 == text.size() || text[i + 1] != '\n')
         out += text[i];  // everyone else ends lines with one character
     if (out.size() > maxClip)
-      tooBig();
+      tooBig("Text");
     else if (!out.empty())
       got(false, std::move(out));
   } else if (IsClipboardFormatAvailable(png())) {
     Bytes b = data(png());
     if (b.size() > maxClip)
-      tooBig();
+      tooBig("Photo");
     else if (!b.empty())
       got(true, std::move(b));
   } else if (IsClipboardFormatAvailable(CF_DIB)) {
@@ -201,7 +203,7 @@ void Board::read(int tries) {
       Bytes p = encodePng(bmp);
       return [this, p] {
         if (p.size() > maxClip)
-          tooBig();
+          tooBig("Photo");
         else if (!p.empty())
           got(true, p);
       };
@@ -222,6 +224,7 @@ bool Board::put(const Clip &c) {
   EmptyClipboard();
   held = c;
   turn++;
+  tooBig("");
   if (c.image)
     for (UINT f : {png(), UINT(CF_DIB)})
       SetClipboardData(f, nullptr);  // made when somebody pastes it
@@ -229,8 +232,11 @@ bool Board::put(const Clip &c) {
     SetClipboardData(CF_HDROP, nullptr);
     DWORD copy = DROPEFFECT_COPY | DROPEFFECT_LINK;
     give(effect(), Bytes((const char *)&copy, sizeof copy));
-  } else
+  } else {
     render(CF_UNICODETEXT);
+    if (c.look == Look::secret)  // the history of Windows leaves it alone
+      give(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), Bytes(4, 0));
+  }
   CloseClipboard();
   return true;
 }

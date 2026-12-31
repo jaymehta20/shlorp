@@ -1,6 +1,6 @@
 // The real Mac app with a pretend phone. About 45 s; the notch opens and closes while it runs.
 // Run: mac/build.sh debug && bun mac/test/drive.ts photo.jpg. Pictures go to shots/.
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, readFileSync, truncateSync, writeFileSync } from 'fs'
 import {
   mac,
   newFolder,
@@ -169,12 +169,84 @@ async function rowMenu(phone: ReturnType<typeof start>) {
   const state = await after('rowmenu Send to Pixel 7', 900)
   ok(
     'a right click on a row has a menu',
-    app.lines.some((line) => line.startsWith('menu ["Send to Pixel 7"]')),
+    app.lines.some((line) => line.startsWith('menu ["Send to Pixel 7", "", "Delete"]')),
   )
   check('the list stays open', state, /\| list/, /key true/)
   const got = await phone.say('got', /^got/)
   ok('it is sent again', got.split('Hi from the phone').length === 2, got)
   await after('close', 500)
+}
+
+/** What Shlorp notices by itself, and what it then leaves to you. */
+async function smart(phone: ReturnType<typeof start>) {
+  await app.say('clear')
+  await after('copy 4242 4242 4242 4242', 400)
+  await after('open', 500)
+  let state = await after('copy https://maya.example/menu?utm_source=mail&day=5', 400)
+  check('a card number shows as dots', state, /rows \["maya.example\/menu\?day=5", "•••• 4242"\]/)
+  let got = await phone.say('got', /^got/)
+  ok('it is not sent, and links are sent clean', /menu\?day=5/.test(got) && !/4242/.test(got), got)
+  check('your own clipboard keeps the link as it was', state, /board \S+utm_source/)
+  check('a link can be opened', state, /offer Open/)
+  await shot('13-link')
+  check('the secret can be sent', await after('key 125', 100), /at 1 .*offer Send/)
+  await shot('14-secret')
+  state = await after('command 36', 500)
+  await shot('15-sent')
+  got = await phone.say('got', /^got/)
+  ok('and then it is', /4242/.test(got), got)
+  check('the list stays open', state, /\| list/)
+  state = await after('command 51', 300)
+  check('Command Backspace deletes one copy', state, /rows \["maya[^,]*"\]/, /at 0/)
+  await after('command 36', 500)
+  ok(
+    'Command Enter opens the link',
+    app.lines.some((l) => /^opens .*menu\?day=5/.test(l)),
+  )
+  await after('open', 400)
+  for (const [text, offer] of [
+    ['+91 98765 43210', 'Call'],
+    ['14 MG Road, Bengaluru 560001', 'Maps'],
+    ['maya@mail.example', 'Mail'],
+    ['Dinner with Maya, tomorrow 7:30 pm', 'Calendar'],
+    ['Moved to 4:30, same room', '-'],
+    ['1767182400000', '-'],
+  ])
+    check(`${text}: ${offer}`, await after('copy ' + text, 450), RegExp(`offer ${offer} `))
+  await after('command 36', 100)
+  await after('close', 400)
+  phone.tell('text +91 98765 43210')
+  await sleep(600)
+  await shot('16-call')
+
+  // forgotten after a while: secrets, and the codes that come from a phone
+  await app.say('forget 0.5')
+  phone.tell('text 482913')
+  await after('copy 5555 5555 5555 4444', 300)
+  state = await after('copy 560001', 1200)
+  ok('codes and secrets leave the list', !/482913|4444/.test(state), state)
+  check('and other numbers do not', state, /rows \["560001"/)
+  await app.say('forget 600')
+
+  const big = folder + '/Holiday film.mov'
+  writeFileSync(big, '')
+  truncateSync(big, 65 << 20)
+  await after('close', 400)
+  state = await after('copyfile ' + big, 500)
+  check('too big: says nothing', state, /\| idle/, /big Holiday film.mov/)
+  await after('open', 500)
+  await shot('17-too-big')
+  check('until something else is copied', await after('copy small', 400), /big - /)
+
+  await after('copyimage ' + shots + '/5-file.png', 900)
+  await app.say('find TAX RETURN')
+  // the very first time on a Mac, macOS needs a while to get ready
+  const found = await app.wait(/rows \["Photo"\]/, 40000)
+  check('finds words inside a picture', found, /rows \["Photo"\]/)
+  await shot('18-words')
+  state = await after('rowmenu Copy the text in it', 900)
+  check('and copies them out', state, /board .*Tax return 2026/)
+  await after('close', 400)
 }
 
 async function menuBarIcon(phone: ReturnType<typeof start>) {
@@ -236,6 +308,7 @@ await test(
     await files(phone)
     await awayAndBack(phone)
     await rowMenu(phone)
+    await smart(phone)
     await menuBarIcon(phone)
     await restart()
   },

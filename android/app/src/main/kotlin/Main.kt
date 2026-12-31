@@ -14,6 +14,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,9 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import kotlin.math.exp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class Main : ComponentActivity() {
     override fun onCreate(saved: Bundle?) {
@@ -153,6 +156,7 @@ class Main : ComponentActivity() {
             "mute" ->
                 m.link.devices.filter { it.name == rest }.forEach { m.link.mute(it, !it.muted) }
             "clear" -> m.clear()
+            "hurry" -> m.forgetAfter = rest.toLong()
             "forget" -> m.link.devices.filter { it.name == rest }.forEach(m.link::forget)
         }
         Log.i(
@@ -389,24 +393,44 @@ private fun Home(m: Model) {
                             }
                         }
                     else
-                        Row(
-                            Modifier.fillMaxWidth().height(56.dp).semantics {
-                                liveRegion = LiveRegionMode.Polite
-                            },
-                            Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
-                            Alignment.CenterVertically,
-                        ) {
-                            Glyph(R.drawable.ic_check, c.go)
-                            Say(
-                                if (all.size > 1 && flight.clip.from != null)
-                                    "Ready to paste, from " + flight.clip.from
-                                else "Ready to paste",
-                                17,
-                                Modifier.weight(1f, false),
-                                color = c.go,
-                                weight = 500,
-                                lines = 1,
-                            )
+                        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                            val offer by
+                                produceState<Offer?>(null, flight) {
+                                    value = withContext(IO) { Offer.find(here, flight.clip) }
+                                }
+                            Row(
+                                Modifier.weight(1f).height(56.dp).semantics {
+                                    liveRegion = LiveRegionMode.Polite
+                                },
+                                Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
+                                Alignment.CenterVertically,
+                            ) {
+                                Glyph(R.drawable.ic_check, c.go)
+                                Say(
+                                    if (all.size > 1 && flight.clip.from != null)
+                                        "Ready to paste, from " + flight.clip.from
+                                    else "Ready to paste",
+                                    17,
+                                    Modifier.weight(1f, false),
+                                    color = c.go,
+                                    weight = 500,
+                                    lines = 1,
+                                )
+                            }
+                            offer?.let {
+                                Box(
+                                    Modifier.weight(1f)
+                                        .height(56.dp)
+                                        .press {
+                                            runCatching { it.take(here) }
+                                                .onFailure { m.say("No app for this here") }
+                                        }
+                                        .background(c.go, CircleShape),
+                                    Alignment.Center,
+                                ) {
+                                    Say(it.name, 17, color = c.onGo, weight = 500)
+                                }
+                            }
                         }
                 }
             else
@@ -464,8 +488,16 @@ private fun Home(m: Model) {
                 }
             }
         Box(Modifier.fillMaxSize()) {
+            val rows = m.clips.filter { it !== shown?.clip }
+            val list = rememberLazyListState()
+            // who is at the top stays there: otherwise it holds on to the row that was the first
+            DisposableEffect(rows.firstOrNull()) { // before the list is measured again
+                if (!list.canScrollBackward) list.requestScrollToItem(0)
+                onDispose {}
+            }
             LazyColumn(
                 Modifier.fillMaxSize(),
+                list,
                 contentPadding =
                     PaddingValues(
                         bottom =
@@ -476,7 +508,7 @@ private fun Home(m: Model) {
                     ),
             ) {
                 m.updater.ready?.let { v -> item("update") { Fresh(v) { m.updater.install() } } }
-                items(m.clips.filter { it !== shown?.clip }, key = { it.id }) {
+                items(rows, key = { it.id }) {
                     Line(it, now, { choose = it }) { m.pick(it) }
                 }
             }

@@ -23,6 +23,8 @@ colours, pictures and any other file. For Android, Mac and Windows.
 - From your phone it takes one tap: in quick settings, the text menu, the share sheet or the app.
 - Your last copies are the same everywhere, and one tap brings one back.
 - Send to all your devices, some of them, or just one.
+- A link offers to open, a number to call. One button, and only when it's clear.
+- Card numbers and keys show as dots, are not sent by themselves, and leave the list after ten minutes.
 - A device that is away gets its copies when it's back.
 - No Wi-Fi to share? Switch on Bluetooth, and text still gets to your Mac.
 - Login codes from text messages, on your computer in two taps, without giving Shlorp your messages.

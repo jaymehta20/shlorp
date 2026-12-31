@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cwctype>
 #include <fcntl.h>
+#include <gio/gio.h>
 #include <glib-unix.h>
 #include <mutex>
 #include <sys/epoll.h>
@@ -179,6 +180,9 @@ static Bytes devicesFile() {
 }
 bool isNew() {
   return access(devicesFile().c_str(), F_OK);
+}
+void openLink(const Bytes &to) {
+  g_app_info_launch_default_for_uri(to.c_str(), nullptr, nullptr);
 }
 void save(const Circle &c) {
   Bytes next = devicesFile() + ".new";

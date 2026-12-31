@@ -2,7 +2,7 @@
 // Run: win/test/wine.sh once, then: win/build.sh debug && mac/build.sh debug &&
 // bun win/test/drive.ts photo.jpg (a small one). Pictures go to shots/.
 // Wine cannot show Bonjour, the real taskbar, soft shadows or Hindi letters: those need a real PC.
-import { copyFileSync, rmSync, writeFileSync } from 'fs'
+import { copyFileSync, rmSync, truncateSync, writeFileSync } from 'fs'
 import { type App, mac, ok, sha256, shotsIn, sleep, test } from '../../test/kit'
 import { shell, thisMac, windowsApp } from './wine'
 
@@ -117,6 +117,48 @@ async function list() {
   await pc.say('close')
 }
 
+/** What Shlorp notices by itself, and what it then leaves to you. */
+async function smart() {
+  const [arrowDown, arrowUp, enter, remove] = [40, 38, 13, 46]
+  await pc.say('copy 4242 4242 4242 4242')
+  await pc.until(/rows \["•••• 4242"/, 'a card number shows as dots')
+  await pc.say('copy https://maya.example/menu?utm_source=mail&day=5')
+  await studio.until(/rows \["maya.example\/menu\?day=5"/, 'a link is sent clean')
+  ok('and the secret is not', !/•••• 4242/.test(await studio.say()))
+  await pc.say('open')
+  await pc.until(/offer Open.*board \S+utm_source/, 'a link can be opened, the clipboard keeps it')
+  await sleep(500)
+  await shot('12-link')
+  await pc.say('key ' + arrowDown)
+  await pc.until(/at 1 .*offer Send/, 'a secret can be sent')
+  await pc.say('control ' + enter)
+  await studio.until(/rows \["•••• 4242"/, 'and then it is')
+  await pc.say('key ' + remove)
+  await pc.until(/rows \["maya[^"]*" (?!"••••)/, 'Delete deletes one copy')
+  await pc.say('key ' + arrowUp)
+  await pc.say('control ' + enter)
+  await pc.until(/idle/, 'Ctrl Enter opens the link')
+  ok(
+    'the clean one',
+    pc.lines.some((l) => l.trim() === 'opens https://maya.example/menu?day=5'),
+  )
+  await pc.say('forget 1')
+  await pc.say('copy 5555 5555 5555 4444')
+  await pc.until(/rows \["•••• 4444"/, 'another secret')
+  await pc.until(/rows \["maya/, 'is forgotten after a while', 4000)
+  await pc.say('forget 600')
+  writeFileSync(shots + '/Holiday film.mov', '')
+  truncateSync(shots + '/Holiday film.mov', 65 << 20)
+  await pc.say('copyfile ' + inWine('Holiday film.mov'))
+  await pc.until(/idle.*big Holiday film.mov/, 'too big: says nothing')
+  await pc.say('open')
+  await sleep(500)
+  await shot('13-too-big')
+  await pc.say('copy small')
+  await pc.until(/big  \|/, 'until something else is copied')
+  await pc.say('close')
+}
+
 /** The keys that Windows makes have to work with the ones of the Mac. */
 async function withTheMac() {
   await pc.say('pair')
@@ -155,13 +197,14 @@ await test(
     await pairing()
     await copies()
     await list()
+    await smart()
     await withTheMac()
     await awayAndBack()
   },
   () => {
     for (const app of [macbook, pc, studio]) app.kill()
     shell('pkill -f [r]un.exe')
-    for (const file of ['run.exe', 'photo.jpg', 'Tax return.pdf'])
+    for (const file of ['run.exe', 'photo.jpg', 'Tax return.pdf', 'Holiday film.mov'])
       rmSync(`${shots}/${file}`, { force: true })
   },
 )

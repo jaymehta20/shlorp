@@ -62,6 +62,12 @@ bool App::key(Press k) {
     case Press::enter:
       copySelected(true);
       break;
+    case Press::offer:
+      if (int i = at(); i >= 0) takeOffer(Clip(rows[size_t(i)]));
+      break;
+    case Press::remove:  // the caret is always at the end, so it cannot mean a letter
+      if (!selected.empty()) remove(Bytes(selected));
+      break;
     case Press::clear:
       setQuery("");
       break;

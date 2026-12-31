@@ -1,17 +1,19 @@
 // What is inside the shape. Sizes are in points, from the top left of the shape.
 #include "app.h"
 #include <algorithm>
+#include <cmath>
 
+float App::aboveList() const {
+  return 88 + 44.f * float(link.circle.devices.empty() + update.has_value() + showsTooBig());
+}
 Box App::listBox() const {
-  float todo = (link.circle.devices.empty() ? 44.f : 0) + (update ? 44.f : 0);
-  return {0, 88 + todo, 400, listHeight() - 88 - todo};
+  return {0, aboveList(), 400, listHeight() - aboveList()};
 }
 float App::listHeight() const {
-  float todo = (link.circle.devices.empty() ? 44.f : 0) + (update ? 44.f : 0);
   // next to the clock it hangs from its bottom, and what you type has to stay in its place
   size_t n = under ? history.clips.size() : rows.size();
   float inside = n ? rowHeight * float(n) + 16 : query.empty() ? 240 : 84;
-  return std::min(414.f, 88 + todo + inside);
+  return std::min(414.f, aboveList() + inside);
 }
 bool App::isPressed(const Box &) const {
   return pressed == int(hits.size()) && over == pressed;
@@ -46,10 +48,11 @@ void App::glyph(const Clip &c, float x, float y) {
   else {
     canvas.round(b, 8, Color::white(.1f));
     if (!c.image)
-      canvas.icon(c.look == Look::link   ? Icon::link
-                  : c.look == Look::code ? Icon::code
-                  : c.look == Look::file ? Icon::file
-                                         : Icon::text,
+      canvas.icon(c.look == Look::link     ? Icon::link
+                  : c.look == Look::code   ? Icon::code
+                  : c.look == Look::file   ? Icon::file
+                  : c.look == Look::secret ? Icon::lock
+                                           : Icon::text,
                   x + 6, y + 6, 16, Color::white(.78f));
   }
   canvas.round(b, 8, Color::white(.08f), true);
@@ -95,16 +98,26 @@ void App::paint(Box b) {
 void App::paintNews(Box b) {
   husky(b.x + 18, b.y + 15, 32);
   float wide = b.w - 62 - 18;
-  const Clip *c = nullptr;
-  for (auto &x : history.clips)
-    if (x.id == news->clip && (x.look == Look::color || thumbs.count(x.id))) c = &x;
-  if (c) {
-    glyph(*c, b.right() - 46, b.y + 17);
-    wide -= 40;
+  hits.push_back({b, [this] { openUp(false); }});
+  for (auto &c : history.clips) {
+    if (c.id != news->clip) continue;
+    Bytes to = c.opens();
+    if (c.look == Look::color || thumbs.count(c.id)) {
+      glyph(c, b.right() - 46, b.y + 17);
+      wide -= 40;
+    } else if (!to.empty()) {
+      Box r{b.right() - 18 - 58, b.y + 16, 58, 30};
+      bool p = isPressed(r);
+      canvas.press(r, p);
+      canvas.round(r, 9, Color::white(.1f));
+      canvas.text(offer(c), r, 13, 500, green, center);
+      canvas.press(r, false);
+      hits.push_back({r, [this, c = Clip(c)] { takeOffer(c); }});
+      wide -= 70;
+    }
   }
   canvas.text(news->title, {b.x + 62, b.y + 13, wide, 19}, 14, 600, Color::white());
   canvas.text(news->detail, {b.x + 62, b.y + 32, wide, 17}, 12.5f, 400, soft);
-  hits.push_back({b, [this] { openUp(false); }});
 }
 
 void App::paintList(Box b) {
@@ -131,9 +144,19 @@ void App::paintList(Box b) {
          [this] { install(); });
     y += 44;
   }
-  if (link.circle.devices.empty())
+  if (link.circle.devices.empty()) {
     todo({b.x + 7, y, b.w - 14, 38}, "Get copies from your other devices", "Add",
          [this] { addDevice(); });
+    y += 44;
+  }
+  if (showsTooBig()) {  // looks like a copy, but quieter: it goes nowhere
+    Clip c;
+    c.look = tooBig == "Text" ? Look::text : Look::file;
+    glyph(c, b.x + 18, y + 9);
+    Box line{b.x + 57, y + 1, b.w - 75, 44};
+    float used = canvas.text("Over 64 MB, stays here", line, 12, 400, soft, right);
+    canvas.text(tooBig, {line.x, line.y, line.w - used - 14, 44}, 14, 400, soft);
+  }
 
   Box list = listBox();
   list.x += b.x;
@@ -167,6 +190,7 @@ void App::paintRows(Box all, Box list) {
     // At the end: what just happened, or what Enter does, or how old it is.
     Box end{r.right() - 91, r.y, 80, rowHeight};
     float used = 0;
+    Box offered{};
     bool waits = link.isWaiting(c), sent = c.id == justSent && !waits;
     if (c.id == justCopied || sent) {
       used = canvas.text(sent ? "Sent" : "Copied", end, 12, 400, Color::white(), right) + 19;
@@ -175,21 +199,34 @@ void App::paintRows(Box all, Box list) {
       used = 16;
       canvas.icon(Icon::clock, end.right() - used, r.y + 14, 16, amber);
     } else if (chosen) {
-      used = canvas.text("Copy", end, 12, 400, Color::white(), right) + 17;
+      used = std::ceil(canvas.text("Copy", end, 12, 400, Color::white(), right)) + 17;
       canvas.icon(Icon::enter, end.right() - used, r.y + 16, 13, Color::white());
+      if (Bytes what = offer(c); !what.empty()) {
+        Box left{r.x, r.y, end.right() - used - 14 - r.x, rowHeight};
+        float wide = std::ceil(canvas.text(what, left, 12, 400, green, right)) + 17;
+        canvas.icon(Icon::enter, left.right() - wide, r.y + 16, 13, green);
+        left.w -= wide + 3;
+        wide += canvas.text("Ctrl", left, 12, 400, green, right) + 3;
+        used += 14 + wide;
+        offered = {end.right() - used, r.y, wide, rowHeight};
+      }
     } else {
       used = canvas.text(age(c.date), end, 12, 400, soft, right);
     }
     canvas.text(c.title, {r.x + 50, r.y, r.w - 50 - used - 22, rowHeight}, 14, 400, Color::white());
 
-    Box seen = r;  // a row that is half out of sight can only be clicked where it shows
-    seen.y = std::max(r.y, list.y);
-    seen.h = std::min(r.bottom(), list.bottom()) - seen.y;
+    auto seen = [&](Box part) {  // half out of sight it can only be clicked where it shows
+      part.y = std::max(r.y, list.y);
+      part.h = std::min(r.bottom(), list.bottom()) - part.y;
+      return part;
+    };
     auto copy = [this, id = c.id] {
       selected = id;
       copySelected();
     };
-    hits.push_back({seen, copy, int(i)});
+    hits.push_back({seen(r), copy, int(i)});
+    if (offered.w > 0)
+      hits.push_back({seen(offered), [this, c = Clip(c)] { takeOffer(c); }, int(i)});
   }
   canvas.unclip();
   if (scrolls) canvas.fade(all, builtUnder, list.y + list.h * .88f);

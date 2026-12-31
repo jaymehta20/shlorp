@@ -36,11 +36,13 @@ void Board::offered(const Types &types) {
   int mine = ++turn;
   if (in(types, fromUs)) return;
   ours = false;
+  tooBig("");
   if (in(types, kdeSecret)) return;  // password managers mark what nobody else should keep
   auto fetch = [this, mine](const Bytes &type, std::function<void(Bytes)> act) {
-    clipboard->fetch(type, [this, mine, act = std::move(act)](Bytes b) {
+    Bytes what = type.starts_with("image/") ? "Photo" : "Text";
+    clipboard->fetch(type, [this, mine, what, act = std::move(act)](Bytes b) {
       if (mine != turn) return;  // something newer was copied
-      if (b.size() > maxClip) return tooBig();
+      if (b.size() > maxClip) return tooBig(what);
       if (!b.empty()) act(std::move(b));
     });
   };
@@ -84,7 +86,7 @@ void Board::gotFiles(const Bytes &list) {
   g_free(path);
   struct stat s;
   if (stat(p.c_str(), &s) || !S_ISREG(s.st_mode)) return;
-  if (uint64_t(s.st_size) > maxClip) return tooBig();
+  if (uint64_t(s.st_size) > maxClip) return tooBig(p.substr(p.rfind('/') + 1));
   Bytes ext = p.substr(std::min(p.size(), p.rfind('.')));
   bool picture = false;
   for (auto e : {".png", ".jpg", ".jpeg", ".heic", ".webp"})
@@ -103,14 +105,16 @@ bool Board::put(const Clip &c) {
   if (!clipboard) return false;
   held = c;
   ours = true;
+  tooBig("");
   turn++;
   Types types{fromUs};
   if (c.image) {
     if (c.body->size > 2 && !memcmp(c.body->data, "\xFF\xD8", 2)) types.push_back("image/jpeg");
     types.push_back("image/png");
-  } else if (c.name.empty())
+  } else if (c.name.empty()) {
     types.insert(types.end(), texts.begin(), texts.end());
-  else
+    if (c.look == Look::secret) types.push_back(kdeSecret);  // the history of KDE leaves it alone
+  } else
     types.insert(types.end(), {uris, gnomeFiles});
   clipboard->offer(types);
   return true;
@@ -119,6 +123,7 @@ bool Board::put(const Clip &c) {
 Do Board::paste(const Bytes &type, std::function<void(const Bytes &)> give) {
   Clip c = held;
   if (!c.body || type == fromUs) return [give] { give(""); };
+  if (type == kdeSecret) return [give] { give("secret"); };
   if (type == uris || type == gnomeFiles) {
     Bytes path = place(c);
     char *uri = path.empty() ? nullptr : g_filename_to_uri(path.c_str(), nullptr, nullptr);

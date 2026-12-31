@@ -61,7 +61,8 @@ void ready(Sock);
 
 // ---- copies
 constexpr size_t maxClip = 64 << 20;
-enum class Look { text, link, code, image, file, color };
+/// secret: a key or a card number. Shown as dots, and only sent by hand.
+enum class Look { text, link, code, image, file, color, secret };
 struct Clip {
   Bytes id;
   bool image = false;
@@ -77,15 +78,20 @@ struct Clip {
   Clip(bool image, Bytes data, Bytes from = "", Bytes id = "", int64_t date = 0, Bytes name = "");
   bool same(const Clip &o) const;
   Bytes text() const { return Bytes(body->data, body->size); }
+  Bytes opens() const;  // the page or the email this is the address of
+  bool isCode() const;  // four to eight digits: from a phone that is a login code
   Bytes wire() const;
   /// began: when its first byte came in. A photo can take seconds, and what was copied meanwhile is
   /// newer.
   static Clip parse(const Bytes &wire, const Bytes &from, int64_t began = wallMs());
 };
+Bytes hidden(const Bytes &text);  // what the list shows instead of a secret, or nothing
+Bytes clean(const Bytes &text);   // a link without what only follows you around
 struct History {
   std::vector<Clip> clips;  // newest first
   size_t maxCount = 100, maxBytes = 128 << 20;
   void add(const Clip &);
+  void remove(const Bytes &id);
   std::vector<Clip> search(const Bytes &words) const;
 };
 

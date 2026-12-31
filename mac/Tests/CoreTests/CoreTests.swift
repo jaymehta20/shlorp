@@ -330,6 +330,17 @@ import XCTest
         XCTAssertEqual(h.search("example").first?.title, "Example.com/x")
     }
 
+    func testSearchInside() {
+        var h = History()
+        let photo = Clip(.image(Data(count: 9)))
+        h.add(photo)
+        h.add(Clip(.text("4242 4242 4242 4242")))
+        XCTAssertEqual(h.search("receipt", inside: [photo.id: "Your Receipt"]), [photo])
+        XCTAssertEqual(h.search("4242 4242"), [], "a secret is not found by what is in it")
+        h.remove(photo.id)
+        XCTAssertEqual(h.clips.map(\.title), ["•••• 4242"])
+    }
+
     /// Forty photos of 2 MB wait in the history without costing 80 MB, and leave no file behind.
     func testPhotosStayOutOfMemory() throws {
         func memory() -> Int {
@@ -367,6 +378,36 @@ import XCTest
         XCTAssertEqual(Clip(.text("  two\n\tlines ")).title, "two lines")
         XCTAssertLessThanOrEqual(
             Clip(.text(String(repeating: "x", count: 1 << 20))).title.count, 400)
+    }
+
+    /// The examples that every system shares.
+    func testCopies() throws {
+        let file = URL(fileURLWithPath: #filePath).appending(path: "../../../../test/copies.txt")
+        let lines = try String(contentsOf: file.standardized, encoding: .utf8)
+            .replacing("~", with: "").split(separator: "\n").filter { !$0.hasPrefix("#") }
+        XCTAssertGreaterThan(lines.count, 30)
+        for line in lines {
+            let part = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            let clip = Clip(.text(part[1]))
+            switch part[0] {
+            case "secret":
+                XCTAssertEqual(clip.look, .secret, part[1])
+                XCTAssertEqual(clip.title, part[2])
+            case "plain": XCTAssertNotEqual(clip.look, .secret, part[1])
+            case "clean": XCTAssertEqual(clip.body.clean, .text(part[2]))
+            case "open": XCTAssertEqual(clip.opens ?? "", part[2], part[1])
+            case "call": XCTAssertEqual(clip.calls ?? "", part[2], part[1])
+            default: XCTFail(String(line))
+            }
+        }
+    }
+    /// Looking for secrets must never be felt, whatever was copied.
+    func testLongTextsAreFast() {
+        for text in ["sk-", "eyJ", "a ", "1 ", "AIza-", "https://a.b/?utm_x&"] {
+            let long = String(repeating: text, count: 1 << 20)
+            let took = ContinuousClock().measure { _ = Clip(Clip.Body.text(long).clean) }
+            XCTAssertLessThan(took, .milliseconds(60), text)
+        }
     }
 }
 

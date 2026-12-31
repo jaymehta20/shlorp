@@ -32,6 +32,8 @@ private constructor(
         Color,
         Image,
         File,
+        /** A key or a card number: shown as dots. */
+        Secret,
     }
 
     var at = System.currentTimeMillis()
@@ -45,12 +47,18 @@ private constructor(
     var sent by mutableStateOf(emptyList<Device>())
     var left by mutableStateOf(emptyList<Device>())
     var flash by mutableStateOf(false) // just sent by hand
+    /** Secrets and login codes only stay for a while. */
+    var brief = false
+    var forgetAt = Long.MAX_VALUE
 
     init {
         val start = text.take(400).trim()
+        val dots = if (file == null) hidden(text) else null
+        brief = dots != null
         look =
             when {
                 file != null -> if (text.isEmpty()) Look.Image else Look.File
+                dots != null -> Look.Secret
                 COLOR.matches(start) -> Look.Color
                 LINK.matches(start) -> Look.Link
                 CODE.containsMatchIn(start) -> Look.Code
@@ -60,6 +68,7 @@ private constructor(
             when (look) {
                 Look.Image -> "Photo"
                 Look.File -> text
+                Look.Secret -> dots!!
                 else -> start.replace(SPACES, " ").replace(SCHEME, "")
             }
     }
@@ -114,7 +123,9 @@ private constructor(
         private val SPACES = Regex("""\s+""")
         private val SCHEME = Regex("""^https?://(www\.)?""")
 
-        fun of(text: String) = Clip(randomBytes(16).hex(), text, null, text.length, "", null)
+        /** Something from this phone. */
+        fun of(text: String) =
+            clean(text).let { Clip(randomBytes(16).hex(), it, null, it.length, "", null) }
 
         /** Saves a picture, or a file when it has a name. Null when it is over the limit. */
         fun save(

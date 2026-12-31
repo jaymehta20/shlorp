@@ -12,7 +12,7 @@ here = Path(__file__).resolve().parent
 mac_icons = (here / '../mac/Sources/Shlorp/Look.swift').read_text()
 
 # In the order of enum Icon in draw.h.
-FROM_THE_MAC = ['text', 'link', 'code', 'file', 'search', 'gear', 'check', 'clock', 'laptop', 'phone']
+FROM_THE_MAC = ['text', 'link', 'code', 'file', 'search', 'gear', 'check', 'clock', 'laptop', 'phone', 'lock']
 ENTER = (
     'M224,56v96a8,8,0,0,1-8,8H59.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32'
     'l48-48a8,8,0,0,1,11.32,11.32L59.31,144H208V56a8,8,0,0,1,16,0Z'

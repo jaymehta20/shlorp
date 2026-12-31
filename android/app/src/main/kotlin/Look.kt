@@ -339,8 +339,10 @@ fun paint(c: Context, clip: Clip, w: Int, h: Int, pad: Int, dp: Float, colors: C
             l.draw(g)
         }
         // short things get big: a booking code should be readable from across the desk
+        Clip.Look.Secret,
         Clip.Look.Text -> {
-            val text = clip.text.trim().take(700)
+            val text =
+                if (clip.look == Clip.Look.Secret) clip.title else clip.text.trim().take(700)
             val words = text.split(' ', '\n')
             val tall = h - 1.7f * P
             var size = 62f

@@ -20,7 +20,12 @@ struct News: Equatable {
     private(set) var rows: [Clip] = []
     private(set) var selected: Data?
     private(set) var justCopied: Data?
-    private(set) var justSent: Data?
+    /// A word on one row for a moment, such as Sent.
+    private(set) var note: (id: Data, says: String)?
+    private(set) var offers: [Data: Offer] = [:]
+    /// The name of what is on the clipboard and too big to send.
+    private(set) var tooBig: String?
+    private(set) var isReading = false
     private(set) var arrivedID: Data?
     private(set) var thumbs: [Data: CGImage] = [:]
     private(set) var waiting: Set<Data> = []
@@ -35,6 +40,7 @@ struct News: Equatable {
             if query != oldValue {
                 refresh(animated: false)  // typing is never made to wait for a movement
                 select(rows.first?.id)
+                query.isEmpty ? reader?.cancel() : readPictures()
             }
         }
     }
@@ -49,11 +55,16 @@ struct News: Equatable {
     @ObservationIgnored private var history = History()
     /// Opened from the menu bar: then it hangs under the icon and leaves the notch alone.
     @ObservationIgnored private(set) var underIcon = false
-    @ObservationIgnored private var open = false
+    @ObservationIgnored private var isOpen = false
     @ObservationIgnored private var shownHeight: CGFloat = 0
     @ObservationIgnored private var lostFocus = ContinuousClock.now - .seconds(9)
     @ObservationIgnored private var askAllow = false
     @ObservationIgnored private var news: News?
+    /// The words in the pictures that were read.
+    @ObservationIgnored private var words: [Data: String] = [:]
+    @ObservationIgnored private var reader: Task<Void, Never>?
+    @ObservationIgnored var forgetAfter = Duration.seconds(600)
+    @ObservationIgnored var open: @MainActor (Offer) -> Void = { $0.open() }
     /// The mouse is on the news: then it stays.
     @ObservationIgnored var reading = false
 
@@ -70,13 +81,11 @@ struct News: Equatable {
                     detail: n == 1 ? "Copy here, paste there" : "Copy on one, paste on all \(n + 1)"
                 ))
         }
-        clipboard.copied = { [unowned self] body in
-            let clip = Clip(body)
-            add(clip)
-            link.send(clip)
-        }
-        clipboard.tooBig = { [unowned self] in
-            tell(News(title: "Too big to send", detail: "The limit is 64 MB"))
+        clipboard.copied = { [unowned self] in copied($0) }
+        clipboard.tooBig = { [unowned self] in  // the list says so: a copy is not always to send
+            guard tooBig != $0 else { return }
+            tooBig = $0
+            fit()
         }
         updater.found = { [unowned self] in looked($0, asked: $1) }
         linkChanged()
@@ -86,7 +95,7 @@ struct News: Equatable {
         switch answer {
         case .ready(let version):
             update = version
-            if open { return fit() }  // the list has a row for it
+            if isOpen { return fit() }  // the list has a row for it
             tell(News(title: "Shlorp \(version) is ready", detail: "Click to update"))
         case .newest where asked:
             tell(News(title: "Shlorp \(Self.version)", detail: "You have the newest version"))
@@ -109,6 +118,12 @@ struct News: Equatable {
 
     // MARK: copies
 
+    private func copied(_ body: Clip.Body) {
+        let clip = Clip(body.clean)
+        add(clip)
+        if clip.look != .secret { link.send(clip) }
+    }
+
     private func arrived(_ clip: Clip) {
         clipboard.look()  // something copied here a moment ago must not be lost under this one
         arrivedID = clip.id
@@ -116,7 +131,7 @@ struct News: Equatable {
         // it waited too long, or while something newer was copied
         guard history.clips.first?.id == clip.id, !clip.late else { return }
         clipboard.put(clip)
-        if !open {
+        if !isOpen {
             tell(
                 News(
                     title: clip.title,
@@ -136,18 +151,43 @@ struct News: Equatable {
                 }
             }
         }
+        Task {
+            offers[clip.id] = await Task.detached { Offer.find(in: clip) }.value
+        }
+        let fromPhone = link.devices.contains { $0.name == clip.from && $0.kind.isPhone }
+        if clip.look == .secret || fromPhone && clip.isCode {
+            Task {
+                try? await Task.sleep(for: forgetAfter)
+                remove(clip.id)
+            }
+        }
         let first = selected == rows.first?.id
         refresh()
         if first { selected = rows.first?.id }
+        tidy()
+    }
+    /// What is not in the history any more leaves nothing behind.
+    private func tidy() {
         let ids = Set(history.clips.map(\.id))
-        for id in thumbs.keys where !ids.contains(id) { thumbs[id] = nil }
+        thumbs = thumbs.filter { ids.contains($0.key) }
+        offers = offers.filter { ids.contains($0.key) }
+        words = words.filter { ids.contains($0.key) }
         clipboard.tidy(keeping: ids)
         link.keepWaiting(history.clips)
     }
+    /// Only from this list. What the clipboard has stays there.
+    func remove(_ id: Data) {
+        let at = rows.firstIndex { $0.id == id }
+        history.remove(id)
+        refresh()
+        if selected == id { selected = rows.isEmpty ? nil : rows[min(at ?? 0, rows.count - 1)].id }
+        tidy()
+    }
+    func removeSelected() { if let selected { remove(selected) } }
 
     private func refresh(animated: Bool = true) {
         now = .now
-        rows = history.search(query)
+        rows = history.search(query, inside: words)
         fit(animated: animated)
     }
 
@@ -156,9 +196,11 @@ struct News: Equatable {
     var listScrolls: Bool { wantedHeight > 368 }
     private var wantedHeight: CGFloat {
         let todos = [!allowed, devices.isEmpty, update != nil].filter { $0 }.count
+        let line = showsTooBig ? 44 : 0
         let inside = rows.isEmpty ? (query.isEmpty ? 240 : 84) : 44 * rows.count + 16
-        return CGFloat(40 + 44 * todos + inside)
+        return CGFloat(40 + 44 * todos + line + inside)
     }
+    var showsTooBig: Bool { tooBig != nil && query.isEmpty }
     private func fit(animated: Bool = true) {
         guard face == .list, listHeight != shownHeight else { return }
         shownHeight = listHeight
@@ -182,19 +224,72 @@ struct News: Equatable {
     /// From the menu of a row: only there, and as a new copy, so it is on top on that device.
     func send(_ clip: Clip, to devices: [Device]) {
         link.send(Clip(clip.body), to: devices)
-        justSent = clip.id
+        say("Sent", on: clip.id)
+    }
+    private func say(_ what: String, on id: Data) {
+        note = (id, what)
         Task {
             try? await Task.sleep(for: .seconds(1.2))
-            if justSent == clip.id { justSent = nil }
+            if note?.id == id { note = nil }
         }
+    }
+
+    func offer(for id: Data) -> Offer? {
+        let offer = offers[id]
+        return offer == .send && devices.isEmpty ? nil : offer
+    }
+    /// Does what the button of a copy says, or of the selected one.
+    func takeOffer(of clip: Clip? = nil) {
+        guard let clip = clip ?? rows.first(where: { $0.id == selected }),
+            let offer = offer(for: clip.id)
+        else { return }
+        if offer == .send { return send(clip, to: link.devices.filter { !$0.muted }) }
+        close(animated: false)
+        open(offer)
     }
 
     func clear() {
         history.clear()
-        link.keepWaiting([])
-        clipboard.tidy(keeping: [])
-        thumbs = [:]
         refresh()
+        tidy()
+    }
+
+    // MARK: words in pictures
+
+    /// Only when somebody searches, and every picture once.
+    private func readPictures() {
+        let unread = pictures.filter { words[$0.id] == nil }
+        guard reader == nil, !unread.isEmpty else { return }
+        isReading = true
+        reader = Task {
+            for await (id, text) in Reader.words(in: unread) {
+                words[id] = text
+                refresh(animated: false)
+                if selected == nil { selected = rows.first?.id }
+            }
+            // one that breaks the reader is not tried again
+            if !Task.isCancelled { for p in unread where words[p.id] == nil { words[p.id] = "" } }
+            (reader, isReading) = (nil, false)
+            if !query.isEmpty { readPictures() }  // more came in, or somebody searches again
+        }
+    }
+    private var pictures: [(id: Data, picture: Data)] {
+        history.clips.compactMap { if case .image(let d) = $0.body { ($0.id, d) } else { nil } }
+    }
+    func copyWords(in clip: Clip) {
+        Task {
+            if words[clip.id] == nil {
+                for await (id, text) in Reader.words(in: pictures.filter({ $0.id == clip.id })) {
+                    words[id] = text
+                }
+            }
+            guard let text = words[clip.id], !text.isEmpty else {
+                return say("No text", on: clip.id)
+            }
+            clipboard.put(Clip(.text(text)))
+            copied(.text(text))
+            say("Copied", on: clip.id)
+        }
     }
 
     // MARK: moving around
@@ -214,7 +309,7 @@ struct News: Equatable {
     /// A click elsewhere closes the list. If that click was on our own menu bar icon, it must not
     /// open it again.
     func clickedElsewhere() {
-        if open, face != .allow {
+        if isOpen, face != .allow {
             lostFocus = .now
             close()
         }
@@ -235,7 +330,7 @@ struct News: Equatable {
         self.underIcon = underIcon
         link.check()
         allowed = clipboard.allowed
-        (open, query, arrivedID, scrollTo) = (true, "", nil, nil)
+        (isOpen, query, arrivedID, scrollTo) = (true, "", nil, nil)
         refresh()
         selected = rows.first?.id
         // opening the list always wins over a setup message that is still up
@@ -243,7 +338,8 @@ struct News: Equatable {
     }
 
     func close(animated: Bool = true) {
-        (open, askAllow, news, underIcon) = (false, false, nil, false)
+        (isOpen, askAllow, news, underIcon) = (false, false, nil, false)
+        reader?.cancel()
         link.pairing == .off ? update(animated: animated) : link.stopPairing()
     }
 
@@ -308,7 +404,7 @@ struct News: Equatable {
                     .news(news)
                 } else if askAllow {
                     .allow
-                } else if open {
+                } else if isOpen {
                     .list
                 } else {
                     .idle

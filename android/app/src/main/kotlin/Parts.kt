@@ -145,7 +145,7 @@ fun LazyItemScope.Line(clip: Clip, now: Long, choose: () -> Unit, pick: () -> Un
                 touch,
                 null,
                 onClickLabel = if (clip.look == Clip.Look.File) "Show" else "Copy",
-                onLongClickLabel = "Send to",
+                onLongClickLabel = "Send or delete",
                 onLongClick = choose,
                 onClick = pick,
             )
@@ -178,6 +178,7 @@ fun LazyItemScope.Line(clip: Clip, now: Long, choose: () -> Unit, pick: () -> Un
                             Clip.Look.Link -> R.drawable.ic_link
                             Clip.Look.Code -> R.drawable.ic_code
                             Clip.Look.File -> R.drawable.ic_file
+                            Clip.Look.Secret -> R.drawable.ic_lock
                             else -> R.drawable.ic_text
                         },
                         c.soft,
@@ -468,7 +469,7 @@ fun BoxScope.Devices(open: Boolean, close: () -> Unit, m: Model) =
         }
     }
 
-/** This one copy, only to the device you tap. */
+/** This one copy: only to the device you tap, or away with it. */
 @Composable
 fun BoxScope.Chooser(clip: Clip?, close: () -> Unit, m: Model, send: (Clip, List<Device>) -> Unit) {
     var last by remember { mutableStateOf(clip) }
@@ -498,6 +499,12 @@ fun BoxScope.Chooser(clip: Clip?, close: () -> Unit, m: Model, send: (Clip, List
             68,
         ) {
             Who(d)
+        }
+        Choice({
+            close()
+            m.delete(it)
+        }) {
+            Say("Delete", 17, Modifier.padding(start = 54.dp), color = Now.current.wait)
         }
     }
 }

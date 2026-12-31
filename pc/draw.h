@@ -7,7 +7,7 @@ struct Pic {
 };
 Pic decode(const char *data, size_t size, int square = 0);  // square: only the middle, that big
 
-enum class Icon { text, link, code, file, search, gear, check, clock, laptop, phone, enter };
+enum class Icon { text, link, code, file, search, gear, check, clock, laptop, phone, lock, enter };
 struct Box {
   float x, y, w, h;
   float right() const { return x + w; }

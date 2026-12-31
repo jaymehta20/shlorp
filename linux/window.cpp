@@ -381,7 +381,10 @@ static gboolean keyPressed(GtkWidget *, GdkEventKey *e, void *) {
     case GDK_KEY_Return:
     case GDK_KEY_KP_Enter:
     case GDK_KEY_ISO_Enter:
-      return press(Press::enter);
+      return press(ctrl ? Press::offer : Press::enter);
+    case GDK_KEY_Delete:
+    case GDK_KEY_KP_Delete:
+      return press(Press::remove);
     case GDK_KEY_BackSpace:
       return press(ctrl ? Press::backWord : Press::back);
   }

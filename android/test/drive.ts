@@ -107,6 +107,44 @@ async function fromTheMac() {
   await device.shot('11-code')
 }
 
+/** What Shlorp notices by itself, and what it then leaves to you. */
+async function smart() {
+  await macbook.say('copy +91 98765 43210')
+  await device.until(/shown \+91/, 'a phone number from the Mac')
+  await sleep(900)
+  await device.shot('19-call')
+  device.press('^Call"|Call')
+  await sleep(1500)
+  ok('Call opens the phone app', /dialer/.test(device.frontApp()), device.frontApp())
+  await device.say('look https://maya.example/menu?utm_source=mail&day=5')
+  device.press('Send to MacBook')
+  await macbook.until(/board https:\/\/maya.example\/menu\?day=5/, 'a link is sent clean')
+  for (const [text, offer] of [
+    ['https://maya.example/menu', 'Open'],
+    ['12 Jan 2031 at 10:00', 'Calendar'],
+    ['maya@mail.example', 'Mail'],
+    ['Order 40-2291', ''],
+  ]) {
+    await macbook.say('copy ' + text)
+    await sleep(900)
+    const all = ['Call', 'Open', 'Maps', 'Mail', 'Calendar'].filter((o) => device.find(o))
+    ok(`${text}: ${offer || 'nothing'}`, all.join() === offer, all)
+  }
+  await device.say('hurry 4000')
+  await device.say('look 4242 4242 4242 4242')
+  await device.until(/shown •••• 4242/, 'a card number shows as dots')
+  await sleep(500)
+  await device.shot('20-secret')
+  await device.until(/shown null(?!.*4242)/, 'and is forgotten after a while', 8000)
+  await device.say('hurry 600000')
+  device.hold('Order 40-2291')
+  await sleep(900)
+  await device.shot('21-delete')
+  device.press('^Delete"|Delete')
+  await sleep(500)
+  ok('one copy is deleted', !/clips \[[^\]]*40-2291/.test(await device.say()))
+}
+
 async function files() {
   const name = 'Tax return 2026.pdf'
   const { path, sum } = someFile()
@@ -254,6 +292,7 @@ await test(
     await pairing()
     await toTheMac()
     await fromTheMac()
+    await smart()
     await files()
     if (photo) await photos(photo)
     await smoothness()

@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// while the screen is off.
 @MainActor final class Clipboard {
     var copied: (Clip.Body) -> Void = { _ in }
-    var tooBig: () -> Void = {}
+    /// Something too big to send is on the clipboard: its name. nil: not any more.
+    var tooBig: (String?) -> Void = { _ in }
     /// Somebody is at the Mac. Called many times a second.
     var used: () -> Void = {}
     private let board: NSPasteboard
@@ -74,6 +75,7 @@ import UniformTypeIdentifiers
         guard board.changeCount != count else { return }
         count = board.changeCount
         last = nil
+        tooBig(nil)
         guard allowed, let types = board.types else { return }
         // password managers mark what nobody else should keep, and Apple marks what came from
         // another Mac or iPhone: sending that on would make two Macs answer each other forever
@@ -89,7 +91,7 @@ import UniformTypeIdentifiers
                     .contentTypeKey, .fileSizeKey, .isRegularFileKey,
                 ]), v.isRegularFile == true
             else { return }
-            guard v.fileSize ?? 0 <= maxClip else { return tooBig() }
+            guard v.fileSize ?? 0 <= maxClip else { return tooBig(url.lastPathComponent) }
             let isPicture = [.png, .jpeg, .heic, .webP].contains {
                 v.contentType?.conforms(to: $0) == true
             }
@@ -101,7 +103,7 @@ import UniformTypeIdentifiers
                 }
             }
         } else if let text = board.string(forType: .string), !text.isEmpty {
-            text.utf8.count <= maxClip ? copied(.text(text)) : tooBig()
+            text.utf8.count <= maxClip ? copied(.text(text)) : tooBig("Text")
         } else if let data = board.data(forType: .png) ?? board.data(forType: .init("public.jpeg"))
         {
             got(data)
@@ -119,7 +121,7 @@ import UniformTypeIdentifiers
 
     private func got(_ data: Data, as body: (Data) -> Clip.Body = Clip.Body.image) {
         guard !data.isEmpty else { return }
-        data.count <= maxClip ? copied(body(data)) : tooBig()
+        data.count <= maxClip ? copied(body(data)) : tooBig("Photo")
     }
 
     /// Only files that can still be pasted keep their place.
@@ -157,8 +159,13 @@ import UniformTypeIdentifiers
         }
         board.clearContents()
         last = clip.id
+        tooBig(nil)
         switch clip.body {
-        case .text(let text): board.setString(text, forType: .string)
+        case .text(let text):
+            board.setString(text, forType: .string)
+            if clip.look == .secret {  // other clipboard apps should not keep it either
+                board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+            }
         case .file: board.writeObjects([file! as NSURL])
         case .image(let data):
             let item = NSPasteboardItem()
