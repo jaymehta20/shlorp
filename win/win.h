@@ -18,6 +18,9 @@ Wide known(REFKNOWNFOLDERID);  // one of the folders of Windows
 Wide folder();                 // where this app keeps its things
 bool writeFile(const Wide &path, const Bytes &);
 std::optional<Bytes> readFile(const Wide &path, size_t most = maxClip);
+/// Folders end with a backslash here.
+void each(const Wide &folder, const std::function<void(const WIN32_FIND_DATAW &)> &);
+void wipe(const Wide &folder);  // the files in it, and then the folder
 void forgetEverything();
 
 // pictures.cpp

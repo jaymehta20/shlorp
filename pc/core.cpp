@@ -108,7 +108,7 @@ static size_t letter(const char *s, size_t n) {
     return 0;
   return k;
 }
-static bool isText(const Bytes &b) {
+bool isText(const Bytes &b) {
   for (size_t i = 0; i < b.size();) {
     size_t k = letter(b.data() + i, b.size() - i);
     if (!k) return false;
@@ -276,28 +276,96 @@ static Bytes shortText(const Bytes &s) {
   return char(uint8_t(std::min<size_t>(255, s.size()))) + s.substr(0, 255);
 }
 bool Clip::same(const Clip &o) const {
-  return image == o.image && name == o.name &&
+  return image == o.image && name == o.name && parts.empty() == o.parts.empty() &&
          (body == o.body ||
           (body->size == o.body->size && !memcmp(body->data, o.body->data, body->size)));
 }
+Bytes Clip::pack(const std::vector<File> &files) {
+  Bytes all;
+  for (auto &f : files) {
+    all += shortText(fileName(f.name)) + be(f.data.size(), 4);
+    all += f.data;
+  }
+  return all;
+}
+Clip Clip::several(Bytes packed, Bytes from, Bytes id, int64_t date) {
+  Clip c;
+  Reader r{packed};
+  std::set<Bytes> names;
+  bool some = false;
+  while (!r.done()) {
+    Bytes raw = r.take(r.byte());
+    size_t size = num(r.take(4));
+    if (raw.empty() || !isText(raw) || packed.size() - r.at < size) throw Bad("files");
+    Bytes name = fileName(raw), own = name;
+    size_t dot = std::min(name.size(), name.rfind('.'));
+    auto small = [](Bytes s) {
+      for (char &c : s)
+        c = char(tolower(uint8_t(c)));
+      return s;
+    };
+    for (int turn = 2; !names.insert(small(own)).second; turn++)
+      own = name.substr(0, dot) + " " + std::to_string(turn) + name.substr(dot);
+    c.parts.push_back({own, r.at, size});
+    r.at += size;
+    some |= size > 0;
+  }
+  if (!some || c.parts.size() < 2 || c.parts.size() > maxFiles) throw Bad("files");
+  c.id = id.empty() ? randomBytes(16) : std::move(id);
+  c.from = std::move(from);
+  c.date = date ? date : wallMs();
+  c.look = Look::file;
+  c.title = std::to_string(c.parts.size()) + " files: ";
+  for (size_t i = 0; i < c.parts.size() && i < 20; i++)
+    c.title += (i ? ", " : "") + c.parts[i].name;
+  c.body = keep(std::move(packed));
+  return c;
+}
+std::vector<Clip::Part> Clip::files() const {
+  std::vector<Part> all = parts;
+  if (!name.empty()) all.push_back({name, 0, body->size});
+  return all;
+}
+Bytes Clip::bytes() const {
+  return (!parts.empty()  ? Bytes("\4")
+          : !name.empty() ? "\3" + shortText(name)
+                          : Bytes(1, char(image ? 2 : 1))) +
+         text();
+}
+Clip Clip::read(Bytes b, const Bytes &from, const Bytes &id, int64_t date) {
+  if (b.size() < 2 || b[0] < 1 || b[0] > 4) throw Bad("clip");
+  int type = b[0];
+  b.erase(0, 1);
+  Bytes name;
+  if (type == 3) {
+    size_t n = uint8_t(b[0]);
+    name = b.substr(1, n);
+    if (b.size() <= 1 + n || !n || !isText(name)) throw Bad("file");
+    b.erase(0, 1 + n);
+  }
+  if (type == 1 && !isText(b)) throw Bad("not text");
+  if (type == 4) return several(std::move(b), from, id, date);
+  return Clip(type == 2, std::move(b), from, id, date, std::move(name));
+}
 Bytes Clip::wire() const {
-  return id + be(uint64_t(std::clamp<int64_t>(wallMs() - date, 0, UINT32_MAX)), 4) +
-         (name.empty() ? Bytes(1, char(image ? 2 : 1)) : "\3" + shortText(name)) + text();
+  return id + be(uint64_t(std::clamp<int64_t>(wallMs() - date, 0, UINT32_MAX)), 4) + bytes();
 }
 Clip Clip::parse(const Bytes &w, const Bytes &from, int64_t began) {
-  if (w.size() <= 21 || w[20] < 1 || w[20] > 3) throw Bad("clip");
-  size_t start = 21;
-  Bytes name;
-  if (w[20] == 3) {
-    size_t n = uint8_t(w[21]);
-    name = w.substr(22, n);
-    start = 22 + n;
-    if (w.size() <= start || !n || !isText(name)) throw Bad("file");
-  }
-  Bytes data = w.substr(start);
-  if (w[20] == 1 && !isText(data)) throw Bad("not text");
-  return Clip(w[20] == 2, std::move(data), from, w.substr(0, 16),
-              began - int64_t(num(w.substr(16, 4))), std::move(name));
+  if (w.size() <= 21) throw Bad("clip");
+  return read(w.substr(20), from, w.substr(0, 16), began - int64_t(num(w.substr(16, 4))));
+}
+Bytes Clip::seal(const Bytes &key) const {
+  Bytes n = randomBytes(8);
+  return n + aesSeal(key, num(n), id + be(uint64_t(date), 8) + shortText(from) + bytes());
+}
+Clip Clip::unseal(const Bytes &sealed, const Bytes &key) {
+  if (sealed.size() < 8) throw Bad("short");
+  Bytes b = aesOpen(key, num(sealed.substr(0, 8)), sealed.substr(8));
+  Reader r{b};
+  Bytes id = r.take(16);
+  auto date = int64_t(num(r.take(8)));
+  Bytes from = r.take(r.byte());
+  return read(r.rest(), from, id, date);
 }
 /// Copying the same thing again moves it to the top; one that arrives late takes its place in time.
 void History::add(const Clip &c) {
@@ -318,7 +386,9 @@ std::vector<Clip> History::search(const Bytes &words) const {
   Bytes q = words.substr(a, z - a + 1);
   std::vector<Clip> out;
   for (auto &c : clips)
-    if (containsText(c.image || c.look == Look::secret ? c.title : c.text(), q)) out.push_back(c);
+    if (containsText(c.image || c.look == Look::secret || c.look == Look::file ? c.title : c.text(),
+                     q))
+      out.push_back(c);
   return out;
 }
 
@@ -541,8 +611,8 @@ struct Session {
   Bytes sendKey, receiveKey, sending;
   uint64_t sent = 0, received = 0;
   bool dozes = false;  // it waits for login codes, and sleeps too deeply unless it hears from us
-  bool takesFiles = false;  // older versions hang up when they get a file
-  bool isUsed = false;      // somebody looks at that phone
+  bool takesFiles = false, takesSeveral = false;  // older versions hang up when they get a file
+  bool isUsed = false;                            // somebody looks at that phone
   bool talks = false;
   int64_t talksUntil = 0;
   Session(std::shared_ptr<Pipe> p, const Bytes &shared, const Bytes &pairSecret,
@@ -1060,8 +1130,10 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
           if (!body.empty() && body[0] == 1) s->dozes = true;
           s->post(Pong);
           if (!body.empty() && (body[0] == 3 || body[0] == 4)) s->isUsed = body[0] == 3;
-          if (!body.empty() && body[0] == 2 && !s->takesFiles) {
+          if (!body.empty() &&
+              ((body[0] == 2 && !s->takesFiles) || (body[0] == 6 && !s->takesSeveral))) {
             s->takesFiles = true;
+            s->takesSeveral = body[0] == 6;
             changed();
             flush(id);
           }
@@ -1075,12 +1147,13 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
     };
     s->post(Roster, circle.roster());
     s->post(Ping, "\2");  // files are welcome
+    s->post(Ping, "\6");  // also several at once
     changed();
     flush(id);
   };
 }
 static bool fits(const Clip &c, const Session &s) {
-  return c.name.empty() || s.takesFiles;
+  return c.look != Look::file || (c.parts.empty() ? s.takesFiles : s.takesSeveral);
 }
 /// Waiting because a device is away, not because it is on its way right now.
 bool Link::isWaiting(const Clip &c) const {

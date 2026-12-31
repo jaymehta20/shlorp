@@ -27,6 +27,7 @@ class Device(
     var air by mutableStateOf(false)
     /** It said so: older versions hang up when they get a file. */
     var files by mutableStateOf(false)
+    var several by mutableStateOf(false)
     /** Our copies do not go there by themselves. Only this phone knows. */
     var muted by mutableStateOf(muted)
     /** It says it does not know this phone. */
@@ -38,9 +39,12 @@ class Device(
     internal var job: Job? = null
     internal val nudge = Channel<Unit>(Channel.CONFLATED)
 
+    /** Does its version know this kind of copy? */
+    fun knows(clip: Clip) =
+        clip.look != Clip.Look.File || if (clip.several) several else files
+
     /** Can this copy go there now? */
-    fun takes(clip: Clip) =
-        near && (!air || clip.size <= MAX_AIR) && (files || clip.look != Clip.Look.File)
+    fun takes(clip: Clip) = near && (!air || clip.size <= MAX_AIR) && knows(clip)
 }
 
 /**

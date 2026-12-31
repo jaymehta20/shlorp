@@ -86,12 +86,12 @@ bool input(UINT m, WPARAM wp, LPARAM lp) {
       app->rowMenu(x, y);
       return true;
     case WM_MOUSEWHEEL:
-      app->scroll -= float(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA * 88;
-      app->dirty = true;
+      app->scrollBy(-float(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA * 88);
       return true;
     case WM_KEYDOWN:
       return key(wp);
     case WM_CHAR:
+      if (wp == ' ' && app->peek && lp & 1 << 30) return true;  // Space is still down
       if (GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_MENU) < 0) typed(wchar_t(wp));
       return true;
   }

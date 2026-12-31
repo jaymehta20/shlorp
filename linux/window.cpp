@@ -12,7 +12,7 @@
 #include <utility>
 
 // the biggest shape, with its bounce and its shadow
-static constexpr float wide = 500, tall = windowTall;
+static constexpr float wide = 560, tall = windowTall;
 static GtkWidget *window;
 static GtkIMContext *letters;            // what is typed, in any language
 static std::vector<GtkWidget *> around;  // Wayland: these get the clicks next to the list
@@ -52,7 +52,7 @@ static void nextToIcon(GdkDisplay *d, int w, int h) {
   gdk_monitor_get_geometry(m, &all);
   gdk_monitor_get_workarea(m, &r);
   low = y > all.y + all.height / 2;
-  int half = int((200 + gap) * text), over = int((side - gap) * text);
+  int half = int((Peek::width / 2 + gap) * text), over = int((side - gap) * text);
   x = std::clamp(x, r.x + half, std::max(r.x + half, r.x + r.width - half)) - w / 2;
   if (!onWayland)
     return gtk_window_move(GTK_WINDOW(window), x, low ? r.y + r.height + over - h : r.y - over);
@@ -342,8 +342,7 @@ static gboolean scrolled(GtkWidget *, GdkEventScroll *e, void *) {
   GdkDevice *from = gdk_event_get_source_device(reinterpret_cast<GdkEvent *>(e));
   bool fingers = from && gdk_device_get_source(from) == GDK_SOURCE_TOUCHPAD;
   if (menuIsOpen()) return TRUE;
-  app->scroll += float(by) * (fingers ? 15 : 88);
-  app->dirty = true;
+  app->scrollBy(float(by) * (fingers ? 15 : 88));
   return TRUE;
 }
 /// The key as it is on a keyboard with Latin letters, for shortcuts.
@@ -355,12 +354,16 @@ static guint latin(const GdkEventKey *e) {
                                         nullptr, nullptr, nullptr);
   return gdk_keyval_to_lower(key);
 }
+static guint down;  // the key that is held
 static gboolean keyPressed(GtkWidget *, GdkEventKey *e, void *) {
   auto press = [](Press k) -> gboolean {
     if (!menuIsOpen()) return app->key(k);
     menuKey(k);
     return TRUE;
   };
+  // a Space that is still down would open and close it all the time
+  bool again = std::exchange(down, e->keyval) == e->keyval;
+  if (again && e->keyval == GDK_KEY_space && app->peek) return TRUE;
   if (wantsKeys() && !menuIsOpen() && gtk_im_context_filter_keypress(letters, e)) return TRUE;
   bool ctrl = e->state & GDK_CONTROL_MASK;
   switch (e->keyval) {
@@ -422,6 +425,11 @@ static GdkFilterReturn hotkey(GdkXEvent *x, GdkEvent *, void *) {
   app->toggle();
   return GDK_FILTER_REMOVE;
 }
+static const char *shortcut = nullptr;
+Bytes howToOpen() {
+  if (onWayland || onGnome || !shortcut) return "The husky by the clock has all your copies";
+  return Bytes(shortcut) + " Alt V shows all you copied";
+}
 /// Wayland has no such thing: there the desktop starts Shlorp again, and that opens the list.
 void takeShortcut() {
   if (onWayland) return;
@@ -433,7 +441,9 @@ void takeShortcut() {
     for (unsigned lock : {0, LockMask, Mod2Mask, LockMask | Mod2Mask})  // Caps Lock and Num Lock
       XGrabKey(x, XKeysymToKeycode(x, XK_v), with | Mod1Mask | lock,
                gdk_x11_get_default_root_xwindow(), False, GrabModeAsync, GrabModeAsync);
-    if (!gdk_x11_display_error_trap_pop(d)) break;
+    if (gdk_x11_display_error_trap_pop(d)) continue;
+    shortcut = with == Mod4Mask ? "Super" : "Ctrl";
+    break;
   }
   gdk_window_add_filter(root, hotkey, nullptr);
 }
@@ -457,7 +467,8 @@ void makeWindow() {
   }
   gtk_widget_add_events(window, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK |
                                     GDK_BUTTON_RELEASE_MASK | GDK_LEAVE_NOTIFY_MASK |
-                                    GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK | GDK_KEY_PRESS_MASK);
+                                    GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK | GDK_KEY_PRESS_MASK |
+                                    GDK_KEY_RELEASE_MASK);
   auto on = [](const char *what, GCallback act) { g_signal_connect(window, what, act, nullptr); };
   on("draw", G_CALLBACK(draw));
   on("motion-notify-event", G_CALLBACK(moved));
@@ -465,6 +476,10 @@ void makeWindow() {
   on("button-release-event", G_CALLBACK(released));
   on("scroll-event", G_CALLBACK(scrolled));
   on("key-press-event", G_CALLBACK(keyPressed));
+  on("key-release-event", G_CALLBACK(+[]() -> gboolean {
+       down = 0;
+       return FALSE;
+     }));
   on("leave-notify-event", G_CALLBACK(+[]() -> gboolean {
        app->mouseLeft();
        return TRUE;
@@ -488,7 +503,7 @@ void makeWindow() {
   gtk_widget_realize(window);
   letters = gtk_im_multicontext_new();
   gtk_im_context_set_client_window(letters, gtk_widget_get_window(window));
-  GdkRectangle field{95, 44, 330, 40};  // where the words are that an input method completes
+  GdkRectangle field{125, 44, 330, 40};  // where the words are that an input method completes
   gtk_im_context_set_cursor_location(letters, &field);
   g_signal_connect(letters, "commit",
                    G_CALLBACK(+[](GtkIMContext *, const char *t, void *) { app->typed(t); }),

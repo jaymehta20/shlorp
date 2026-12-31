@@ -4,8 +4,10 @@
 struct Pic {
   int w = 0, h = 0;
   std::vector<uint32_t> px;  // premultiplied BGRA
+  int fullW = 0, fullH = 0;  // the picture it was made from
 };
-Pic decode(const char *data, size_t size, int square = 0);  // square: only the middle, that big
+/// square: only the middle, that big. mostW and mostH: all of it, no bigger than that.
+Pic decode(const char *data, size_t size, int square = 0, int mostW = 0, int mostH = 0);
 
 enum class Icon { text, link, code, file, search, gear, check, clock, laptop, phone, lock, enter };
 struct Box {
@@ -37,7 +39,8 @@ struct Canvas {
   void clip(Box);
   void unclip();
   float text(const Bytes &, Box, float size, int weight, Color, Align = left, bool wrap = false,
-             float tracking = 0);  // how wide it became
+             float tracking = 0);                      // how wide it became
+  float tall(const Bytes &, float width, float size);  // how tall text becomes that wraps
   void icon(Icon, float x, float y, float size, Color);
   void pic(const Pic &, Box, float radius, bool sharp = false);
   void fade(Box body, bool under, float from);  // black coming up from below, inside the shape

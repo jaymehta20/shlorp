@@ -10,9 +10,11 @@ const desktop: Desktop = process.argv[3] === 'wayland' ? 'wayland' : 'x11'
 const shots = shotsIn(import.meta.dir)
 const inBox = newFolder()
 const pdf = inBox + '/Tax return.pdf'
+const notes = inBox + '/Notes for Maya.txt'
 copyFileSync(photo, inBox + '/photo.jpg')
 writeFileSync(pdf, 'a tax return')
-for (const file of [inBox + '/photo.jpg', pdf]) bring(file)
+writeFileSync(notes, 'Bring the charger, the blue folder and\nthe tickets.')
+for (const file of [inBox + '/photo.jpg', pdf, notes]) bring(file)
 
 const bus = `unix:path=/tmp/bus-${process.pid}`
 shell(`dbus-daemon --session --fork --address=${bus}`)
@@ -25,7 +27,7 @@ async function shot(name: string, corner = '+440+0') {
   await sleep(700) // until nothing moves
   const file = `/tmp/${name}-${desktop}.png`
   here(desktop === 'wayland' ? `grim ${file}` : `import -window root ${file}`)
-  shell(`convert ${file} -crop 560x520${corner} +repage ${file}`)
+  shell(`convert ${file} -crop 560x640${corner} +repage ${file}`)
   const black = shell(
     `convert ${file} -fill white +opaque black -format '%[fx:100*(1-mean)]' info:`,
   )
@@ -83,8 +85,17 @@ async function pairing() {
   await shot('3-code')
   await studio.say('yes')
   await clickPlace(1)
-  await pc.until(/devices \["Studio" \].*face news/, 'a click on Connect pairs them')
+  await pc.until(/devices \["Studio" \].*face first/, 'Connect pairs them, and asks for a copy')
   await shot('4-connected')
+  await clickPlace(0)
+  await studio.until(/board Who’s a good dog/, 'the example is one')
+  await pc.until(/face news/, 'and it says where that went')
+  await studio.say('copy Good dog')
+  await pc.until(/board Good dog/, 'one comes back')
+  await sleep(3300)
+  await shot('4-all-set')
+  await pc.until(/face idle/, 'and that was all')
+  await studio.say('shut')
 }
 
 async function arrives() {
@@ -110,6 +121,74 @@ async function arrives() {
   const path = decodeURIComponent(uri.replace('file://', '')).trim()
   ok('it has a place of its own', path.startsWith(folderOf('PC')) && path !== pdf, uri)
   ok('byte for byte', shell(`cat '${path}'`) === 'a tax return')
+
+  await studio.say(`copyfile ${pdf}|${notes}|${inBox}`)
+  await studio.say(`copyfile ${pdf}|${notes}|${pdf}`)
+  await pc.until(/rows \["3 files: Tax return.pdf, Notes for Maya.txt, Tax/, 'several at once')
+  const all = pasted('text/uri-list').split(/\s+/).filter(Boolean)
+  const second = decodeURIComponent(all[2]?.replace('file://', '') ?? '')
+  ok('all of them can be pasted', all.length === 3 && second.endsWith('/Tax return 2.pdf'), all)
+  ok('the last one too', shell(`cat '${second}'`) === 'a tax return')
+}
+
+/** Space, and what else the keys do then. */
+async function lookCloser() {
+  await sleep(300)
+  await pc.say('copy ' + Array(90).fill('A long letter goes on, and on.').join(' '))
+  await pc.until(/rows \["A long letter/, 'a long text')
+  await pc.say('toggle')
+  await pc.until(/face list/, 'the list')
+  press('space')
+  await pc.until(/peek 2,789 letters/, 'Space shows the copy big')
+  await shot('15-look-long')
+  press('Next')
+  await shot('15-look-further')
+  press('Down')
+  await pc.until(/peek 3 files, /, 'the arrows go on to the next one')
+  await shot('16-look-files')
+  press('Down')
+  press('Down')
+  await pc.until(/peek \d+ × \d+, /, 'a photo too')
+  await shot('17-look-photo')
+  press('Escape')
+  await pc.until(/face list.*peek - /, 'Esc goes back to the list')
+  press('space')
+  await pc.until(/peek \d+ × /, 'and Space shows it again')
+  type('dog')
+  await pc.until(/peek - .*search \[dog\]/, 'typing goes back to the search')
+  press('space')
+  await pc.until(/peek - .*search \[dog \]/, 'and there Space is a space')
+  press('Escape')
+  press('Escape')
+  await pc.until(/face idle/, 'closed')
+}
+
+/** The history is still there, and what is secret never was on the disk. */
+async function again() {
+  await pc.say('clear')
+  await studio.say('copy Still here tomorrow')
+  await pc.until(/rows \["Still here/, 'a copy')
+  await studio.say(`copyfile ${pdf}|${notes}`)
+  await pc.until(/rows \["2 files/, 'and two files')
+  await pc.say('copy 4242 4242 4242 4242')
+  await pc.until(/rows \["•••• 4242"/, 'and a secret')
+  await sleep(200)
+  const files = () =>
+    shell(`ls '${folderOf('PC')}/history'`)
+      .split('\n')
+      .filter(Boolean).length
+  ok('which is not on the disk', files() === 2, files())
+  await pc.say('copy Copied last')
+  await pc.until(/rows \["Copied last"/, 'one more')
+  await pc.quit()
+  pc.start()
+  await pc.until(
+    /rows \["Copied last" "2 files: [^"]*" "Still here tomorrow" \]/,
+    'the history is there after a restart',
+  )
+  await pc.say('clear')
+  await sleep(300)
+  ok('Clear also empties the disk', files() === 0, files())
 }
 
 async function staysHere() {
@@ -271,11 +350,13 @@ await test(
   async () => {
     await pairing()
     await arrives()
+    await lookCloser()
     await staysHere()
     await list()
     await smart()
     await menus()
     await icon()
+    await again()
   },
   async () => {
     await Promise.all([pc.quit(), studio.quit()])

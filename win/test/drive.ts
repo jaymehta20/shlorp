@@ -48,15 +48,24 @@ async function pairing() {
   await shot('3-code')
   await studio.say('yes')
   await pc.say('click 1')
-  await pc.until(/news.*devices \["Studio" \]/, 'a click on Connect pairs them')
+  await pc.until(/first.*devices \["Studio" \]/, 'Connect pairs them, and asks for a copy')
   await sleep(500)
   await shot('4-connected')
+  await pc.say('click 0')
+  await studio.until(/board Who’s a good dog/, 'the example is one')
+  await pc.until(/news/, 'and it says where that went')
+  await studio.say('copy Good dog')
+  await pc.until(/board Good dog/, 'one comes back')
+  await sleep(3300)
+  await pc.shot(inWine('4-all-set.png'), 15)
+  await pc.until(/idle/, 'and that was all')
+  await studio.say('close')
 }
 
 async function copies() {
   await pc.say('copy नमस्ते, 14 Hill Road, second floor')
   await studio.until(/board नमस्ते, 14 Hill Road/, 'a copy lands on the other clipboard')
-  await studio.shot(inWine('5-arrived.png'), 20)
+  await studio.shot(inWine('5-arrived.png'), 15)
   await studio.say('copyimage ' + inWine('photo.jpg'))
   await pc.until(/rows \["Photo".*board image/, 'a picture arrives and can be pasted')
   await sleep(500)
@@ -68,6 +77,13 @@ async function copies() {
   await pc.until(pasted, 'a file arrives and can be pasted')
   await sleep(500)
   await shot('6-file')
+  writeFileSync(shots + '/Notes.txt', 'Bring the charger, the blue folder and\nthe tickets.')
+  const [pdf, notes] = [inWine('Tax return.pdf'), inWine('Notes.txt')]
+  await studio.say(`copyfile ${pdf}|${notes}|${pdf}`)
+  await pc.until(
+    /rows \["3 files: Tax return.pdf, Notes.txt, Tax return 2.pdf" .*board (?!Z:)\S+Tax return.pdf \w+ of 3/,
+    'several at once, and all of them can be pasted',
+  )
   await pc.say('secret hunter2')
   await sleep(200)
   await pc.say('local hunter2')
@@ -115,6 +131,64 @@ async function list() {
   await pc.say('speed')
   console.log('     ' + pc.lines.findLast((line) => line.startsWith('speed open')))
   await pc.say('close')
+}
+
+/** Space, and what else the keys do then. */
+async function lookCloser() {
+  const [escape, down, next] = ['key 27', 'key 40', 'key 34']
+  await pc.say('copy ' + Array(90).fill('A long letter goes on, and on.').join(' '))
+  await pc.until(/rows \["A long letter/, 'a long text')
+  await pc.say('hotkey')
+  await pc.say('type  ')
+  await pc.until(/peek 2,789 letters/, 'Space shows the copy big')
+  await sleep(500)
+  await shot('14-look-long')
+  await pc.say(next)
+  await sleep(100)
+  await shot('14-look-further')
+  for (const what of [/ files, /, /\d+ × \d+, /]) {
+    for (let i = 0; i < 12 && !what.test(await pc.say(down)); i++);
+    await sleep(700)
+    ok('the arrows go on to ' + what, what.test(await pc.say()), await pc.say())
+    await shot(/files/.test(String(what)) ? '15-look-files' : '16-look-photo')
+  }
+  await pc.say(escape)
+  await pc.until(/list.*peek - /, 'Esc goes back to the list')
+  await pc.say('type  ')
+  await pc.until(/peek \d+ × /, 'and Space shows it again')
+  await pc.say('type hill')
+  await pc.until(/rows \["[^"]*Hill Road[^"]*" \].*peek - /, 'typing goes back to the search')
+  await pc.say('type  ')
+  await pc.until(/peek - /, 'and there Space is a space')
+  await pc.say(escape)
+  await pc.say(escape)
+  await pc.until(/idle/, 'closed')
+}
+
+/** The history is still there, and what is secret never was on the disk. */
+async function again() {
+  await pc.say('clear')
+  await studio.say('copy Still here tomorrow')
+  await pc.until(/rows \["Still here/, 'a copy')
+  await studio.say(`copyfile ${inWine('Tax return.pdf')}|${inWine('Notes.txt')}`)
+  await pc.until(/rows \["2 files/, 'and two files')
+  await pc.say('copy 4242 4242 4242 4242')
+  await pc.until(/rows \["•••• 4242"/, 'and a secret')
+  await sleep(300)
+  const files = () => shell('ls /tmp/shl-PC/history').split('\n').filter(Boolean).length
+  ok('which is not on the disk', files() === 2, files())
+  await pc.say('copy Copied last')
+  await pc.until(/rows \["Copied last"/, 'one more')
+  await pc.quit()
+  pc.start()
+  await pc.until(
+    /rows \["Copied last" "2 files: [^"]*" "Still here tomorrow" \]/,
+    'the history is there after a restart',
+    20000,
+  )
+  await pc.say('clear')
+  await sleep(400)
+  ok('Clear also empties the disk', files() === 0, files())
 }
 
 /** What Shlorp notices by itself, and what it then leaves to you. */
@@ -197,14 +271,16 @@ await test(
     await pairing()
     await copies()
     await list()
+    await lookCloser()
     await smart()
     await withTheMac()
     await awayAndBack()
+    await again()
   },
   () => {
     for (const app of [macbook, pc, studio]) app.kill()
     shell('pkill -f [r]un.exe')
-    for (const file of ['run.exe', 'photo.jpg', 'Tax return.pdf', 'Holiday film.mov'])
+    for (const file of ['run.exe', 'photo.jpg', 'Tax return.pdf', 'Notes.txt', 'Holiday film.mov'])
       rmSync(`${shots}/${file}`, { force: true })
   },
 )

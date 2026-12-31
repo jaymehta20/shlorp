@@ -11,9 +11,11 @@ std::pair<float, float> App::sizeOf(Face f) {
     case Face::news:
       return {330, 66};
     case Face::list:
-      return {400, listHeight()};
+      return peek ? std::pair{Peek::width, peekHeight()} : std::pair{400.f, listHeight()};
     case Face::looking:
-      return {340, n ? 158 + 50 * n : 268};
+      return {340, isBrandNew() ? 350 : n ? 158 + 50 * n : 268};
+    case Face::first:
+      return {340, 272};
     case Face::code:
       return {340, 194};
     default:

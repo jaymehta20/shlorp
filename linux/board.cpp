@@ -1,7 +1,6 @@
 // What to take from the clipboard, and what to put there.
 #include "linux.h"
 #include <algorithm>
-#include <dirent.h>
 #include <fcntl.h>
 #include <gdk/gdkwayland.h>
 #include <sys/stat.h>
@@ -71,32 +70,56 @@ void Board::offered(const Types &types) {
       for (size_t i = 0; i < b.size(); i++)
         if (b[i] != '\r' || i + 1 == b.size() || b[i + 1] != '\n')
           out += b[i];  // everyone else ends lines with one character
-      if (!out.empty()) copied(false, std::move(out), "");
+      if (!out.empty()) copied(Clip(false, clean(out)));
     });
   if (auto type = firstOf(images, types))
-    fetch(*type, [this](Bytes b) { copied(true, std::move(b), ""); });
+    fetch(*type, [this](Bytes b) { copied(Clip(true, std::move(b))); });
 }
-/// One file: folders and several at once stay here.
+/// Folders stay here, and so does what comes with one.
 void Board::gotFiles(const Bytes &list) {
-  char **all = g_uri_list_extract_uris(list.c_str());
-  char *path = all[0] && !all[1] ? g_filename_from_uri(all[0], nullptr, nullptr) : nullptr;
-  g_strfreev(all);
-  if (!path) return;
-  Bytes p = path;
-  g_free(path);
-  struct stat s;
-  if (stat(p.c_str(), &s) || !S_ISREG(s.st_mode)) return;
-  if (uint64_t(s.st_size) > maxClip) return tooBig(p.substr(p.rfind('/') + 1));
-  Bytes ext = p.substr(std::min(p.size(), p.rfind('.')));
-  bool picture = false;
-  for (auto e : {".png", ".jpg", ".jpeg", ".heic", ".webp"})
-    picture |= !g_ascii_strcasecmp(ext.c_str(), e);
-  background([this, p, picture, mine = turn]() -> Do {
-    auto b = readFile(p);
-    Bytes name = picture ? "" : p.substr(p.rfind('/') + 1);
-    return [this, b, picture, name, mine] {
-      if (mine == turn && b && !b->empty()) copied(picture, *b, name);
+  char **uri = g_uri_list_extract_uris(list.c_str());
+  Paths all;
+  uint64_t size = 0;
+  bool good = true;
+  for (char **u = uri; *u && good; u++) {
+    char *path = g_filename_from_uri(*u, nullptr, nullptr);
+    struct stat s;
+    good = path && !stat(path, &s) && S_ISREG(s.st_mode) && all.size() < maxFiles;
+    if (good) {
+      all.push_back(path);
+      size += uint64_t(s.st_size);
+    }
+    g_free(path);
+  }
+  g_strfreev(uri);
+  if (!good || all.empty()) return;
+  auto nameOf = [](const Bytes &path) { return path.substr(path.rfind('/') + 1); };
+  if (all.size() > 1)
+    for (auto &path : all)
+      size += nameOf(path).size() + 5;
+  if (size > maxClip)
+    return tooBig(all.size() > 1 ? std::to_string(all.size()) + " files" : nameOf(all[0]));
+  background([this, all, nameOf, mine = turn]() -> Do {
+    std::vector<File> files;
+    size_t bytes = 0;
+    for (auto &path : all) {
+      auto b = readFile(path);
+      if (!b) return {};
+      bytes += b->size();
+      files.push_back({nameOf(path), std::move(*b)});
+    }
+    if (!bytes) return {};
+    auto got = [this, mine](Clip c) -> Do {
+      return [this, mine, c] {
+        if (mine == turn) copied(c);
+      };
     };
+    if (files.size() > 1) return got(Clip::several(Clip::pack(files)));
+    Bytes ext = all[0].substr(std::min(all[0].size(), all[0].rfind('.')));
+    bool picture = false;
+    for (auto e : {".png", ".jpg", ".jpeg", ".heic", ".webp"})
+      picture |= !g_ascii_strcasecmp(ext.c_str(), e);
+    return got(Clip(picture, std::move(files[0].data), "", "", 0, picture ? "" : files[0].name));
   });
 }
 
@@ -111,7 +134,7 @@ bool Board::put(const Clip &c) {
   if (c.image) {
     if (c.body->size > 2 && !memcmp(c.body->data, "\xFF\xD8", 2)) types.push_back("image/jpeg");
     types.push_back("image/png");
-  } else if (c.name.empty()) {
+  } else if (c.look != Look::file) {
     types.insert(types.end(), texts.begin(), texts.end());
     if (c.look == Look::secret) types.push_back(kdeSecret);  // the history of KDE leaves it alone
   } else
@@ -125,10 +148,12 @@ Do Board::paste(const Bytes &type, std::function<void(const Bytes &)> give) {
   if (!c.body || type == fromUs) return [give] { give(""); };
   if (type == kdeSecret) return [give] { give("secret"); };
   if (type == uris || type == gnomeFiles) {
-    Bytes path = place(c);
-    char *uri = path.empty() ? nullptr : g_filename_to_uri(path.c_str(), nullptr, nullptr);
-    Bytes list = !uri ? "" : type == uris ? Bytes(uri) + "\r\n" : "copy\n" + Bytes(uri);
-    g_free(uri);
+    Bytes list = type == uris ? "" : "copy";
+    for (auto &path : place(c)) {
+      char *uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+      list += type == uris ? Bytes(uri) + "\r\n" : "\n" + Bytes(uri);
+      g_free(uri);
+    }
     return [give, list] { give(list); };
   }
   return [give, c, type] {
@@ -141,36 +166,32 @@ Do Board::paste(const Bytes &type, std::function<void(const Bytes &)> give) {
 static Bytes filesFolder() {
   return placeFor("XDG_CACHE_HOME", ".cache");
 }
-static void each(const Bytes &folder, const std::function<void(const Bytes &)> &act) {
-  DIR *d = opendir(folder.c_str());
-  if (!d) return;
-  while (dirent *e = readdir(d))
-    if (Bytes n = e->d_name; n != "." && n != "..") act(folder + "/" + n);
-  closedir(d);
-}
-static void wipe(const Bytes &own) {
-  each(own, [](const Bytes &f) { unlink(f.c_str()); });
-  rmdir(own.c_str());
-}
-Bytes Board::place(const Clip &c) {
-  if (auto i = files.find(c.id); i != files.end() && !access(i->second.c_str(), F_OK))
+Board::Paths Board::place(const Clip &c) {
+  auto isThere = [](const Bytes &path) { return !access(path.c_str(), F_OK); };
+  if (auto i = files.find(c.id);
+      i != files.end() && std::all_of(i->second.begin(), i->second.end(), isThere))
     return i->second;
-  Bytes own = filesFolder() + "/" + hex(c.id.substr(0, 4)), path = own + "/" + c.name;
+  Bytes own = filesFolder() + "/" + hex(c.id.substr(0, 4));
   makeFolders(own);
-  int f = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-  if (f < 0) return "";
-  bool ok = writeAll(f, c.text());
-  if (close(f) || !ok) {
-    wipe(own);
-    return "";
+  Paths all;
+  for (auto &file : c.files()) {
+    Bytes path = own + "/" + file.name;
+    int f = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    bool ok = f >= 0 && writeAll(f, c.inside(file));
+    if (f < 0 || close(f) || !ok) {
+      wipe(own);
+      return {};
+    }
+    all.push_back(path);
   }
-  return files[c.id] = path;
+  return files[c.id] = all;
 }
 /// Only files that can still be pasted keep their place.
 void Board::tidy(const std::vector<Clip> &kept) {
   static bool first = true;
   if (std::exchange(first, false))  // what the last run left could still be pasted for a day
-    each(filesFolder(), [](const Bytes &own) {
+    each(filesFolder(), [](const Bytes &name) {
+      Bytes own = filesFolder() + "/" + name;
       struct stat s;
       if (!stat(own.c_str(), &s) && S_ISDIR(s.st_mode) && wallMs() / 1000 - s.st_mtime > 86400)
         wipe(own);
@@ -179,7 +200,7 @@ void Board::tidy(const std::vector<Clip> &kept) {
     if (ours && f.first == held.id) return false;
     for (auto &c : kept)
       if (c.id == f.first) return false;
-    wipe(f.second.substr(0, f.second.rfind('/')));
+    wipe(f.second[0].substr(0, f.second[0].rfind('/')));
     return true;
   });
 }

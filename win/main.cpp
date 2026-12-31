@@ -7,7 +7,13 @@ HWND window;
 const char *const networkHint =
     "Stay on the same Wi-Fi. If Windows asks about the network, choose Allow.";
 
+static bool withWindowsKey = true;  // the shortcut
+Bytes howToOpen() {
+  return Bytes(withWindowsKey ? "Win" : "Ctrl") + " Alt V shows everything you copied";
+}
+
 static void stopEverything() {
+  app->keepHistory(true);
   app->swap();  // who never clicks Restart gets the update the next time
   app->link.stop();
   goodbye();
@@ -214,8 +220,10 @@ int WINAPI wWinMain(HINSTANCE me, HINSTANCE, PWSTR line, int) {
   app = &it;
   tray(NIM_ADD);
   bool keys = !testing || GetEnvironmentVariableW(L"SHLORP_KEYS", nullptr, 0);
-  if (keys && !RegisterHotKey(window, 1, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 'V'))
+  if (keys && !RegisterHotKey(window, 1, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 'V')) {
+    withWindowsKey = false;
     RegisterHotKey(window, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V');
+  }
   app->board.start();
   app->browseAgain();
   app->link.start();

@@ -177,6 +177,7 @@
                 "at \(selected)",
                 "offer \(model.selected.flatMap(model.offer)?.name ?? "-")",
                 "big \(model.tooBig ?? "-")",
+                "peek \(model.peek?.detail ?? "-")",
                 "tall \(Int(model.listHeight))",
                 "waiting \(model.waiting.count)",
                 "update \(model.update ?? "-")",

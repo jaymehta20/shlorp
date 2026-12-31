@@ -40,10 +40,11 @@ void App::mouseUp(float x, float y) {
 /// False when it has no meaning here.
 bool App::key(Press k) {
   if (k == Press::esc) {
+    if (peek) return stopLooking(), true;
     query.empty() || face != Face::list ? close(false) : setQuery("");
     return true;
   }
-  if (face == Face::code || face == Face::looking) return false;
+  if (face != Face::list) return false;
   switch (k) {
     case Press::esc:
       break;
@@ -54,10 +55,10 @@ bool App::key(Press k) {
       move(-1);
       break;
     case Press::pageDown:
-      move(6);
+      peek ? scrollBy(peek->tall * .9f) : move(6);
       break;
     case Press::pageUp:
-      move(-6);
+      peek ? scrollBy(peek->tall * -.9f) : move(-6);
       break;
     case Press::enter:
       copySelected(true);
@@ -91,8 +92,13 @@ bool App::key(Press k) {
   }
   return true;
 }
+void App::scrollBy(float points) {
+  (peek ? peek->scroll : scroll) += points;
+  dirty = true;
+}
 /// Also what was pasted.
 void App::typed(const Bytes &text) {
+  if (text == " " && space()) return;
   if (face != Face::list || query.size() >= 200) return;
   Bytes t = text;
   std::erase_if(t, [](char c) { return uint8_t(c) < 32 || c == 127; });

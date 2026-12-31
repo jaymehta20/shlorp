@@ -47,14 +47,9 @@ class Model(private val app: App) {
     /** The picture on the phone's clipboard: other apps read our file when they paste it. */
     private var lent = store.getString("lent", null)
 
-    /**
-     * Pictures of this run. The history is not kept, so neither are they. Not the cache folder:
-     * Android empties that when it likes.
-     */
-    private val folder =
-        File(app.filesDir, "copies").apply {
-            listFiles()?.forEach { if (it.name != lent) it.delete() }
-        }
+    /** Pictures and files. Not the cache folder: Android empties that when it likes. */
+    private val folder = File(app.filesDir, "copies")
+    private val shelf = Shelf(File(app.filesDir, "history"), folder)
     val codes = Codes(app)
     val link = Link(app, app.scope, folder, ::arrived, codes::listen)
 
@@ -64,6 +59,10 @@ class Model(private val app: App) {
     private val board = app.getSystemService(ClipboardManager::class.java)
 
     init {
+        clips += shelf.read()
+        clips.forEach { link.seen += it.id }
+        val used = clips.mapNotNull { it.file?.name } + lent
+        folder.listFiles()?.forEach { if (it.name !in used) it.delete() }
         link.changed = {
             if (link.devices.isEmpty()) Stay.stop(app)
             guide.look()
@@ -121,6 +120,8 @@ class Model(private val app: App) {
         val out = clips.filter(which)
         clips.removeAll(out)
         out.forEach { if (it.file?.name != lent) it.file?.delete() }
+        val now = clips.toList()
+        app.scope.launch { shelf.keep(now) }
     }
 
     private fun lend(file: File?) {
@@ -135,6 +136,12 @@ class Model(private val app: App) {
         shown?.clip?.let { if (it !== clip) it.big = null }
         gone = null
         shown = Shown(clip, fell)
+    }
+
+    /** The small picture for the list. After a restart nobody has made it yet. */
+    suspend fun preview(clip: Clip) {
+        if (clip.file != null && clip.look == Clip.Look.Image && clip.thumb == null)
+            clip.thumb = withContext(IO) { decode(clip.file, 120) }
     }
 
     /** The screen asks for the big picture when it shows one, and only then. */
@@ -161,10 +168,8 @@ class Model(private val app: App) {
      */
     private fun arrived(clip: Clip) {
         app.scope.launch {
-            if (clip.file != null && clip.look == Clip.Look.Image) {
-                clip.thumb = withContext(IO) { decode(clip.file, 120) }
-                if (link.visible) enlarge(clip)
-            }
+            preview(clip)
+            if (link.visible) enlarge(clip)
             read() // something copied here a moment ago must not be lost under this one
             add(clip)
             if (clips.first() === clip && !clip.late) {
@@ -270,14 +275,15 @@ class Model(private val app: App) {
             clip.text.ifEmpty { clip.file.name },
         )
 
-    private fun typeOf(clip: Clip) =
-        MimeTypeMap.getSingleton().getMimeTypeFromExtension(clip.file!!.extension.lowercase())
+    private fun typeOf(name: String) =
+        MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
 
     fun open(clip: Clip) {
         files.done()
         val look =
             Intent(Intent.ACTION_VIEW)
-                .setDataAndType(address(clip), typeOf(clip) ?: "*/*")
+                .setDataAndType(address(clip), typeOf(clip.text) ?: "*/*")
                 .addFlags(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK,
                 )
@@ -291,20 +297,20 @@ class Model(private val app: App) {
             val saved =
                 withContext(IO) {
                     val all = app.contentResolver
-                    val card = ContentValues()
-                    card.put(MediaStore.Downloads.DISPLAY_NAME, clip.text)
-                    card.put(
-                        MediaStore.Downloads.MIME_TYPE,
-                        typeOf(clip) ?: "application/octet-stream",
-                    )
-                    var there: Uri? = null
+                    val there = mutableListOf<Uri>()
                     runCatching {
-                        there = all.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, card)
-                        all.openOutputStream(there!!)!!.use { out ->
-                            clip.file!!.inputStream().use { it.copyTo(out) }
+                        for (part in clip.parts) {
+                            val card = ContentValues()
+                            card.put(MediaStore.Downloads.DISPLAY_NAME, part.name)
+                            card.put(
+                                MediaStore.Downloads.MIME_TYPE,
+                                typeOf(part.name) ?: "application/octet-stream",
+                            )
+                            there += all.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, card)!!
+                            all.openOutputStream(there.last())!!.use { clip.copy(part, it) }
                         }
                     }
-                        .onFailure { there?.let { half -> all.delete(half, null, null) } }
+                        .onFailure { there.forEach { half -> all.delete(half, null, null) } }
                 }
             say(if (saved.isSuccess) "Saved in Downloads" else "It could not be saved")
         }
@@ -335,7 +341,7 @@ class Model(private val app: App) {
             copied(new)
         }
         if (uri != null && (about.hasMimeType("image/*") || item.text == null))
-            return load(uri, ::show)
+            return load(urisOf(data), ::show)
         val text = item.text?.toString() ?: return
         if (text.isNotBlank()) show(Clip.of(text))
     }
@@ -368,12 +374,16 @@ class Model(private val app: App) {
                 return then(it)
             }
         if (uri != null && (about.hasMimeType("image/*") || item.text == null))
-            return load(uri) { then(it) }
+            return load(urisOf(data)) { then(it) }
         then(
             item.text?.toString()?.takeIf { it.isNotBlank() }?.let(::known)
                 ?: null.also { say("Nothing on the clipboard") },
         )
     }
+
+    /** Copied files come one by one. */
+    private fun urisOf(data: ClipData) =
+        (0 until data.itemCount).mapNotNull { data.getItemAt(it).uri }
 
     private fun known(text: String) =
         Clip.of(text).let { c -> clips.firstOrNull { it.same(c) } ?: c }
@@ -388,16 +398,22 @@ class Model(private val app: App) {
         show(clip)
     }
 
-    fun load(uri: Uri, then: (Clip) -> Unit) {
+    /** A picture, a file, or several of them. */
+    fun load(uris: List<Uri>, then: (Clip) -> Unit) {
+        if (uris.size > MAX_FILES) return say("Too many to send. $MAX_FILES files is the limit.")
         app.scope.launch {
             val clip = runCatching {
                 withContext(IO) {
-                    take(uri)?.also {
-                        if (it.look == Clip.Look.Image) it.thumb = decode(it.file!!, 120)
-                    }
+                    if (uris.size == 1) take(uris[0])
+                    else
+                        Clip.save(
+                            uris.map { nameOf(it) to { app.contentResolver.openInputStream(it)!! } },
+                            folder,
+                        )
                 }
             }
             val got = clip.getOrNull()
+            got?.let { preview(it) }
             if (got != null && got.size > 0) return@launch then(got)
             got?.file?.delete()
             say(
@@ -427,13 +443,19 @@ class Model(private val app: App) {
                 c.file.delete()
             }
         }
+        return Clip.save(from.openInputStream(uri)!!, folder, nameOf(uri).asFileName())
+    }
+
+    private fun nameOf(uri: Uri): String {
+        val from = app.contentResolver
         var name =
             from.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             } ?: uri.lastPathSegment?.substringAfterLast('/') ?: ""
         if ('.' !in name)
-            MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { name += ".$it" }
-        return Clip.save(from.openInputStream(uri)!!, folder, name.asFileName())
+            MimeTypeMap.getSingleton().getExtensionFromMimeType(from.getType(uri))
+                ?.let { name += ".$it" }
+        return name
     }
 
     companion object {

@@ -130,7 +130,8 @@ class Link(
             Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME)
                 ?: Build.MODEL
 
-    private val seen = ArrayDeque<String>()
+    /** Copies that are here. One that comes again only gets its answer again. */
+    internal val seen = ArrayDeque<String>()
     private val strangers = ArrayDeque<Wire>()
     private var guesses = 0
     private var agree = {}
@@ -475,6 +476,7 @@ class Link(
         d.session?.wire?.close()
         d.session = s
         d.files = false
+        d.several = false
         d.near = true
         d.air = wire.slow
         d.forgotten = false
@@ -489,6 +491,7 @@ class Link(
         try {
             s.post(Kind.ROSTER, circle.roster())
             s.post(Kind.PING, byteArrayOf(2)) // files are welcome
+            s.post(Kind.PING, byteArrayOf(6)) // also several at once
             if (awaitCode()) s.post(Kind.PING, byteArrayOf(1))
             if (awake()) s.post(Kind.PING, byteArrayOf(3))
             flush(d)
@@ -531,10 +534,11 @@ class Link(
                             }
                     Kind.PING -> {
                         s.post(Kind.PONG)
-                        if (body.firstOrNull() == 2.toByte()) {
-                            d.files = true
-                            flush(d)
+                        when (body.firstOrNull()?.toInt()) {
+                            2 -> d.files = true
+                            6 -> d.several = true
                         }
+                        flush(d)
                         if (body.isEmpty()) awaitCode()
                     }
                     Kind.ROSTER -> heard(body)

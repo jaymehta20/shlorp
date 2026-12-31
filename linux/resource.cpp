@@ -14,6 +14,7 @@
 FILE_INSIDE(1, "../shared/dog.png")
 FILE_INSIDE(2, "../shared/dog-blink.png")
 FILE_INSIDE(3, "../shared/dog-menu.png")
+FILE_INSIDE(4, "../shared/qr.png")
 FILE_INSIDE(400, "../pc/ui-400.ttf")
 FILE_INSIDE(500, "../pc/ui-500.ttf")
 FILE_INSIDE(600, "../pc/ui-600.ttf")
@@ -26,6 +27,8 @@ Bytes resource(int id) {
       return Bytes(file2, file2end);
     case 3:
       return Bytes(file3, file3end);
+    case 4:
+      return Bytes(file4, file4end);
     case 400:
       return Bytes(file400, file400end);
     case 500:

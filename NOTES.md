@@ -15,7 +15,8 @@ carries things through it.
   into a list you can search. On a Mac without a notch the same shape hangs from the menu bar.
 - **Windows:** the same shape, from the top edge of the screen.
 - **Phone:** the big card is what is on the clipboard, or a file that just came. Its button sends it,
-  and so does a swipe up. Opening the app sends nothing by itself. A tap on a row puts that one on the clipboard, so it becomes the big card.
+  and so does a swipe up. Opening the app sends nothing by itself. A tap on a row puts that one on the
+  clipboard, so it becomes the big card.
 - One history, the same everywhere.
 - On a computer the list is as tall as what is in it, up to seven copies.
 - Colour comes from the copies themselves. Green is only for the main button and good news.
@@ -26,18 +27,16 @@ carries things through it.
 
 ## The first five minutes
 
-On the Mac and on Android. Windows and Linux do not have this yet.
-
-- **Each device helps you to the other.** The Mac shows a code for the camera of a phone
+- **Each device helps you to the other.** A computer shows a code for the camera of a phone
   (`shared/qr.png`, the address of the website), and the phone a link to share. The phone first looks
   for 2.5 seconds, because the other one is often open already.
 - **Setup ends when something went there and something came back,** not when two devices are connected.
   You copy on the computer, it falls out of the camera hole, and you send it back. Every step can be
-  skipped, and only the first device of a phone or a Mac starts it.
+  skipped, and only the first device of a phone or a computer starts it.
 - **The quick settings button is learned there,** because it is the fast way from any app. Android puts
   a new button on the last page and has no way to ask for a better place, so the text says where it is.
-- **After that one hint at a time** (`Guide.kt`): the notification for files, and after three copies sent
-  with the button in the app a faster way. Who uses it or closes it does not see it again.
+- **After that one hint at a time** (`Guide.kt`): the notification for files, and after three copies
+  sent with the button in the app a faster way. Who uses it or closes it does not see it again.
 
 ## Decisions
 
@@ -76,11 +75,12 @@ On the Mac and on Android. Windows and Linux do not have this yet.
 - **A copy that waited while something newer was copied** goes in the history, not on the clipboard.
 - **What comes late does not surprise you.** A copy from a computer that is over five minutes old when
   it arrives goes in the history too, without a card, a notch or your clipboard.
-- **Any file, one at a time, up to 64 MB.** Folders and several files at once stay where they are, and
-  so does a file that was cut on Windows. A computer puts a file it gets in a temporary folder, marked
-  as downloaded, and on the clipboard, and deletes it when something else is copied. A phone shows it
-  with Open and Save, and leaves its clipboard alone. When Shlorp is closed, a notification does. It
-  makes no sound, because every file you copy on the computer comes. Text comes without one.
+- **Any file, or up to 500 at once, 64 MB together.** Folders stay where they are with everything that
+  was copied with them, and so does a file that was cut on Windows or Linux. A computer puts what it
+  gets in a temporary folder, marked as downloaded, and on the clipboard, and deletes it when
+  something else is copied. A phone shows it with Open and Save, or Save all, and leaves its clipboard
+  alone. When Shlorp is closed, a notification does. It makes no sound, because every file you copy on
+  the computer comes. Text comes without one.
 - **What is too big says nothing when you copy it,** because you may not want to send it at all. The
   list has one quiet line about it, until something else is on the clipboard.
 - **A copy that is good for one more thing gets one button:** Open, Mail, Call, Maps or Calendar. It
@@ -93,14 +93,23 @@ On the Mac and on Android. Windows and Linux do not have this yet.
 - **Links lose what only follows you** (`utm_`, `fbclid` and the like) in the list and on the other
   devices. The clipboard you copied to is left alone.
 - **Deleting a copy is only for that list.** The other devices keep theirs, and the clipboard too.
-- **The history is gone when the app quits.** It holds 100 copies or 128 MB, and one copy can be
-  64 MB.
+- **Space shows a copy big,** all of a text, a photo or the names of the files, and the arrows go on to
+  the next one. In the search it is a space as soon as something is typed. Only on computers: on a phone
+  the big card does that.
+- **The history is still there after a restart.** It holds 100 copies or 128 MB, and one copy can be
+  64 MB. Every copy is a file of its own that is gone as soon as the copy leaves the list. Keys, card
+  numbers and login codes never get there. On a computer the files are sealed with a key made from the
+  one of the device. That key is on the same disk, in a file only its user can read, so this helps
+  against who finds only the files, and not against a program that runs as you. On a phone Android
+  encrypts everything an app keeps, and no other app can read it. No backup of the Mac or the phone
+  takes the history with it.
 
 ## Mac (`mac/`)
 
 - `Sources/Core` is keys, connections, pairing, the waiting line and the history. `Device.swift` is
-  who is yours, `Link.swift` the connections. `Sources/Shlorp` is the clipboard, the notch and the
-  views. `Sources/PhoneSide` and `fakephone` are a pretend phone for the tests.
+  who is yours, `Link.swift` the connections, `Shelf.swift` the history on the disk. `Sources/Shlorp`
+  is the clipboard, the notch and the views. `Sources/PhoneSide` and `fakephone` are a pretend phone
+  for the tests.
 - `Smart.swift` in Core is what a text is, and the one in Shlorp what to offer for it. The examples in
   `test/copies.txt` are shared by the tests of all the apps.
 - Searching also finds words in pictures. Reading them takes over 100 MB, so the app starts itself
@@ -123,10 +132,10 @@ On the Mac and on Android. Windows and Linux do not have this yet.
 
 ## Android (`android/`)
 
-- `Wire.kt` is keys and messages, `Device.kt` who is yours, `Link.kt` the connections, `Model.kt`
-  the history and the clipboard, `Hole.kt` the camera hole, `Look.kt` colours and cards, `Main.kt`
-  and `Parts.kt` the screens, `Send.kt` and `Tile.kt` sending from other apps, `App.kt` the service
-  that keeps it alive.
+- `Wire.kt` is keys and messages, `Device.kt` who is yours, `Link.kt` the connections, `Model.kt` the
+  history and the clipboard, `Shelf.kt` the history on the disk, `Hole.kt` the camera hole, `Look.kt`
+  colours and cards, `Main.kt` and `Parts.kt` the screens, `Send.kt` and `Tile.kt` sending from other
+  apps, `App.kt` the service that keeps it alive.
 - `Smart.kt` is what a text is and what to offer for it. Addresses and dates come from Android itself,
   and not every phone knows them.
 - `Guide.kt` is what a new user sees, and the hints after that. `Files.kt` is the notification.
@@ -145,6 +154,7 @@ On the Mac and on Android. Windows and Linux do not have this yet.
 - `core.cpp` is the Core of the Mac again. It has nothing of a system in it, so it also builds on a
   Mac, where the tests run it against the real Mac app.
 - `smart.cpp` is what a text is, by hand, because the regular expressions of C++ are slow and big.
+- `shelf` is the history on the disk, and `peek` a copy shown big.
 - `app` is what the app does, `shape` how big it is, `view` what is in it, `input` and `menu` what the
   mouse and the keys mean, `update` looks for a new version. `draw.h` and the end of `app.h` say what
   each system has to bring: drawing, a window, the clipboard, menus, files.
@@ -210,9 +220,11 @@ On the Mac and on Android. Windows and Linux do not have this yet.
 - A change in `site/` goes online by itself when it is pushed (`site.yml`), with the downloads that are
   already there. Vercel does not build anything: the apps are not in the repository, so a page it built
   would have no downloads. `vercel.json` at the top switches that off.
-- GitHub needs four secrets: `SHLORP_KEYS` (`tar cz -C ~/.shlorp-release . | base64`),
-  `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. For Google Play it has no secret, only two
-  variables: `PLAY_PROVIDER` and `PLAY_ACCOUNT`.
+- Everything from others that a build runs has an exact version, because the build has the keys.
+  Dependabot asks once a month to raise them.
+- GitHub needs six secrets: `SHLORP_KEYS` (`tar cz -C ~/.shlorp-release . | base64`),
+  `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. For Google Play there is no key, only two
+  names: `PLAY_PROVIDER` and `PLAY_ACCOUNT`, kept out of the logs.
 - The keys are in `~/.shlorp-release`: `update.pem` signs the list of versions, `mac.*` is the
   certificate for the Mac, `android-play.jks` the Android key. **Without them nobody can be updated
   any more.**
@@ -294,13 +306,13 @@ Release builds, Apple silicon and a Pixel 7.
 
 | | Mac | Android |
 |---|---|---|
-| Size | 1.1 MB | 2.0 MB |
+| Size | 1.2 MB | 2.1 MB |
 | From ⌘C to the phone has it, another app open | 81 ms on a Pixel 7, 119 on a Poco F1 | |
 | Opens in | 13 ms | 0.15 to 0.4 s, from nothing |
 | Memory at rest | 31 MB | 11 MB, or 35 after you have opened it |
 | Processor at rest | 0.01 s in 6 s | nothing until something happens |
 
-The Windows and Linux apps are 0.6 MB each: built for size (`-Os`), without the names of types that
+The Windows and Linux apps are 0.7 MB each: built for size (`-Os`), without the names of types that
 C++ keeps for a crash. Before 0.5.0-alpha.2 a copy took 0.37 s to a phone. One in ten still takes
 twice as long as usual, because the Wi-Fi of the Mac itself pauses now and then, also to the router.
 Of the Android app, 4% is ours. The rest is mostly Compose.

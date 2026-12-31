@@ -23,6 +23,8 @@ struct News: Equatable {
     private(set) var face = Face.idle
     private(set) var rows: [Clip] = []
     private(set) var selected: Data?
+    /// The selected copy, big.
+    private(set) var peek: Peek?
     private(set) var justCopied: Data?
     /// A word on one row for a moment, such as Sent.
     private(set) var note: (id: Data, says: String)?
@@ -42,6 +44,7 @@ struct News: Equatable {
     var query = "" {
         didSet {
             if query != oldValue {
+                (peek, browsing) = (nil, false)
                 refresh(animated: false)  // typing is never made to wait for a movement
                 select(rows.first?.id)
                 query.isEmpty ? reader?.cancel() : readPictures()
@@ -57,6 +60,13 @@ struct News: Equatable {
     @ObservationIgnored let clipboard: Clipboard
     @ObservationIgnored let updater = Updater()
     @ObservationIgnored private var history = History()
+    @ObservationIgnored let shelf: Shelf
+    /// What was there before a restart is back, so from now on the disk follows the list.
+    @ObservationIgnored private var isLoaded = false
+    /// Secrets and login codes: they leave by themselves, and never go on the disk.
+    @ObservationIgnored private var brief: Set<Data> = []
+    /// The arrow keys were used last, so Space does not belong to the search.
+    @ObservationIgnored private var browsing = false
     /// Opened from the menu bar: then it hangs under the icon and leaves the notch alone.
     @ObservationIgnored private(set) var underIcon = false
     @ObservationIgnored private var isOpen = false
@@ -73,8 +83,8 @@ struct News: Equatable {
     /// The mouse is on the news: then it stays.
     @ObservationIgnored var reading = false
 
-    init(link: Link, clipboard: Clipboard) {
-        (self.link, self.clipboard) = (link, clipboard)
+    init(link: Link, clipboard: Clipboard, shelf: Shelf) {
+        (self.link, self.clipboard, self.shelf) = (link, clipboard, shelf)
         link.changed = { [unowned self] in linkChanged() }
         link.arrived = { [unowned self] in arrived($0) }
         link.joined = { [unowned self] device in
@@ -98,6 +108,15 @@ struct News: Equatable {
         }
         updater.found = { [unowned self] in looked($0, asked: $1) }
         linkChanged()
+        Task {
+            let old = await shelf.load()
+            history.add(old: old)
+            isLoaded = true
+            refresh()
+            if selected == nil { selected = rows.first?.id }
+            tidy()
+            for clip in old { await furnish(clip) }
+        }
     }
 
     private func looked(_ answer: Updater.Answer, asked: Bool) {
@@ -174,33 +193,40 @@ struct News: Equatable {
 
     private func add(_ clip: Clip) {
         history.add(clip)
-        if case .image(let data) = clip.body {
-            Task {
-                if let small = await Task.detached(
-                    priority: .userInitiated, operation: { thumbnail(data) }
-                ).value {
-                    thumbs[clip.id] = small
-                }
-            }
-        }
-        Task {
-            offers[clip.id] = await Task.detached { Offer.find(in: clip) }.value
-        }
+        Task { await furnish(clip) }
         let fromPhone = link.devices.contains { $0.name == clip.from && $0.kind.isPhone }
         if clip.look == .secret || fromPhone && clip.isCode {
+            brief.insert(clip.id)
             Task {
                 try? await Task.sleep(for: forgetAfter)
                 remove(clip.id)
             }
         }
-        let first = selected == rows.first?.id
+        let first = selected == rows.first?.id && peek == nil
         refresh()
         if first { selected = rows.first?.id }
         tidy()
     }
+    /// What a row shows besides the title.
+    private func furnish(_ clip: Clip) async {
+        let (thumb, offer) = await Task.detached(priority: .userInitiated) {
+            if case .image(let data) = clip.body {
+                (thumbnail(data), Offer?.none)
+            } else {
+                (nil, Offer.find(in: clip))
+            }
+        }.value
+        guard history.clips.contains(where: { $0.id == clip.id }) else { return }
+        thumbs[clip.id] = thumb
+        offers[clip.id] = offer
+    }
     /// What is not in the history any more leaves nothing behind.
     private func tidy() {
         let ids = Set(history.clips.map(\.id))
+        brief.formIntersection(ids)
+        if isLoaded {
+            shelf.keep(history.clips.filter { !brief.contains($0.id) }, link.circle.me)
+        }
         thumbs = thumbs.filter { ids.contains($0.key) }
         offers = offers.filter { ids.contains($0.key) }
         words = words.filter { ids.contains($0.key) }
@@ -213,6 +239,7 @@ struct News: Equatable {
         history.remove(id)
         refresh()
         if selected == id { selected = rows.isEmpty ? nil : rows[min(at ?? 0, rows.count - 1)].id }
+        if peek != nil { look() }
         tidy()
     }
     func removeSelected() { if let selected { remove(selected) } }
@@ -234,7 +261,7 @@ struct News: Equatable {
     }
     var showsTooBig: Bool { tooBig != nil && query.isEmpty }
     private func fit(animated: Bool = true) {
-        guard face == .list, listHeight != shownHeight else { return }
+        guard face == .list, peek == nil, listHeight != shownHeight else { return }
         shownHeight = listHeight
         show(.list, underIcon, animated) {}
     }
@@ -283,7 +310,35 @@ struct News: Equatable {
     func clear() {
         history.clear()
         refresh()
+        stopLooking()
         tidy()
+    }
+
+    // MARK: looking closer
+
+    /// Space: true when it was not meant for the search.
+    func space() -> Bool {
+        guard peek != nil || query.isEmpty || browsing, !rows.isEmpty else { return false }
+        peek == nil ? look() : stopLooking()
+        return true
+    }
+    func look() {
+        guard let clip = rows.first(where: { $0.id == selected }) else { return stopLooking() }
+        let next = Peek(clip)
+        if case .image(let data) = clip.body {
+            Task {
+                let big = await Task.detached(priority: .userInitiated) {
+                    thumbnail(data, most: Int(Peek.width * 2))
+                }.value
+                if peek?.clip.id == clip.id { peek?.what = .picture(big) }
+            }
+        }
+        show(.list, underIcon, true) { peek = next }
+    }
+    func stopLooking() {
+        guard peek != nil else { return }
+        shownHeight = listHeight
+        show(.list, underIcon, true) { peek = nil }
     }
 
     // MARK: words in pictures
@@ -329,9 +384,11 @@ struct News: Equatable {
     func select(_ id: Data?) { selected = id }
     func move(_ by: Int) {
         guard !rows.isEmpty else { return }
+        browsing = true
         let at = rows.firstIndex { $0.id == selected } ?? 0
         selected = rows[min(rows.count - 1, max(0, at + by))].id
         scrollTo = selected
+        if peek != nil { look() }
     }
 
     func toggle(animated: Bool = true) {
@@ -364,6 +421,7 @@ struct News: Equatable {
         link.check()
         allowed = clipboard.allowed
         (isOpen, query, arrivedID, scrollTo) = (true, "", nil, nil)
+        (peek, browsing) = (nil, false)
         refresh()
         selected = rows.first?.id
         // opening the list always wins over a setup message that is still up
@@ -452,6 +510,6 @@ struct News: Equatable {
             }
         guard next != face else { return }
         shownHeight = listHeight
-        show(next, underIcon, animated) { face = next }
+        show(next, underIcon, animated) { (face, peek) = (next, nil) }
     }
 }

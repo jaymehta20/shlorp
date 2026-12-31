@@ -60,7 +60,14 @@ static Pic pixels(IWICBitmapSource *s, REFWICPixelFormatGUID format) {
   p.h = int(h);
   return p;
 }
-Pic decode(const char *data, size_t size, int square) {
+static Com<IWICBitmapSource> scaled(IWICBitmapSource *s, UINT w, UINT h) {
+  Com<IWICBitmapScaler> z;
+  if (FAILED(wic()->CreateBitmapScaler(&z)) ||
+      FAILED(z->Initialize(s, w, h, WICBitmapInterpolationModeFant)))
+    return nullptr;
+  return z;
+}
+Pic decode(const char *data, size_t size, int square, int mostW, int mostH) {
   auto s = open(data, size);
   UINT w, h;
   if (!s || FAILED(s->GetSize(&w, &h)) || !w || !h) return {};
@@ -68,16 +75,20 @@ Pic decode(const char *data, size_t size, int square) {
     double k = double(square) / std::min(w, h);
     UINT a = std::max<UINT>(UINT(square), UINT(w * k + .5)),
          b = std::max<UINT>(UINT(square), UINT(h * k + .5));
-    Com<IWICBitmapScaler> z;
     Com<IWICBitmapClipper> c;
     WICRect r{int(a - UINT(square)) / 2, int(b - UINT(square)) / 2, square, square};
-    if (FAILED(wic()->CreateBitmapScaler(&z)) ||
-        FAILED(z->Initialize(s.Get(), a, b, WICBitmapInterpolationModeFant)) ||
-        FAILED(wic()->CreateBitmapClipper(&c)) || FAILED(c->Initialize(z.Get(), &r)))
+    s = scaled(s.Get(), a, b);
+    if (!s || FAILED(wic()->CreateBitmapClipper(&c)) || FAILED(c->Initialize(s.Get(), &r)))
       return {};
     s = c;
+  } else if (double k = std::min(double(mostW) / w, double(mostH) / h); k > 0 && k < 1) {
+    s = scaled(s.Get(), std::max(1u, UINT(w * k)), std::max(1u, UINT(h * k)));
+    if (!s) return {};
   }
-  return pixels(s.Get(), GUID_WICPixelFormat32bppPBGRA);
+  Pic p = pixels(s.Get(), GUID_WICPixelFormat32bppPBGRA);
+  p.fullW = int(w);
+  p.fullH = int(h);
+  return p;
 }
 static Bytes png(IWICBitmapSource *s) {
   Com<IStream> out;

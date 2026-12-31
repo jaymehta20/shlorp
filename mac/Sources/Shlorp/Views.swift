@@ -16,7 +16,11 @@ struct NotchView: View {
         case .idle: notch
         case .news: CGSize(width: max(330, notch.width + 130), height: notch.height + 62)
         case .list:
-            CGSize(width: max(400, notch.width + 210), height: head(notch) + model.listHeight)
+            if let peek = model.peek {
+                CGSize(width: Peek.width, height: head(notch) + peek.height)
+            } else {
+                CGSize(width: max(400, notch.width + 210), height: head(notch) + model.listHeight)
+            }
         case .looking(let found, _):
             CGSize(
                 width: 340,
@@ -239,31 +243,47 @@ private struct ListView: View {
             }
             .padding(.leading, 18).padding(.trailing, 9).frame(height: NotchView.head(notch))
 
-            HStack(spacing: 10) {
-                Icon.search.view().foregroundStyle(Color.soft)
-                TextField("", text: $model.query)
-                    .textFieldStyle(.plain).font(.shlorp(17)).focused($searching)
-                    .accessibilityLabel("Search copies")
-                    .overlay(alignment: .leading) {
-                        if model.query.isEmpty {
-                            Text("Search").font(.shlorp(17)).foregroundStyle(Color(white: 0.55))
-                                .allowsHitTesting(false).accessibilityHidden(true)
-                        }
-                    }
+            // it stays there under a copy that is shown big, with the keyboard and its place
+            ZStack(alignment: .top) {
+                VStack(spacing: 0) { content }
+                    .opacity(model.peek == nil ? 1 : 0)
+                    .allowsHitTesting(model.peek == nil)
+                    .accessibilityHidden(model.peek != nil)
+                if let peek = model.peek {
+                    PeekView(
+                        peek: peek, age: age(peek.clip.date), copy: { model.copySelected() },
+                        close: model.stopLooking
+                    ).frame(height: peek.height).id(peek.clip.id).transition(.opacity)
+                }
             }
-            .padding(.horizontal, 19).frame(height: 40)
-
-            if !model.allowed { todo("Shlorp can’t see what you copy", "Allow") { model.allow() } }
-            if model.devices.isEmpty {
-                todo("Get copies from your other devices", "Add") { model.addDevice() }
-            }
-            if let v = model.update {
-                todo("Shlorp \(v) is ready", "Restart") { model.installUpdate() }
-            }
-            if model.showsTooBig, let name = model.tooBig { tooBig(name) }
-            if model.rows.isEmpty { empty } else { list }
         }
         .onAppear { searching = true }
+    }
+
+    @ViewBuilder private var content: some View {
+        HStack(spacing: 10) {
+            Icon.search.view().foregroundStyle(Color.soft)
+            TextField("", text: $model.query)
+                .textFieldStyle(.plain).font(.shlorp(17)).focused($searching)
+                .accessibilityLabel("Search copies")
+                .overlay(alignment: .leading) {
+                    if model.query.isEmpty {
+                        Text("Search").font(.shlorp(17)).foregroundStyle(Color(white: 0.55))
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+        }
+        .padding(.horizontal, 19).frame(height: 40)
+
+        if !model.allowed { todo("Shlorp can’t see what you copy", "Allow") { model.allow() } }
+        if model.devices.isEmpty {
+            todo("Get copies from your other devices", "Add") { model.addDevice() }
+        }
+        if let v = model.update {
+            todo("Shlorp \(v) is ready", "Restart") { model.installUpdate() }
+        }
+        if model.showsTooBig, let name = model.tooBig { tooBig(name) }
+        if model.rows.isEmpty { empty } else { list }
     }
 
     private func todo(_ what: String, _ how: String, act: @escaping () -> Void) -> some View {
@@ -330,6 +350,10 @@ private struct ListView: View {
                             let all = model.link.devices
                             if let offer = model.offer(for: clip.id), offer != .send {
                                 Button(offer.name) { model.takeOffer(of: clip) }
+                            }
+                            Button("Look closer") {
+                                model.select(clip.id)
+                                model.look()
                             }
                             if clip.look == .image {
                                 Button("Copy the text in it") { model.copyWords(in: clip) }

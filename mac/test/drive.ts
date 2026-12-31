@@ -1,6 +1,6 @@
 // The real Mac app with a pretend phone. About 45 s; the notch opens and closes while it runs.
 // Run: mac/build.sh debug && bun mac/test/drive.ts photo.jpg. Pictures go to shots/.
-import { existsSync, readFileSync, truncateSync, writeFileSync } from 'fs'
+import { existsSync, readdirSync, readFileSync, truncateSync, writeFileSync } from 'fs'
 import {
   mac,
   newFolder,
@@ -87,7 +87,12 @@ async function pairing() {
 async function firstCopy(phone: ReturnType<typeof start>) {
   check('then it asks for a first copy', await app.say(), /first\(phone: true\)/)
   check('a card number does not count', await after('copy 4242 4242 4242 4242', 500), /first\(/)
-  check('the example is one', await after('example', 400), /news.*Who’s a good.*Sent to/, /board Who’s/)
+  check(
+    'the example is one',
+    await after('example', 400),
+    /news.*Who’s a good.*Sent to/,
+    /board Who’s/,
+  )
   await shot('3-first-copy')
   ok('and the phone has it', (await phone.say('got', /^got/)).includes('Who’s a good dog?'))
   phone.tell('text 14 Hill Road')
@@ -140,17 +145,66 @@ async function files(phone: ReturnType<typeof start>) {
   await app.say('clear')
   ok('it can still be pasted after Clear', existsSync(got))
   await after(`copyfile ${path}|${folder}`, 500)
-  check('several at once stay here', await after('copyfile ' + folder, 500), /rows \[\]/)
+  check('a folder stays here', await after('copyfile ' + folder, 500), /rows \[\]/)
   check('an older version does not get files', await after('copyfile ' + path, 500), /waiting 1/)
   ok('the old one is gone', !existsSync(got))
   await after('copy goes past it', 400)
   phone.tell('takesfiles')
   await sleep(700)
   check('a newer version does', await phone.say('got', /^got/), /goes past it.*type 3 of 31\d+/)
+
+  const two = folder + '/Notes for Maya.txt'
+  writeFileSync(two, 'Bring the charger, the blue folder and\nthe tickets.')
+  await after(`copyfile ${path}|${two}`, 500)
+  check(
+    'it still does not get several at once',
+    await phone.say('got', /^got/),
+    /type 3 of \d+ bytes"\]$/,
+  )
+  phone.tell('takesseveral')
+  await sleep(500)
+  check('one that takes them does', await phone.say('got', /^got/), /type 4 of 31\d+ bytes"\]$/)
+  phone.tell(`files ${path}|${path}|${two}`)
+  await sleep(700)
+  const several = await app.say()
+  check(
+    'several arrive together',
+    several,
+    /rows \["3 files: Tax return 2026.pdf, Tax return 2026 2.pdf, Notes/,
+  )
+  const place = onBoard(several).split('/').slice(0, -1).join('/')
+  ok('and can all be pasted', readdirSync(place).length === 3, several)
   await after('open', 500)
   await shot('5-file')
+  check('Space shows what is in it', await after('key 49', 500), /peek 3 files, /)
+  await shot('5-files-big')
   await after('close', 400)
   await app.say('clear')
+}
+
+/** Space, and what else the keys do then. */
+async function lookCloser() {
+  const [space, esc, enter, up, down] = ['key 49', 'key 53', 'key 36', 'key 126', 'key 125']
+  await after('copy ' + Array(60).fill('A long letter goes on, and on.').join(' '), 400)
+  await after('copy Oat milk, coriander, eggs, the good bread', 400)
+  await after('hotkey', 200)
+  check('Space shows the copy big', await after(space, 500), /peek 41 letters/)
+  await shot('19-look')
+  check('the arrows go on to the next one', await after(down, 500), /peek 1,?859 letters/)
+  await shot('20-look-long')
+  if (photo) {
+    for (let i = 0; i < 20 && !/peek .* × /.test(await app.say()); i++) await after(down, 60)
+    await sleep(500)
+    check('a photo too', await app.say(), /peek \d+ × \d+/)
+    await shot('21-look-photo')
+  }
+  check('Esc goes back to the list', await after(esc, 400), /peek - .*/, /\| list/)
+  check('typing goes back to the search', await after('find oat', 200), /peek -/, /rows \["Oat/)
+  check('and there Space is a space', await after(space, 200), /peek -/)
+  await app.say('find ')
+  await app.say(up)
+  await after(space, 300)
+  check('Enter copies it', await after(enter, 500), /\| idle/, /board Oat milk/)
 }
 
 async function keyboard() {
@@ -186,7 +240,9 @@ async function rowMenu(phone: ReturnType<typeof start>) {
   const state = await after('rowmenu Send to Pixel 7', 900)
   ok(
     'a right click on a row has a menu',
-    app.lines.some((line) => line.startsWith('menu ["Send to Pixel 7", "", "Delete"]')),
+    app.lines.some((line) =>
+      line.startsWith('menu ["Look closer", "Send to Pixel 7", "", "Delete"]'),
+    ),
   )
   check('the list stays open', state, /\| list/, /key true/)
   const got = await phone.say('got', /^got/)
@@ -301,7 +357,17 @@ async function menuBarIcon(phone: ReturnType<typeof start>) {
   await after('close', 500)
 }
 
-async function restart() {
+async function restart(phone: ReturnType<typeof start>) {
+  await app.say('clear')
+  const files = () => (existsSync(folder + '/history') ? readdirSync(folder + '/history') : [])
+  await after('copy Still here tomorrow', 400)
+  await after(`copyfile ${folder}/Notes for Maya.txt|${someFile().path}`, 500)
+  await after('copy 4242 4242 4242 4242', 400)
+  phone.tell('text 482913')
+  await sleep(500)
+  ok('codes and secrets are not on the disk', files().length === 2, files())
+  await app.say('copy Copied last')
+  await sleep(300) // it looks four times a second
   const cost = () => run('ps', '-o', 'rss=,time=', '-p', String(app.pid))
   const before = cost()
   await sleep(4000)
@@ -311,6 +377,15 @@ async function restart() {
   await app.until(/port [1-9]/, 'starts again')
   await sleep(500)
   check('remembers the phone', await app.say(), /idle/)
+  check(
+    'and what was copied',
+    await app.say(),
+    /rows \["Copied last", "2 files: Notes for Maya.txt, Tax[^"]*", "Still here tomorrow"\]/,
+  )
+  await after('open', 400)
+  check('two files can still be pasted', await after('key 125', 50), /at 1/)
+  check('from where they were', await after('key 36', 700), /board \/.*Notes for Maya.txt/)
+  ok('Clear also empties the disk', (await after('clear', 400)) !== '' && !files().length, files())
   const mode = run('stat', '-f', '%Lp', folder + '/devices.json')
   ok('the keys can only be read by you', mode === '600', mode)
   await app.quit()
@@ -322,12 +397,13 @@ await test(
     const phone = await pairing()
     await copies(phone)
     await keyboard()
+    await lookCloser()
     await files(phone)
     await awayAndBack(phone)
     await rowMenu(phone)
     await smart(phone)
     await menuBarIcon(phone)
-    await restart()
+    await restart(phone)
   },
   () => {
     app.kill()

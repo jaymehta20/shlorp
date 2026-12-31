@@ -9,11 +9,20 @@
 inline constexpr bool isAlpha =
     std::string_view(SHLORP_VERSION).find("alpha") != std::string_view::npos;
 
-enum class Face { idle, news, list, looking, code };
+enum class Face { idle, news, list, looking, code, first };
 
 struct News {
   int id = 0;
   Bytes title, detail, clip;
+};
+
+/// One copy, big.
+struct Peek {
+  static constexpr float width = 480;
+  Clip clip;
+  Bytes words, detail;
+  Pic pic;
+  float tall = 0, all = 0, scroll = 0;  // of the card, and of what is in it
 };
 
 /// A place that can be clicked. `row` is its place in the list, for the ones in the list.
@@ -58,6 +67,17 @@ struct App {
   std::function<void(const Bytes &)> openLink = ::openLink;  // tests only look
   Bytes tooBig;           // the name of what is on the clipboard and too big to send
   int forgetAfter = 600;  // seconds, for secrets and login codes
+  void copyExample();     // for who cannot think of anything to copy
+  void skipLesson();
+
+  // shelf.cpp
+  void keepHistory(bool now = false);
+
+  // peek.cpp
+  std::optional<Peek> peek;
+  bool space();
+  void look();
+  void stopLooking();
 
   // app.cpp: what is open
   Face face = Face::idle;
@@ -93,6 +113,7 @@ struct App {
   void mouseUp(float x, float y);
   bool key(Press);
   void typed(const Bytes &);
+  void scrollBy(float);
 
   // menu.cpp
   void menu();
@@ -109,9 +130,16 @@ struct App {
   std::map<Bytes, Pic> thumbs;
   Bytes justCopied, justSent;
   void tidyUp();
+  void makeThumbs(std::vector<Clip>);
+  bool browsing = false;  // the arrow keys were used last, so Space does not belong to the search
+  std::set<Bytes> brief;  // secrets and login codes: they leave by themselves, and are not kept
+  bool isRead = false;    // the history from before the restart is back
+  void readHistory();
   std::optional<News> news;
   int newsCount = 0;
   bool open = false;
+  /// What somebody who just connected their first device still has to see.
+  enum class Lesson { none, copy, shortcut } lesson = Lesson::none;
   Bytes updateFile;
   bool checking = false, askedForUpdate = false;
   int64_t checkedAt = 0;
@@ -132,7 +160,7 @@ struct App {
   void hide();
 
   // view.cpp
-  Pic dog, dogBlink;
+  Pic dog, dogBlink, qr;
   bool blink = false;
   int blinkTurn = 0;
   Box listBox() const;
@@ -143,7 +171,11 @@ struct App {
   void paintNews(Box);
   void paintList(Box);
   void paintRows(Box all, Box list);
+  void paintPeek(Box);
+  float peekHeight() const;
   void paintLooking(Box);
+  void paintFirst(Box);
+  bool isBrandNew() const { return link.circle.devices.empty() && link.found().empty(); }
   void paintCode(Box);
   void button(Box, const Bytes &title, bool main, Do act);
   void todo(Box, const Bytes &what, const Bytes &how, Do act);
@@ -154,14 +186,22 @@ struct App {
 };
 extern App *app;
 
+inline constexpr const char *example = "Who’s a good dog?";
 constexpr float rowHeight = 44;
+Bytes age(int64_t date);
 
 // ---- given by the system
 void post(Do);                         // runs on the main thread, from any thread
 void background(std::function<Do()>);  // elsewhere; what it returns runs on the main thread
-Bytes resource(int id);     // 1 the husky, 2 blinking, 3 for the menu bar, 400 to 600 the font
+Bytes resource(int id);     // 1 the husky, 2 blinking, 3 for the menu bar, 4 the code for a phone's
+                            // camera, 400 to 600 the font
 void save(const Circle &);  // who this computer is, and its devices: only for this user
 Circle load();
+// the history: a folder with a file for every copy, only for this user
+std::vector<Bytes> kept();
+std::optional<Bytes> readKept(const Bytes &name);
+bool writeKept(const Bytes &name, const Bytes &);
+void removeKept(const Bytes &name);
 void browse(std::function<void(std::map<Bytes, Found>)>);  // again: looks from the beginning
 void announce(const Bytes &name, uint16_t port, const Bytes &id);
 void goodbye();
@@ -174,6 +214,7 @@ void quit();
 std::optional<Bytes> download(const Bytes &url, size_t most);  // blocks: only in background()
 extern const char *const platform;     // what the list of updates calls this system
 extern const char *const networkHint;  // what to do when nothing is found
+Bytes howToOpen();                     // in a few words: the shortcut, or where to click
 
 // the window: only big enough for the shape and its shadow
 void chooseScreen(App &);  // the one you are looking at; sets the scale

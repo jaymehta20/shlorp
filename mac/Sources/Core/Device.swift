@@ -118,8 +118,10 @@ struct Hello {
     }
 }
 
-extension UInt16 {
+extension FixedWidthInteger {
     var bytes: Data { withUnsafeBytes(of: bigEndian) { Data($0) } }
+}
+extension UInt16 {
     init(_ two: Data) { self = two.reduce(0) { $0 << 8 | UInt16($1) } }
 }
 extension String {

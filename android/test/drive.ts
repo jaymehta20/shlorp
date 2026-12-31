@@ -1,8 +1,8 @@
 // The trial app on a phone or an emulator, against the real Mac app over the network. 1 to 2 min.
 // Run: android/gradlew -p android assembleTrial && mac/build.sh debug &&
 // [SERIAL=emulator-5554] bun android/test/drive.ts [photo.jpg]. Pictures go to shots/.
-import { readFileSync } from 'fs'
-import { mac, ok, sha256, shotsIn, sleep, someFile, test } from '../../test/kit'
+import { readFileSync, writeFileSync } from 'fs'
+import { mac, newFolder, ok, sha256, shotsIn, sleep, someFile, test } from '../../test/kit'
 import { adb, anyDevice, packageName, phone } from './phone'
 
 const photo = process.argv[2]
@@ -253,7 +253,47 @@ async function files() {
   await device.until(/shown Between again/, 'a text')
   await device.say('load ' + there)
   await device.until(/gone Tax return 2026.pdf sent 1 left 0/, 'and it can be sent from Shlorp')
+  await severalFiles(there)
   device.shell(`rm -f '${there}' '${saved}'`)
+}
+
+async function severalFiles(there: string) {
+  const folder = newFolder()
+  const names = ['Notes for Maya.txt', 'Tickets.pdf']
+  for (const name of names) writeFileSync(`${folder}/${name}`, 'This is ' + name)
+  const saved = () => names.map((name) => device.shell(`cat '/sdcard/Download/${name}'`)).join()
+  const remove = () => names.forEach((name) => device.shell(`rm -f '/sdcard/Download/${name}'`))
+  remove()
+  await macbook.say('copyfile ' + names.map((name) => `${folder}/${name}`).join('|'))
+  await device.until(/shown 2 files: Notes for Maya.txt, Tickets.pdf/, 'two files at once')
+  await sleep(900)
+  await device.shot('08-files')
+  ok('they can only be saved', !device.find('^Open"|Open'))
+  device.press('Save all')
+  await sleep(1500)
+  ok('Save puts both in Downloads', saved() === names.map((n) => 'This is ' + n).join(), saved())
+  remove()
+  const notes = '/data/local/tmp/notes.txt'
+  adb(device.serial, 'push', `${folder}/${names[0]}`, notes)
+  device.shell('chmod 644 ' + notes)
+  await device.say(`load ${there}|${notes}`)
+  await device.until(/gone 2 files: \S.* sent 1 left 0/, 'and two go back to the Mac')
+  await macbook.until(/rows? \S*"?2 files: /, 'which has them')
+  device.shell('rm -f ' + notes)
+}
+
+/** Android can end any app at any time. */
+async function restart() {
+  const listed = (state: string) => state.match(/clips \[(.*?)\] \|/)![1]
+  await device.say('look 4242 4242 4242 4242')
+  const before = await device.until(/clips \[•••• 4242/, 'a card number on top')
+  await sleep(500)
+  device.shell('am force-stop ' + packageName)
+  const after = await device.until(/devices \[MacBook\]/, 'back after a restart', 10000)
+  const kept = listed(before).split(', ').slice(1).join(', ')
+  ok('with everything it had, but not the card number', listed(after) === kept, [kept, after])
+  await sleep(900)
+  await device.shot('19-restart')
 }
 
 /** One at a time, and only for who does it the long way. */
@@ -387,6 +427,7 @@ await test(
     await smoothness()
     await fromOtherApps()
     await inTheBackground()
+    await restart()
     await macLeaves()
   },
   () => {

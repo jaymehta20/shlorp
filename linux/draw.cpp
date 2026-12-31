@@ -16,6 +16,8 @@ struct Canvas::Tools {
   void ink(Color k) { cairo_set_source_rgba(c, k.r, k.g, k.b, k.a); }
   void rounded(Box, double k);
   void shape(Box, bool under);
+  void setup();
+  PangoLayout *layout(const Bytes &, float width, float pt, int weight, bool wrap, float tracking);
 };
 Canvas::Canvas() : tools(std::make_unique<Tools>()) {}
 Canvas::~Canvas() {
@@ -34,19 +36,21 @@ static void loadFonts() {
   pango_fc_font_map_config_changed(PANGO_FC_FONT_MAP(pango_cairo_font_map_get_default()));
 }
 
+void Canvas::Tools::setup() {
+  if (words) return;
+  loadFonts();
+  words = pango_font_map_create_context(pango_cairo_font_map_get_default());
+  cairo_font_options_t *o = cairo_font_options_create();
+  cairo_font_options_set_antialias(o, CAIRO_ANTIALIAS_GRAY);
+  cairo_font_options_set_hint_style(o, CAIRO_HINT_STYLE_NONE);
+  cairo_font_options_set_hint_metrics(o, CAIRO_HINT_METRICS_OFF);
+  pango_cairo_context_set_font_options(words, o);
+  pango_context_set_round_glyph_positions(words, FALSE);
+  cairo_font_options_destroy(o);
+}
 void Canvas::begin(int w, int h) {
   auto &t = *tools;
-  if (!t.words) {
-    loadFonts();
-    t.words = pango_font_map_create_context(pango_cairo_font_map_get_default());
-    cairo_font_options_t *o = cairo_font_options_create();
-    cairo_font_options_set_antialias(o, CAIRO_ANTIALIAS_GRAY);
-    cairo_font_options_set_hint_style(o, CAIRO_HINT_STYLE_NONE);
-    cairo_font_options_set_hint_metrics(o, CAIRO_HINT_METRICS_OFF);
-    pango_cairo_context_set_font_options(t.words, o);
-    pango_context_set_round_glyph_positions(t.words, FALSE);
-    cairo_font_options_destroy(o);
-  }
+  t.setup();
   int pw = int(std::ceil(float(w) * scale)), ph = int(std::ceil(float(h) * scale));
   if (!t.surface || cairo_image_surface_get_width(t.surface) != pw ||
       cairo_image_surface_get_height(t.surface) != ph) {
@@ -153,22 +157,18 @@ void Canvas::unclip() {
   cairo_restore(tools->c);
 }
 
-float Canvas::text(const Bytes &s, Box b, float pt, int weight, Color color, Align align, bool wrap,
-                   float tracking) {
-  auto &t = *tools;
-  auto &font = t.fonts[{int(pt * 10), weight}];
+PangoLayout *Canvas::Tools::layout(const Bytes &s, float width, float pt, int weight, bool wrap,
+                                   float tracking) {
+  auto &font = fonts[{int(pt * 10), weight}];
   if (!font) {
     font = pango_font_description_from_string("Shlorp UI");
     pango_font_description_set_weight(font, PangoWeight(weight));
     pango_font_description_set_absolute_size(font, double(pt) * PANGO_SCALE);
   }
-  PangoLayout *l = pango_layout_new(t.words);
+  PangoLayout *l = pango_layout_new(words);
   pango_layout_set_font_description(l, font);
   pango_layout_set_text(l, s.data(), int(s.size()));
-  pango_layout_set_width(l, int(b.w * PANGO_SCALE));
-  pango_layout_set_alignment(l, align == left     ? PANGO_ALIGN_LEFT
-                                : align == center ? PANGO_ALIGN_CENTER
-                                                  : PANGO_ALIGN_RIGHT);
+  pango_layout_set_width(l, int(width * PANGO_SCALE));
   PangoAttrList *how = pango_attr_list_new();
   pango_attr_list_insert(how, pango_attr_font_features_new("tnum=1"));
   if (tracking)
@@ -181,6 +181,22 @@ float Canvas::text(const Bytes &s, Box b, float pt, int weight, Color color, Ali
     pango_layout_set_single_paragraph_mode(l, TRUE);
     pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
   }
+  return l;
+}
+float Canvas::tall(const Bytes &s, float width, float pt) {
+  tools->setup();
+  PangoLayout *l = tools->layout(s, width, pt, 400, true, 0);
+  float lines = float(pango_layout_get_line_count(l));
+  g_object_unref(l);
+  return lines * pt * 1.4f;
+}
+float Canvas::text(const Bytes &s, Box b, float pt, int weight, Color color, Align align, bool wrap,
+                   float tracking) {
+  auto &t = *tools;
+  PangoLayout *l = t.layout(s, b.w, pt, weight, wrap, tracking);
+  pango_layout_set_alignment(l, align == left     ? PANGO_ALIGN_LEFT
+                                : align == center ? PANGO_ALIGN_CENTER
+                                                  : PANGO_ALIGN_RIGHT);
   t.ink(color);
   // by the line below the letters, which is where it has to be the same as on Windows
   double y = b.y + (wrap ? pt * 1.1 : 0);

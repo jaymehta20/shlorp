@@ -151,6 +151,7 @@ int main(int count, char **words) {
   else if (!testing() && !quiet)
     app->openUp(false);
   loop(drawIfNeeded);
+  app->keepHistory(true);
   if (!wantsRestart()) app->swap();  // who never clicks Restart gets the update the next time
   app->link.stop();
   goodbye();

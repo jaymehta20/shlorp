@@ -1,5 +1,6 @@
 // The Windows clipboard. Windows says when something was copied, so nothing here ever polls.
 #include "win.h"
+#include <algorithm>
 #include <shellapi.h>
 #include <shlobj.h>
 static UINT png() {
@@ -42,45 +43,43 @@ static Wide filesFolder() {
   GetTempPathW(MAX_PATH, dir);
   return Wide(dir) + L"Shlorp\\";
 }
-static void each(const Wide &folder, const std::function<void(const WIN32_FIND_DATAW &)> &act) {
-  WIN32_FIND_DATAW f;
-  HANDLE h = FindFirstFileW((folder + L"*").c_str(), &f);
-  if (h == INVALID_HANDLE_VALUE) return;
-  do
-    if (lstrcmpW(f.cFileName, L".") && lstrcmpW(f.cFileName, L"..")) act(f);
-  while (FindNextFileW(h, &f));
-  FindClose(h);
+static bool isThere(const Wide &path) {
+  return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
-static void wipe(const Wide &own) {
-  each(own, [&](auto &f) { DeleteFileW((own + f.cFileName).c_str()); });
-  RemoveDirectoryW(own.c_str());
-}
-Wide Board::place(const Clip &c) {
-  if (auto i = files.find(c.id);
-      i != files.end() && GetFileAttributesW(i->second.c_str()) != INVALID_FILE_ATTRIBUTES)
-    return i->second;
-  // a short one: a whole path has to fit in 260 letters
-  Wide own = filesFolder() + wide(hex(c.id.substr(0, 4))) + L"\\", name = wide(c.name);
-  CreateDirectoryW(filesFolder().c_str(), nullptr);
-  CreateDirectoryW(own.c_str(), nullptr);
+/// Windows means a device by these.
+static bool isDevice(const Wide &name) {
   Wide stem = name.substr(0, name.find(L'.')), three = stem.substr(0, 3);
   auto is = [&](const Wide &s, const wchar_t *what) { return !lstrcmpiW(s.c_str(), what); };
-  if (is(stem, L"CON") || is(stem, L"PRN") || is(stem, L"AUX") || is(stem, L"NUL") ||
-      (stem.size() == 4 && iswdigit(stem[3]) && (is(three, L"COM") || is(three, L"LPT"))))
-    name = L"_" + name;  // Windows means a device by these
-  Wide path = own + name;
-  if (!writeFile(path, c.text())) return L"";
-  if (!c.from.empty()) {  // the same care as with a download, when somebody opens a program
+  return is(stem, L"CON") || is(stem, L"PRN") || is(stem, L"AUX") || is(stem, L"NUL") ||
+         (stem.size() == 4 && iswdigit(stem[3]) && (is(three, L"COM") || is(three, L"LPT")));
+}
+Board::Paths Board::place(const Clip &c) {
+  if (auto i = files.find(c.id);
+      i != files.end() && std::all_of(i->second.begin(), i->second.end(), isThere))
+    return i->second;
+  // a short one: a whole path has to fit in 260 letters
+  Wide own = filesFolder() + wide(hex(c.id.substr(0, 4))) + L"\\";
+  CreateDirectoryW(filesFolder().c_str(), nullptr);
+  CreateDirectoryW(own.c_str(), nullptr);
+  Paths all;
+  for (auto &file : c.files()) {
+    Wide name = wide(file.name), path = own + (isDevice(name) ? L"_" : L"") + name;
+    if (!writeFile(path, c.inside(file))) {
+      wipe(own);
+      return {};
+    }
+    all.push_back(path);
+    if (c.from.empty()) continue;
+    // the same care as with a download, when somebody opens a program
     HANDLE h = CreateFileW((path + L":Zone.Identifier").c_str(), GENERIC_WRITE, 0, nullptr,
                            CREATE_ALWAYS, 0, nullptr);
-    if (h != INVALID_HANDLE_VALUE) {
-      static const char zone[] = "[ZoneTransfer]\r\nZoneId=3\r\n";
-      DWORD n;
-      WriteFile(h, zone, sizeof zone - 1, &n, nullptr);
-      CloseHandle(h);
-    }
+    if (h == INVALID_HANDLE_VALUE) continue;
+    static const char zone[] = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    DWORD n;
+    WriteFile(h, zone, sizeof zone - 1, &n, nullptr);
+    CloseHandle(h);
   }
-  return files[c.id] = path;
+  return files[c.id] = all;
 }
 /// Only files that can still be pasted keep their place.
 void Board::tidy(const std::vector<Clip> &kept) {
@@ -89,7 +88,7 @@ void Board::tidy(const std::vector<Clip> &kept) {
     if (ours && f.first == held.id) return false;
     for (auto &c : kept)
       if (c.id == f.first) return false;
-    wipe(f.second.substr(0, f.second.rfind(L'\\') + 1));
+    wipe(f.second[0].substr(0, f.second[0].rfind(L'\\') + 1));
     return true;
   });
 }
@@ -116,7 +115,8 @@ void Board::changed() {
 }
 void Board::read(int tries) {
   int mine = ++turn;
-  if (GetClipboardOwner() == window) return;
+  // an old copy that is read again would be newer than the one that arrives right now
+  if (GetClipboardOwner() == window || GetClipboardSequenceNumber() == lastRead) return;
   if (!openBoard()) {
     if (tries)
       after(100, [this, mine, tries] {
@@ -125,8 +125,12 @@ void Board::read(int tries) {
     return;
   }
   struct Shut {
-    ~Shut() { CloseClipboard(); }
-  } shut;
+    unsigned long &lastRead;
+    ~Shut() {
+      lastRead = GetClipboardSequenceNumber();  // only now: some apps make a copy when it is read
+      CloseClipboard();
+    }
+  } shut{lastRead};
   tooBig("");
   // password managers mark what nobody else should keep
   static const UINT secret[] = {RegisterClipboardFormatW(
@@ -141,30 +145,8 @@ void Board::read(int tries) {
     if (b.size() >= 4 && !*(const DWORD *)b.data()) return;
   }
 
-  if (IsClipboardFormatAvailable(CF_HDROP)) {  // one file: folders and several at once stay here
-    Bytes how = data(effect());
-    if (how.size() >= 4 && *(const DWORD *)how.data() == DROPEFFECT_MOVE) return;  // it was cut
-    auto drop = (HDROP)GetClipboardData(CF_HDROP);
-    wchar_t path[1024];
-    if (!drop || DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0) != 1 ||
-        !DragQueryFileW(drop, 0, path, 1024))
-      return;
-    WIN32_FILE_ATTRIBUTE_DATA a{};
-    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &a)) return;
-    if (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return;
-    Wide p = path, ext = p.substr(std::min(p.size(), p.rfind(L'.')));
-    Bytes title = narrow(p.substr(p.find_last_of(L"\\/") + 1).c_str());
-    if (a.nFileSizeHigh || a.nFileSizeLow > maxClip) return tooBig(title);
-    bool picture = false;
-    for (auto e : {L".png", L".jpg", L".jpeg", L".heic", L".webp"})
-      picture |= !lstrcmpiW(ext.c_str(), e);
-    background([this, p, picture, title]() -> Do {
-      auto b = readFile(p);
-      Bytes name = picture ? "" : title;
-      return [this, b, picture, name] {
-        if (b && !b->empty()) got(picture, *b, name);
-      };
-    });
+  if (IsClipboardFormatAvailable(CF_HDROP)) {
+    readFiles();
   } else if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
     Bytes b = data(CF_UNICODETEXT);
     auto *w = (const wchar_t *)b.data();
@@ -179,13 +161,13 @@ void Board::read(int tries) {
     if (out.size() > maxClip)
       tooBig("Text");
     else if (!out.empty())
-      got(false, std::move(out));
+      got(Clip(false, clean(out)));
   } else if (IsClipboardFormatAvailable(png())) {
     Bytes b = data(png());
     if (b.size() > maxClip)
       tooBig("Photo");
     else if (!b.empty())
-      got(true, std::move(b));
+      got(Clip(true, std::move(b)));
   } else if (IsClipboardFormatAvailable(CF_DIB)) {
     Bytes b = data(CF_DIB);
     if (b.size() < sizeof(BITMAPINFOHEADER)) return;
@@ -205,19 +187,60 @@ void Board::read(int tries) {
         if (p.size() > maxClip)
           tooBig("Photo");
         else if (!p.empty())
-          got(true, p);
+          got(Clip(true, p));
       };
     });
   }
 }
-void Board::got(bool image, Bytes b, Bytes name) {
-  Bytes sum = sha256(b + name);
+/// Folders stay here, and so does what comes with one.
+void Board::readFiles() {
+  Bytes how = data(effect());
+  if (how.size() >= 4 && *(const DWORD *)how.data() == DROPEFFECT_MOVE) return;  // it was cut
+  auto drop = (HDROP)GetClipboardData(CF_HDROP);
+  UINT count = drop ? DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0) : 0;
+  if (!count || count > maxFiles) return;
+  std::vector<std::pair<Wide, Bytes>> all;  // where it is, and its name
+  uint64_t size = 0;
+  for (UINT i = 0; i < count; i++) {
+    wchar_t path[1024];
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!DragQueryFileW(drop, i, path, 1024) ||
+        !GetFileAttributesExW(path, GetFileExInfoStandard, &a) ||
+        a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+      return;
+    Wide p = path;
+    all.emplace_back(p, narrow(p.substr(p.find_last_of(L"\\/") + 1).c_str()));
+    size += uint64_t(a.nFileSizeHigh) << 32 | a.nFileSizeLow;
+    if (count > 1) size += all.back().second.size() + 5;
+  }
+  if (size > maxClip) return tooBig(count > 1 ? std::to_string(count) + " files" : all[0].second);
+  background([this, all]() -> Do {
+    std::vector<File> files;
+    size_t bytes = 0;
+    for (auto &[path, name] : all) {
+      auto b = readFile(path);
+      if (!b) return {};
+      bytes += b->size();
+      files.push_back({name, std::move(*b)});
+    }
+    if (!bytes) return {};
+    if (files.size() > 1) return [this, c = Clip::several(Clip::pack(files))] { got(c); };
+    Wide ext = all[0].first.substr(std::min(all[0].first.size(), all[0].first.rfind(L'.')));
+    bool picture = false;
+    for (auto e : {L".png", L".jpg", L".jpeg", L".heic", L".webp"})
+      picture |= !lstrcmpiW(ext.c_str(), e);
+    Clip c(picture, std::move(files[0].data), "", "", 0, picture ? "" : files[0].name);
+    return [this, c] { got(c); };
+  });
+}
+void Board::got(const Clip &c) {
+  Bytes sum = sha256(c.text() + c.name);
   int64_t now = steadyMs();
   if (sum == lastSum && now - lastAt < 1000)
     return;  // Excel and others announce one copy several times
   lastSum = sum;
   lastAt = now;
-  copied(image, std::move(b), std::move(name));
+  copied(c);
 }
 bool Board::put(const Clip &c) {
   if (!openBoard()) return false;
@@ -228,7 +251,7 @@ bool Board::put(const Clip &c) {
   if (c.image)
     for (UINT f : {png(), UINT(CF_DIB)})
       SetClipboardData(f, nullptr);  // made when somebody pastes it
-  else if (!c.name.empty()) {
+  else if (c.look == Look::file) {
     SetClipboardData(CF_HDROP, nullptr);
     DWORD copy = DROPEFFECT_COPY | DROPEFFECT_LINK;
     give(effect(), Bytes((const char *)&copy, sizeof copy));
@@ -243,12 +266,14 @@ bool Board::put(const Clip &c) {
 void Board::render(UINT format) {
   if (!held.body) return;
   if (format == CF_HDROP) {
-    Wide path = place(held);
-    if (path.empty()) return;
+    Wide list;
+    for (auto &path : place(held))
+      list += path + L'\0';
+    if (list.empty()) return;
+    list += L'\0';
     DROPFILES head{sizeof(DROPFILES), {}, FALSE, TRUE};
-    path += Wide(2, L'\0');  // the end of the name, and of the list
     return give(format, Bytes((const char *)&head, sizeof head) +
-                            Bytes((const char *)path.data(), path.size() * 2));
+                            Bytes((const char *)list.data(), list.size() * 2));
   }
   Bytes b = held.text();
   if (format == CF_UNICODETEXT) {
@@ -271,7 +296,7 @@ void Board::renderAll() {
       if (held.image) {
         render(png());
         render(CF_DIB);
-      } else if (!held.name.empty())
+      } else if (held.look == Look::file)
         render(CF_HDROP);
     }
     CloseClipboard();

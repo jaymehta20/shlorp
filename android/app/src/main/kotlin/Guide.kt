@@ -160,7 +160,8 @@ fun ColumnScope.FirstCopy(m: Model, lesson: Lesson, hole: Hole) {
         else
             Words(
                 "That’s all there is to it",
-                if (m.shown?.clip?.look == Clip.Look.File) "Open it, or save it"
+                if (m.shown?.clip?.several == true) "Save them on this phone"
+                else if (m.shown?.clip?.look == Clip.Look.File) "Open it, or save it"
                 else "Paste it in any app",
             )
     }

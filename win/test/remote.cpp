@@ -82,6 +82,7 @@ static void obey(const Bytes &line) {
   if (word == "icon") app->openUp(true);
   if (word == "hotkey") app->toggle();
   if (word == "close") app->close();
+  if (word == "clear") app->clear();
   if (word == "pair") app->addDevice();
   if (word == "tap")
     for (auto &f : link.found())
@@ -99,7 +100,8 @@ static void obey(const Bytes &line) {
   if (word == "copyimage")
     if (auto b = readFile(wide(rest))) copy(CF_DIB, asDib(*b));
   if (word == "copyfile") {
-    Wide path = wide(rest) + Wide(2, L'\0');
+    Wide path = wide(rest) + Wide(2, L'\0');  // or several: a|b
+    std::replace(path.begin(), path.end(), L'|', L'\0');
     DROPFILES head{sizeof(DROPFILES), {}, FALSE, TRUE};
     copy(CF_HDROP, Bytes((char *)&head, sizeof head) + Bytes((char *)path.data(), path.size() * 2));
   }
@@ -148,7 +150,7 @@ static void obey(const Bytes &line) {
       writeFile(wide(rest.substr(0, rest.size() - 4) + "-own.png"), encodePng(p));
     }
   }
-  static const char *faces[] = {"idle", "news", "list", "looking", "code"};
+  static const char *faces[] = {"idle", "news", "list", "looking", "code", "first"};
   RECT r;
   GetWindowRect(window, &r);
   int waiting = 0;
@@ -163,6 +165,8 @@ static void obey(const Bytes &line) {
       wchar_t path[MAX_PATH];
       DragQueryFileW((HDROP)f, 0, path, MAX_PATH);
       board = narrow(path) + " " + hex(sha256(readFile(path).value_or(""))).substr(0, 12);
+      if (UINT n = DragQueryFileW((HDROP)f, 0xFFFFFFFF, nullptr, 0); n > 1)
+        board += " of " + std::to_string(n);
     } else if (HANDLE d = GetClipboardData(CF_DIB))
       board = "image " + std::to_string(GlobalSize(d));
     CloseClipboard();
@@ -180,13 +184,14 @@ static void obey(const Bytes &line) {
   for (auto &c : app->rows)
     printf("\"%s\" ", c.title.c_str());
   printf(
-      "] | at %d | offer %s | big %s | tall %d | waiting %d | update %s | board %s | window "
+      "] | at %d | offer %s | big %s | peek %s | tall %d | waiting %d | update %s | board %s | "
+      "window "
       "%ldx%ld at %ld,%ld visible "
       "%d key "
       "%d\n",
       app->at(), app->at() < 0 ? "-" : app->offer(app->rows[size_t(app->at())]).c_str(),
-      app->tooBig.c_str(), int(app->listHeight()), waiting,
-      app->update ? app->update->version.c_str() : "-", board.c_str(), r.right - r.left,
+      app->tooBig.c_str(), app->peek ? app->peek->detail.c_str() : "-", int(app->listHeight()),
+      waiting, app->update ? app->update->version.c_str() : "-", board.c_str(), r.right - r.left,
       r.bottom - r.top, r.left, r.top, IsWindowVisible(window), GetForegroundWindow() == window);
   fflush(stdout);
 }

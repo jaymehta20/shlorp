@@ -60,10 +60,18 @@ int64_t runTimers();  // does what is due; how long until the next one, or -1
 void ready(Sock);
 
 // ---- copies
-constexpr size_t maxClip = 64 << 20;
+constexpr size_t maxClip = 64 << 20, maxFiles = 500;
 /// secret: a key or a card number. Shown as dots, and only sent by hand.
 enum class Look { text, link, code, image, file, color, secret };
+struct File {
+  Bytes name, data;
+};
 struct Clip {
+  /// One of several files that were copied at once: a part of the body.
+  struct Part {
+    Bytes name;  // safe, and no two are the same
+    size_t at, size;
+  };
   Bytes id;
   bool image = false;
   std::shared_ptr<Blob> body;
@@ -72,10 +80,16 @@ struct Clip {
   Look look = Look::text;
   uint32_t rgb = 0;
   Bytes title;
-  Bytes name;         // only a file has one
+  Bytes name;  // only one file has one
+  std::vector<Part> parts;
   bool late = false;  // it waited at another computer for so long that nobody expects it any more
   Clip() = default;
   Clip(bool image, Bytes data, Bytes from = "", Bytes id = "", int64_t date = 0, Bytes name = "");
+  /// Two files or more. Throws when there is something wrong with them.
+  static Clip several(Bytes packed, Bytes from = "", Bytes id = "", int64_t date = 0);
+  static Bytes pack(const std::vector<File> &);
+  std::vector<Part> files() const;  // also when it is only one
+  Bytes inside(const Part &p) const { return Bytes(body->data + p.at, p.size); }
   bool same(const Clip &o) const;
   Bytes text() const { return Bytes(body->data, body->size); }
   Bytes opens() const;  // the page or the email this is the address of
@@ -84,6 +98,13 @@ struct Clip {
   /// began: when its first byte came in. A photo can take seconds, and what was copied meanwhile is
   /// newer.
   static Clip parse(const Bytes &wire, const Bytes &from, int64_t began = wallMs());
+  /// For the disk, so that it is still there after a restart. Only this device can open it.
+  Bytes seal(const Bytes &key) const;
+  static Clip unseal(const Bytes &sealed, const Bytes &key);
+
+ private:
+  Bytes bytes() const;  // its type and what is in it
+  static Clip read(Bytes, const Bytes &from, const Bytes &id, int64_t date);
 };
 Bytes hidden(const Bytes &text);  // what the list shows instead of a secret, or nothing
 Bytes clean(const Bytes &text);   // a link without what only follows you around
@@ -113,6 +134,7 @@ struct Circle {
   uint16_t port = 0;
   const Device *find(const Bytes &id) const;
   Bytes roster() const;
+  Bytes historyKey() const { return hkdf(key.secret, id, "shlorp2 history"); }
   struct News {
     std::vector<Device> fresh;
     std::vector<Bytes> gone;
@@ -214,5 +236,6 @@ struct Link {
 };
 Bytes tidy(Bytes name);
 Bytes fileName(const Bytes &);  // safe on every system: it can come from another device
+bool isText(const Bytes &);     // UTF-8
 Bytes hex(const Bytes &);
 Bytes unhex(const Bytes &);

@@ -11,8 +11,8 @@ struct Clipboard {
 };
 
 struct Board {
-  std::function<void(bool image, Bytes, Bytes name)> copied;  // only a file has a name
-  std::function<void(Bytes)> tooBig;                          // its name; nothing: not any more
+  std::function<void(const Clip &)> copied;
+  std::function<void(Bytes)> tooBig;  // its name; nothing: not any more
   void start();
   bool put(const Clip &);
   void read() {}  // what is copied here is fetched at once, so nothing waits for this
@@ -27,8 +27,9 @@ struct Board {
   Clip held;
   bool ours = false;
   int turn = 0;
-  std::map<Bytes, Bytes> files;  // the pasted ones: a file needs a place and its name
-  Bytes place(const Clip &);
+  using Paths = std::vector<Bytes>;
+  std::map<Bytes, Paths> files;  // the pasted ones: a file needs a place and its name
+  Paths place(const Clip &);     // nothing: no room on the disk
   void gotFiles(const Bytes &list);
 };
 std::unique_ptr<Clipboard> x11(Board &);

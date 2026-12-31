@@ -122,11 +122,36 @@ static int selfTest() {
     other.merge("\1short");
     check(false, "short roster");
   } catch (Bad &) {}
-  for (Bytes bad : {Bytes(16, 1) + Bytes(4, 0) + "\1\xff\xfe", Bytes(16, 1) + Bytes(4, 0) + "\4hi",
+  for (Bytes bad : {Bytes(16, 1) + Bytes(4, 0) + "\1\xff\xfe", Bytes(16, 1) + Bytes(4, 0) + "\5hi",
                     Bytes("x"), Bytes(20, 1) + Bytes("\3\0a", 3), Bytes(20, 1) + "\3\3a.b"})
     try {
       Clip::parse(bad, "");
       check(false, "bad clip");
+    } catch (Bad &) {}
+  // several files, the same rules as in CoreTests.swift
+  Clip some = Clip::several(Clip::pack({{"a.txt", "one"}, {"A.txt", ""}, {"../b", "two"}}));
+  check(some.title == "3 files: a.txt, A 2.txt, .._b" && some.look == Look::file, "their names");
+  Clip there = Clip::parse(some.wire(), "Mac");
+  check(there.same(some) && there.inside(there.parts[2]) == "two", "several files");
+  Bytes one("\1a\0\0\0\1x", 7), empty("\1a\0\0\0\0", 6), many;
+  for (size_t i = 0; i <= maxFiles; i++)
+    many += one;
+  for (Bytes bad : {Bytes(), one, one + one.substr(0, 6), one + Bytes("\0\0\0\0\1x", 6),
+                    empty + empty, one + "\1a\xff\xff\xff\xffx", one + "\11a", many})
+    try {
+      Clip::several(bad);
+      check(false, "damaged files");
+    } catch (Bad &) {}
+  // and after a restart
+  Bytes key = me.historyKey();
+  for (Clip c : {some, pdf, Clip(true, "png", "Pixel"), Clip(false, "नमस्ते", "", "", 5)}) {
+    Clip kept = Clip::unseal(c.seal(key), key);
+    check(kept.same(c) && kept.id == c.id && kept.date == c.date && kept.from == c.from, "kept");
+  }
+  for (Bytes bad : {Bytes(), some.seal(key).substr(0, 60), some.seal(other.historyKey())})
+    try {
+      Clip::unseal(bad, key);
+      check(false, "not ours");
     } catch (Bad &) {}
   Bytes sealed = aesSeal(Bytes(32, 7), 3, "hello");
   check(aesOpen(Bytes(32, 7), 3, sealed) == "hello", "seal");
@@ -142,7 +167,8 @@ static int selfTest() {
     s << f.rdbuf();
     return s.str();
   };
-  Bytes list = file("test.txt"), key = unhex(file("test.key")), bad = list;
+  key = unhex(file("test.key"));
+  Bytes list = file("test.txt"), bad = list;
   bad[bad.size() - 5] ^= 1;
   check(newer(list, key, "mac", 1) && newer(list, key, "mac", 1)->version == "0.2", "update found");
   check(!newer(list, key, "mac", 2), "not newer");

@@ -48,8 +48,15 @@ async function onDisk() {
   shell(`head -c 5000000 /dev/urandom > ${big}`)
   await desk.say('copyfile ' + big)
   await laptop.until(/board big.bin/, 'a file of 5 MB')
-  const names = shell(`ls -A -I .config ${folder}; ls -A -I .config ${folderOf('Laptop')}`)
-  ok('a big copy leaves no name on the disk', names === 'devices.dat\ndevices.dat', names)
+  await sleep(500)
+  const told = shell(
+    `cd ${folderOf('Laptop')}; ls history; ls -A; grep -r big.bin . || echo sealed`,
+  )
+  ok(
+    'the history tells nobody what is in it',
+    /^([0-9a-f]{32}\n)+(\.config\n)?devices.dat\nhistory\nsealed$/.test(told),
+    told,
+  )
 }
 
 async function atRest() {

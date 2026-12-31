@@ -78,6 +78,20 @@ std::optional<Bytes> readFile(const Wide &path, size_t most) {
   return out;
 }
 
+void each(const Wide &folder, const std::function<void(const WIN32_FIND_DATAW &)> &act) {
+  WIN32_FIND_DATAW f;
+  HANDLE h = FindFirstFileW((folder + L"*").c_str(), &f);
+  if (h == INVALID_HANDLE_VALUE) return;
+  do
+    if (lstrcmpW(f.cFileName, L".") && lstrcmpW(f.cFileName, L"..")) act(f);
+  while (FindNextFileW(h, &f));
+  FindClose(h);
+}
+void wipe(const Wide &folder) {
+  each(folder, [&](auto &f) { DeleteFileW((folder + f.cFileName).c_str()); });
+  RemoveDirectoryW(folder.c_str());
+}
+
 // ---- given to core.h
 void watch(Sock s) {
   WSAAsyncSelect(s, window, WM_NET, FD_READ | FD_WRITE | FD_ACCEPT | FD_CONNECT | FD_CLOSE);
@@ -134,6 +148,27 @@ void save(const Circle &c) {
     LocalFree(out.pbData);
   }
 }
+
+// ---- the history
+static Wide historyFolder() {
+  return folder() + L"\\history\\";
+}
+std::vector<Bytes> kept() {
+  std::vector<Bytes> all;
+  each(historyFolder(), [&](auto &f) { all.push_back(narrow(f.cFileName)); });
+  return all;
+}
+std::optional<Bytes> readKept(const Bytes &name) {
+  return readFile(historyFolder() + wide(name), maxClip + 1024);
+}
+bool writeKept(const Bytes &name, const Bytes &b) {
+  CreateDirectoryW(historyFolder().c_str(), nullptr);
+  return writeFile(historyFolder() + wide(name), b);
+}
+void removeKept(const Bytes &name) {
+  DeleteFileW((historyFolder() + wide(name)).c_str());
+}
+
 void openLink(const Bytes &to) {
   ShellExecuteW(nullptr, L"open", wide(to).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
@@ -155,5 +190,6 @@ Circle load() {
 }
 void forgetEverything() {
   DeleteFileW(devicesFile().c_str());
+  wipe(historyFolder());
   RemoveDirectoryW(folder().c_str());
 }

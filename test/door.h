@@ -41,7 +41,7 @@ struct Door {
  protected:
   void put(const Clip &c) {
     Bytes sum = hex(sha256(c.text())).substr(0, 12);
-    board = c.image ? "image " + sum : c.name.empty() ? c.text() : c.name + " " + sum;
+    board = c.image ? "image " + sum : c.look == Look::file ? c.title + " " + sum : c.text();
   }
   virtual void copy(const Clip &c) {
     history.add(c);
@@ -52,6 +52,12 @@ struct Door {
   virtual Bytes more() { return ""; }                  // and more to say
 
  private:
+  static File open(const Bytes &path) {
+    std::ifstream f(path);
+    std::stringstream s;
+    s << f.rdbuf();
+    return {path.substr(path.rfind('/') + 1), s.str()};
+  }
   /// meet <id> <host> <port> <kind> <name>
   void meet(const Bytes &words) {
     std::stringstream s(words);
@@ -79,12 +85,14 @@ struct Door {
     if (word == "yes") link.confirm();
     if (word == "close") link.stopPairing();
     if (word == "copy") copy(Clip(false, rest));
-    if (word == "copyimage" || word == "copyfile") {
-      std::ifstream f(rest);
-      std::stringstream s;
-      s << f.rdbuf();
-      bool image = word == "copyimage";
-      copy(Clip(image, s.str(), "", "", 0, image ? "" : rest.substr(rest.rfind('/') + 1)));
+    if (word == "copyimage") copy(Clip(true, open(rest).data));
+    if (word == "copyfile") {  // or several: a|b
+      std::vector<File> all;
+      std::stringstream paths(rest);
+      for (Bytes path; std::getline(paths, path, '|');)
+        all.push_back(open(path));
+      copy(all.size() > 1 ? Clip::several(Clip::pack(all))
+                          : Clip(false, all[0].data, "", "", 0, all[0].name));
     }
     if (word == "sendto")
       named([&](auto &d) {

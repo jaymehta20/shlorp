@@ -11,6 +11,8 @@ bool isNew();                  // it never ran before for this user
 // in one of the folders of XDG
 Bytes placeFor(const char *variable, const char *otherwise, const char *name = "shlorp");
 void makeFolders(const Bytes &path);
+void each(const Bytes &folder, const std::function<void(const Bytes &name)> &);
+void wipe(const Bytes &folder);  // the files in it, and then the folder
 bool writeAll(int file, const Bytes &);
 std::optional<Bytes> readFile(const Bytes &path, size_t most = maxClip);
 Bytes itself();  // the path of this program
@@ -44,7 +46,7 @@ Box menuPlace();
 void drawMenu(cairo_t *);
 
 // ---- window.cpp
-constexpr float windowTall = 500;
+constexpr float windowTall = 640;
 Box shapePlace();
 std::pair<float, float> mousePlace();
 void makeWindow();

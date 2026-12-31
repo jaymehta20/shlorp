@@ -8,26 +8,40 @@ struct Freed {
 };
 using Pixels = std::unique_ptr<GdkPixbuf, Freed>;
 
-/// square: read it no bigger than that needs.
-static Pixels read(const char *data, size_t size, int square = 0) {
+/// How big it is, and how big it has to be.
+struct Size {
+  int square = 0, mostW = 0, mostH = 0, w = 0, h = 0;
+};
+/// Read no bigger than it has to be.
+static Pixels read(const char *data, size_t size, Size *wanted) {
   std::unique_ptr<GdkPixbufLoader, Freed> l(gdk_pixbuf_loader_new());
   g_signal_connect(
-      l.get(), "size-prepared", G_CALLBACK(+[](GdkPixbufLoader *l, int w, int h, void *square) {
-        double k = double(GPOINTER_TO_INT(square)) / std::max(1, std::min(w, h));
+      l.get(), "size-prepared", G_CALLBACK(+[](GdkPixbufLoader *l, int w, int h, void *wanted) {
+        auto &s = *static_cast<Size *>(wanted);
+        s.w = w;
+        s.h = h;
+        w = std::max(1, w);
+        h = std::max(1, h);
+        // it may still be turned on its side, so both sides fit both ways
+        double k = s.square ? double(s.square) / std::min(w, h)
+                            : double(std::max(s.mostW, s.mostH)) / std::max(w, h);
         if (int64_t(w) * h > 200'000'000)
           gdk_pixbuf_loader_set_size(l, 0, 0);  // nothing at all
         else if (k > 0 && k < 1)
           gdk_pixbuf_loader_set_size(l, std::max(1, int(w * k + .5)), std::max(1, int(h * k + .5)));
       }),
-      GINT_TO_POINTER(square));
+      wanted);
   bool ok = gdk_pixbuf_loader_write(l.get(), reinterpret_cast<const guchar *>(data), size, nullptr);
   ok = gdk_pixbuf_loader_close(l.get(), nullptr) && ok;
   GdkPixbuf *p = ok ? gdk_pixbuf_loader_get_pixbuf(l.get()) : nullptr;
   // photos lie on their side and say so
+  const char *side = p ? gdk_pixbuf_get_option(p, "orientation") : nullptr;
+  if (side && *side >= '5') std::swap(wanted->w, wanted->h);
   return Pixels(p ? gdk_pixbuf_apply_embedded_orientation(p) : nullptr);
 }
-Pic decode(const char *data, size_t size, int square) {
-  Pixels p = read(data, size, square);
+Pic decode(const char *data, size_t size, int square, int mostW, int mostH) {
+  Size wanted{square, mostW, mostH};
+  Pixels p = read(data, size, &wanted);
   if (!p) return {};
   int w = gdk_pixbuf_get_width(p.get()), h = gdk_pixbuf_get_height(p.get()), left = 0, top = 0;
   if (square) {
@@ -44,7 +58,7 @@ Pic decode(const char *data, size_t size, int square) {
   }
   int each = gdk_pixbuf_get_n_channels(p.get()), row = gdk_pixbuf_get_rowstride(p.get());
   const guchar *from = gdk_pixbuf_read_pixels(p.get());
-  Pic out{w, h, {}};
+  Pic out{w, h, {}, wanted.w, wanted.h};
   out.px.reserve(size_t(w) * size_t(h));
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) {
@@ -65,7 +79,8 @@ static Bytes png(GdkPixbuf *p) {
   return out;
 }
 Bytes encodePng(const Bytes &image) {
-  return png(read(image.data(), image.size()).get());
+  Size all;
+  return png(read(image.data(), image.size(), &all).get());
 }
 Bytes encodePng(const Pic &p) {
   if (!p.w) return "";

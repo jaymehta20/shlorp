@@ -11,8 +11,8 @@ struct AppDoor : Door {
       arrived(c);
       if (history.clips[0].id == c.id && !c.late) put(c);
     };
-    app->board.copied = [this, copied = app->board.copied](bool image, Bytes b, Bytes name) {
-      copied(image, std::move(b), std::move(name));
+    app->board.copied = [this, copied = app->board.copied](const Clip &c) {
+      copied(c);
       put(history.clips[0]);
     };
     app->openLink = [](const Bytes &to) { printf("opens %s\n", to.c_str()); };
@@ -38,15 +38,20 @@ struct AppDoor : Door {
   void copy(const Clip &c) override {
     if (c.image)
       offer({{c.text().starts_with("\x89PNG") ? "image/png" : "image/jpeg", c.text()}});
-    else if (c.name.empty())
+    else if (c.look != Look::file)
       offer({{"text/plain;charset=utf-8", c.text()}});
   }
   void other(const Bytes &word, const Bytes &rest) override {
     if (word == "copyfile" || word == "cutfile") {
-      char *uri = g_filename_to_uri(rest.c_str(), nullptr, nullptr);
-      Bytes list = uri, how = word == "cutfile" ? "cut\n" : "copy\n";
-      g_free(uri);
-      offer({{"text/uri-list", list + "\r\n"}, {"x-special/gnome-copied-files", how + list}});
+      Bytes list, gnome = word == "cutfile" ? "cut" : "copy";
+      std::stringstream paths(rest);
+      for (Bytes path; std::getline(paths, path, '|');) {
+        char *uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+        list += Bytes(uri) + "\r\n";
+        gnome += "\n" + Bytes(uri);
+        g_free(uri);
+      }
+      offer({{"text/uri-list", list}, {"x-special/gnome-copied-files", gnome}});
     }
     if (word == "secret") offer({{"UTF8_STRING", rest}, {"x-kde-passwordManagerHint", "secret"}});
     if (word == "open") app->openUp(false);
@@ -54,6 +59,7 @@ struct AppDoor : Door {
     if (word == "updates") app->checkForUpdate(true);
     if (word == "install") app->install();
     if (word == "shut") app->close();
+    if (word == "clear") app->clear();
     if (word == "news") app->tell(rest, "Ready to paste");
     if (word == "forget") app->forgetAfter = atoi(rest.c_str());
     if (word == "speed") {
@@ -70,12 +76,12 @@ struct AppDoor : Door {
     }
   }
   Bytes more() override {
-    static const char *faces[] = {"idle", "news", "list", "looking", "code"};
+    static const char *faces[] = {"idle", "news", "list", "looking", "code", "first"};
     Bytes s = Bytes(" | face ") + faces[int(app->face)] + " | at " + std::to_string(app->at()) +
               " | offer " + (app->at() < 0 ? "" : app->offer(app->rows[size_t(app->at())])) +
               " | big " + app->tooBig + " | tall " + std::to_string(int(app->listHeight())) +
-              " | search [" + app->query + "] | update " +
-              (app->update ? app->update->version : "-") + " | shows [";
+              " | peek " + (app->peek ? app->peek->detail : "-") + " | search [" + app->query +
+              "] | update " + (app->update ? app->update->version : "-") + " | shows [";
     for (auto &c : app->rows)
       s += "\"" + c.title + "\" ";
     // where a test can click, from the middle of the top edge

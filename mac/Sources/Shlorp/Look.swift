@@ -55,6 +55,11 @@ extension Font {
     /// Google Sans Flex, the same on the Mac and on Android. Letters it does not have come from the
     /// system.
     static func shlorp(_ size: CGFloat, _ weight: CGFloat = 400) -> Font {
+        Font(NSFont.shlorp(size, weight))
+    }
+}
+extension NSFont {
+    static func shlorp(_ size: CGFloat, _ weight: CGFloat = 400) -> NSFont {
         let tag = { (s: String) in s.utf8.reduce(0) { $0 << 8 | Int($1) } }
         let d = CTFontDescriptorCreateWithAttributes(
             [
@@ -66,7 +71,7 @@ extension Font {
                     [kCTFontOpenTypeFeatureTag: "tnum", kCTFontOpenTypeFeatureValue: 1]
                 ],
             ] as CFDictionary)
-        return Font(CTFontCreateWithFontDescriptor(d, size, nil))
+        return CTFontCreateWithFontDescriptor(d, size, nil)
     }
 }
 
@@ -87,8 +92,19 @@ extension NSImage {
     }
 }
 
+/// How big it is, the right way up.
+func pictureSize(_ data: Data) -> CGSize? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+        let all = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        let w = all[kCGImagePropertyPixelWidth] as? Double,
+        let h = all[kCGImagePropertyPixelHeight] as? Double
+    else { return nil }
+    let lies = (all[kCGImagePropertyOrientation] as? Int ?? 1) > 4
+    return lies ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+}
+
 /// A small picture for the list, made without ever opening the full photo.
-func thumbnail(_ data: Data) -> CGImage? {
+func thumbnail(_ data: Data, most: Int = 160) -> CGImage? {
     guard
         let source = CGImageSourceCreateWithData(
             data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
@@ -98,6 +114,6 @@ func thumbnail(_ data: Data) -> CGImage? {
         [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: 160,
+            kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: most,
         ] as CFDictionary)
 }

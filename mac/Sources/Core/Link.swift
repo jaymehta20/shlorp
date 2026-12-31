@@ -67,7 +67,7 @@ public struct Found: Identifiable, Equatable, Sendable {
         /// It waits for login codes, and sleeps too deeply for that unless it hears from us.
         var dozes = false
         /// Older versions hang up when they get a file.
-        var takesFiles = false
+        var takesFiles = false, takesSeveral = false
         /// Somebody looks at that phone.
         var isUsed = false
         var talksUntil = ContinuousClock.now, talks = false
@@ -548,6 +548,7 @@ public struct Found: Identifiable, Equatable, Sendable {
         }
         s.post(.roster, circle.roster)
         s.post(.ping, Data([2]))  // files are welcome
+        s.post(.ping, Data([6]))  // also several at once
         tuneAir()
         changed()
         flush(id)
@@ -575,8 +576,9 @@ public struct Found: Identifiable, Equatable, Sendable {
                 s.dozes = body.first == 1 || s.dozes
                 s.post(.pong)
                 if body.first == 3 || body.first == 4 { s.isUsed = body.first == 3 }
-                if body.first == 2, !s.takesFiles {
+                if body.first == 2 && !s.takesFiles || body.first == 6 && !s.takesSeveral {
                     s.takesFiles = true
+                    s.takesSeveral = body.first == 6
                     changed()
                     flush(id)
                 }
@@ -630,7 +632,12 @@ public struct Found: Identifiable, Equatable, Sendable {
     }
 
     private func fits(_ clip: Clip, _ s: Session) -> Bool {
-        (!s.pipe.slow || clip.size <= maxAir) && (clip.look != .file || s.takesFiles)
+        if s.pipe.slow, clip.size > maxAir { return false }
+        return switch clip.body {
+        case .text, .image: true
+        case .file: s.takesFiles
+        case .files: s.takesSeveral
+        }
     }
 
     /// The Wi-Fi of a phone naps between messages, and a copy then waits a tenth of a second for it.

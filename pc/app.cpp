@@ -10,7 +10,11 @@ static Pic picture(int id) {
 }
 
 App::App(Circle c, Bytes name_)
-    : name(tidy(name_)), link(std::move(c), name_, windows), dog(picture(1)), dogBlink(picture(2)) {
+    : name(tidy(name_)),
+      link(std::move(c), name_, windows),
+      dog(picture(1)),
+      dogBlink(picture(2)),
+      qr(picture(4)) {
   link.save = save;
   link.announce = [this] { announce(name, link.circle.port, link.circle.id); };
   link.changed = [this] {
@@ -20,20 +24,36 @@ App::App(Circle c, Bytes name_)
   link.arrived = [this](const Clip &c) { arrived(c); };
   link.joined = [this](const Device &d) {
     size_t n = link.circle.devices.size();
-    tell(d.name + " is connected",
-         n == 1 ? "Copy here, paste there" : "Copy on one, paste on all " + std::to_string(n + 1));
+    if (n == 1) {
+      lesson = Lesson::copy;  // it says who is connected
+      return refreshFace();
+    }
+    tell(d.name + " is connected", "Copy on one, paste on all " + std::to_string(n + 1));
   };
-  board.copied = [this](bool image, Bytes b, Bytes name) {
-    if (!image && name.empty()) b = clean(b);
-    Clip c(image, std::move(b), "", "", 0, std::move(name));
+  board.copied = [this](const Clip &c) {
     add(c);
-    if (c.look != Look::secret) link.send(c);
+    if (c.look == Look::secret) return;
+    link.send(c);
+    if (lesson != Lesson::copy || link.circle.devices.empty()) return;
+    lesson = Lesson::shortcut;
+    auto &first = link.circle.devices[0];
+    if (!open) tell(c.title, (link.isNear(first.id) ? "Sent to " : "Waiting for ") + first.name);
   };
   board.tooBig = [this](Bytes name) {  // the list says so: a copy is not always to send
     if (name == tooBig) return;
     tooBig = std::move(name);
     if (face == Face::list) refreshFace();
   };
+  readHistory();
+}
+void App::copyExample() {
+  Clip c(false, example);
+  board.put(c);
+  board.copied(c);
+}
+void App::skipLesson() {
+  lesson = Lesson::none;
+  tell("You’re all set", howToOpen());
 }
 
 // ---- copies
@@ -50,30 +70,42 @@ void App::arrived(const Clip &c) {
 }
 void App::add(const Clip &c) {
   history.add(c);
-  if (c.image)
-    background([this, c]() -> Do {
-      Pic p = decode(c.body->data, c.body->size, 84);
-      return [this, p, id = c.id] {
-        if (p.w) thumbs[id] = p;
-        dirty = true;
-      };
-    });
-  bool first = rows.empty() || selected == rows[0].id;
+  makeThumbs({c});
+  bool first = (rows.empty() || selected == rows[0].id) && !peek;
   refresh();
   if (first && !rows.empty()) selected = rows[0].id;
-  tidyUp();
   bool fromPhone = false;
   for (auto &d : link.circle.devices)
     fromPhone |= d.name == c.from && d.kind == phone;
-  if (c.look == Look::secret || (fromPhone && c.isCode()))
+  if (c.look == Look::secret || (fromPhone && c.isCode())) {
+    brief.insert(c.id);
     after(forgetAfter * 1000, [this, id = c.id] { remove(id); });
+  }
+  tidyUp();
+}
+/// One after the other: after a restart there can be a hundred.
+void App::makeThumbs(std::vector<Clip> clips) {
+  std::erase_if(clips, [](auto &c) { return !c.image; });
+  if (clips.empty()) return;
+  background([this, clips]() -> Do {
+    std::map<Bytes, Pic> made;
+    for (auto &c : clips)
+      if (Pic p = decode(c.body->data, c.body->size, 84); p.w) made[c.id] = std::move(p);
+    return [this, made]() mutable {
+      thumbs.merge(made);
+      dirty = true;
+    };
+  });
 }
 /// What is not in the history any more leaves nothing behind.
 void App::tidyUp() {
-  std::erase_if(thumbs, [&](auto &t) {
+  auto gone = [&](const Bytes &id) {
     return std::none_of(history.clips.begin(), history.clips.end(),
-                        [&](auto &c) { return c.id == t.first; });
-  });
+                        [&](auto &c) { return c.id == id; });
+  };
+  std::erase_if(thumbs, [&](auto &t) { return gone(t.first); });
+  std::erase_if(brief, gone);
+  keepHistory();
   link.keepWaiting(history.clips);
   board.tidy(history.clips);
 }
@@ -87,6 +119,7 @@ void App::remove(const Bytes &id) {
     i = std::min(i, int(rows.size()) - 1);
     selected = i < 0 ? "" : rows[size_t(i)].id;
     speakRow();
+    if (peek) look();
   }
   tidyUp();
 }
@@ -97,6 +130,8 @@ void App::refresh(bool animated) {
 }
 void App::setQuery(Bytes q) {
   query = std::move(q);
+  peek.reset();
+  browsing = false;
   refresh(false);  // typing is never made to wait for a movement
   selected = rows.empty() ? "" : rows[0].id;
   scroll = 0;
@@ -138,6 +173,7 @@ void App::sendTo(const Clip &c, std::vector<Bytes> to) {
 }
 void App::clear() {
   history.clips.clear();
+  peek.reset();
   refresh();
   tidyUp();
 }
@@ -170,15 +206,19 @@ void App::move(int by) {
   float top = rowHeight * float(i), view = listBox().h - 48;
   if (top < scroll) scroll = top;
   if (top + rowHeight > scroll + view) scroll = top + rowHeight - view;
-  dirty = true;
+  browsing = dirty = true;
   speakRow();
+  if (peek) look();
 }
 void App::openUp(bool tray, bool animated) {
   news.reset();
   under = tray;
+  if (lesson == Lesson::copy) lesson = Lesson::shortcut;
   link.check();
   open = true;
   query.clear();
+  peek.reset();
+  browsing = false;
   scroll = 0;
   refresh();
   selected = rows.empty() ? "" : rows[0].id;
@@ -189,7 +229,9 @@ void App::openUp(bool tray, bool animated) {
   checkForUpdate();
 }
 void App::close(bool animated) {
+  if (lesson == Lesson::copy) lesson = Lesson::shortcut;
   open = false;
+  peek.reset();
   news.reset();
   if (link.pairing != Link::off)
     link.stopPairing();
@@ -226,15 +268,18 @@ void App::endNews(int id) {
   if (!news || news->id != id) return;
   if (face == Face::news && over >= 0)  // the mouse is on it: then it stays
     return after(400, [this, id] { endNews(id); });
+  if (lesson == Lesson::shortcut && !news->clip.empty())  // the first one that came back
+    return skipLesson();
   news.reset();
   refreshFace();
 }
 void App::refreshFace(bool animated) {
-  Face next = link.pairing == Link::comparing ? Face::code
-              : link.pairing != Link::off     ? Face::looking
-              : open                          ? Face::list
-              : news                          ? Face::news
-                                              : Face::idle;
+  Face next = link.pairing == Link::comparing                          ? Face::code
+              : link.pairing != Link::off                              ? Face::looking
+              : open                                                   ? Face::list
+              : news                                                   ? Face::news
+              : lesson == Lesson::copy && !link.circle.devices.empty() ? Face::first
+                                                                       : Face::idle;
   dirty = true;
   auto [w, h] = sizeOf(next);
   if (next == face && w == toW && h == toH) return;

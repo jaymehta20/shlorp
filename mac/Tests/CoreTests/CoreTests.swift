@@ -331,6 +331,104 @@ import XCTest
     }
 
     /// The same names as in WireTest.kt and win/test/peer.cpp.
+    /// Versions from before this only take one at a time.
+    func testSeveralFiles() async throws {
+        await start()
+        let p = try await paired()
+        try await online(p)
+        let all = [
+            Clip.File(name: "a.txt", data: Data("one".utf8)),
+            Clip.File(name: "A.txt", data: Data()),
+            Clip.File(name: "../b", data: randomBytes(1 << 20)),
+        ]
+        let clip = Clip(.files(all))
+        XCTAssertEqual(clip.title, "3 files: a.txt, A 2.txt, .._b")
+        XCTAssertEqual(clip.look, .file)
+        try p.post(.ping, Data([2]))
+        link.send(clip)
+        link.send(Clip(.text("goes past it")))
+        await until("the text") { p.got.count == 1 }
+        XCTAssertTrue(link.isWaiting(clip))
+        try p.post(.ping, Data([6]))
+        await until("the files") { p.got.count == 2 }
+        XCTAssertEqual(p.got[1].1, 4)
+        XCTAssertEqual(p.got[1].2, clip.files.packed)
+        try p.send(4, p.got[1].2)
+        await until("and back") { self.clips.first?.body == clip.body }
+    }
+    func testDamagedFiles() {
+        let one = Data([1, 97, 0, 0, 0, 1, 7])
+        XCTAssertNoThrow(try [Clip.File](packed: one + one))
+        let empty = Data([1, 97, 0, 0, 0, 0])
+        let bad = [
+            Data(), one, one + one.dropLast(), one + [0, 0, 0, 0, 1, 7], empty + empty,
+            one + [1, 97, 255, 255, 255, 255, 7], one + [9, 97], one + [1, 0xff, 0, 0, 0, 1, 7],
+            Data(repeatElement(one, count: maxFiles + 1).joined()),
+        ]
+        for packed in bad { XCTAssertThrowsError(try [Clip.File](packed: packed)) }
+    }
+
+    /// The history after a restart, and nothing that anybody else could read.
+    func testShelf() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let me = Identity()
+        let files = [
+            Clip.File(name: "a", data: Data([1])), Clip.File(name: "b", data: Data()),
+        ]
+        let when = Date(timeIntervalSince1970: 1_800_000_000)
+        let clips = [
+            Clip(.text("hé 👋"), from: "Pixel 7", date: when),
+            Clip(.image(randomBytes(300 << 10)), date: when - 1),
+            Clip(.file("x.pdf", Data("words".utf8)), date: when - 2),
+            Clip(.files(files), date: when - 3),
+        ]
+        func onDisk() throws -> [URL] {
+            try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        }
+        let shelf = Shelf(folder, me)
+        let nothing = await shelf.load()
+        XCTAssertEqual(nothing, [])
+        shelf.keep(clips, me)
+        shelf.finish()
+        for file in try onDisk() {
+            XCTAssertNil(try Data(contentsOf: file).range(of: Data("words".utf8)))
+        }
+
+        let again = Shelf(folder, me)
+        let back = await again.load()
+        XCTAssertEqual(back, clips)
+        again.keep([clips[0], clips[3]], me)
+        again.finish()
+        XCTAssertEqual(try onDisk().count, 2)
+
+        // one that was damaged, and one under the name of another
+        let names = try onDisk()
+        try Data([1, 2, 3]).write(to: names[0])
+        try FileManager.default.moveItem(
+            at: names[1], to: folder.appending(path: randomBytes(16).hex))
+        let left = await Shelf(folder, me).load()
+        XCTAssertEqual(left, [])
+        XCTAssertEqual(try onDisk(), [])
+
+        // removed by another device: a new key, and nothing under the old one
+        again.keep([clips[0]], me)
+        let new = Identity()
+        again.keep([clips[1]], new)
+        again.finish()
+        let mine = await Shelf(folder, new).load()
+        XCTAssertEqual(mine, [clips[1]])
+        let old = await Shelf(folder, me).load()
+        XCTAssertEqual(old, [])
+    }
+    func testOldCopiesComeUnderNewOnes() {
+        var h = History()
+        let old = [Clip(.text("b"), date: .now - 5), Clip(.text("a"), date: .now - 9)]
+        h.add(Clip(.text("a")))
+        h.add(old: old)
+        XCTAssertEqual(h.clips.map(\.title), ["a", "b"])
+    }
+
     func testFileNames() {
         for (name, safe) in [
             ("Tax 2026.pdf", "Tax 2026.pdf"), (".env", ".env"), ("..", "File"), ("", "File"),
@@ -412,7 +510,8 @@ import XCTest
             .replacing("~", with: "").split(separator: "\n").filter { !$0.hasPrefix("#") }
         XCTAssertGreaterThan(lines.count, 30)
         for line in lines {
-            let part = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            let part = line.split(separator: "\t", omittingEmptySubsequences: false).map(
+                String.init)
             let clip = Clip(.text(part[1]))
             switch part[0] {
             case "secret":

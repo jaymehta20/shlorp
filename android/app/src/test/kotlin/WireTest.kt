@@ -2,6 +2,7 @@ package app.shlorp
 
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -151,6 +152,91 @@ class WireTest {
             ) {
                 Clip.fromMessage(m.copyOf(21) + 3 + bad.toByteArray(), folder, "Mac")
             }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    /** The same rules as testSeveralFiles on the Mac. */
+    @Test
+    fun severalFiles() {
+        val folder = Files.createTempDirectory("shlorp").toFile()
+        fun pack(vararg all: Pair<String, String>) =
+            Clip.save(all.map { (name, what) -> name to { what.byteInputStream() } }, folder)
+        fun partsIn(c: Clip) =
+            c.parts.map { p ->
+                p.name to
+                    java.io.ByteArrayOutputStream().also { c.copy(p, it) }.toByteArray().decodeToString()
+            }
+        try {
+            val sent = pack("a.txt" to "one", "A.txt" to "", "../b" to "three")!!
+            val m = sent.message()
+            assertEquals(
+                "\u0004\u0005a.txt\u0000\u0000\u0000\u0003one" +
+                    "\u0005A.txt\u0000\u0000\u0000\u0000\u0004.._b\u0000\u0000\u0000\u0005three",
+                m.decodeToString(21),
+            )
+            val other = File(folder, "other")
+            val got = Clip.fromMessage(m, other, "Mac")
+            assertEquals("3 files: a.txt, A 2.txt, .._b", got.title)
+            assertEquals(Clip.Look.File, got.look)
+            assertEquals(8, got.size)
+            assertEquals(listOf("a.txt" to "one", "A 2.txt" to "", ".._b" to "three"), partsIn(got))
+            assertTrue(got.same(sent))
+            for (bad in
+                listOf(
+                    "",
+                    "\u0001a\u0000\u0000\u0000\u0001x", // only one
+                    "\u0001a\u0000\u0000\u0000\u0000\u0001b\u0000\u0000\u0000\u0000", // both empty
+                    "\u0001a\u0000\u0000\u0000\u0001x\u0001b\u0000\u0000\u0000\u0009x", // cut off
+                    "\u0001a\u0000\u0000\u0000\u0001x\u0000\u0000\u0000\u0000\u0001x", // no name
+                )) assertThrows(bad, BadMessage::class.java) {
+                Clip.fromMessage(m.copyOf(21) + 4 + bad.toByteArray(), File(folder, "bad"), "Mac")
+            }
+            assertThrows(Exception::class.java) {
+                Clip.fromMessage(m.copyOf(m.size - 1), File(folder, "bad"), "Mac")
+            }
+            assertEquals(0, File(folder, "bad").list().orEmpty().size)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    /** Quit, and start again. */
+    @Test
+    fun history() = runBlocking {
+        val folder = Files.createTempDirectory("shlorp").toFile()
+        val copies = File(folder, "copies")
+        val disk = File(folder, "history")
+        try {
+            val words = Clip.of("नमस्ते 👋").also { it.at = 3000 }
+            val photo =
+                Clip.save((byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + b(7, 99)).inputStream(), copies)!!
+            photo.at = 5000
+            val file = Clip.save("%PDF".byteInputStream(), copies, "Tax.pdf", device = "Mac")!!
+            file.at = 4000
+            val many =
+                Clip.save(listOf("a", "b").map { it to { it.byteInputStream() } }, copies)!!
+            many.at = 1000
+            val key = Clip.of("4242 4242 4242 4242")
+            val code = Clip.of("123456").also { it.brief = true }
+            val all = listOf(photo, file, words, many)
+            Shelf(disk, copies).keep(all + key + code)
+            assertEquals(4, disk.list()!!.size) // secrets and codes never get there
+            val shelf = Shelf(disk, copies)
+            val back = shelf.read()
+            assertEquals(all.map { it.id to it.title }, back.map { it.id to it.title })
+            assertEquals(listOf(5000L, 4000L, 3000L, 1000L), back.map { it.at })
+            assertEquals(listOf(null, "Mac", null, null), back.map { it.from })
+            for ((a, b) in all zip back) assertTrue(a.title, a.same(b))
+            assertEquals(all.map { it.size }, back.map { it.size })
+
+            words.at = 6000 // sent again
+            shelf.keep(listOf(words, photo, file))
+            file.file!!.delete()
+            File(disk, photo.id).writeText("broken")
+            assertEquals(listOf(words.id), Shelf(disk, copies).read().map { it.id })
+            assertEquals(listOf(words.id), disk.list()!!.toList())
         } finally {
             folder.deleteRecursively()
         }

@@ -17,10 +17,6 @@ import android.text.format.Formatter
 class Files(private val app: App) {
     private val all = app.getSystemService(NotificationManager::class.java)
 
-    init {
-        done() // the files of the last run are gone
-    }
-
     fun tell(clip: Clip) {
         all.createNotificationChannel(
             NotificationChannel("files", "Files", NotificationManager.IMPORTANCE_DEFAULT).apply {
@@ -32,7 +28,15 @@ class Files(private val app: App) {
                 .putExtra("clip", clip.id)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val open = PendingIntent.getActivity(app, FILE, go(OpenFile::class.java), flags)
+        // several files cannot be opened at once, so then it only shows them
+        val show = Intent(app, Main::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val open =
+            PendingIntent.getActivity(
+                app,
+                FILE,
+                if (clip.several) show else go(OpenFile::class.java),
+                flags,
+            )
         val save = PendingIntent.getBroadcast(app, FILE, go(SaveFile::class.java), flags)
         fun act(name: String, run: PendingIntent) =
             Notification.Action.Builder(null as Icon?, name, run).build()
@@ -45,8 +49,8 @@ class Files(private val app: App) {
                 .setContentText("From ${clip.from}, $size")
                 .setAutoCancel(true)
                 .setContentIntent(open)
-                .addAction(act("Open", open))
-                .addAction(act("Save", save))
+                .apply { if (!clip.several) addAction(act("Open", open)) }
+                .addAction(act(if (clip.several) "Save all" else "Save", save))
                 .build(),
         )
     }

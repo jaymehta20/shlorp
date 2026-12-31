@@ -51,13 +51,16 @@ enum Saved {
         let env = ProcessInfo.processInfo.environment
         let name =
             env["SHLORP_NAME"] ?? SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac"
+        let me = Saved.load()
         let link = Link(
-            Saved.load(), name: name, service: testing ? env["SHLORP_SERVICE"] : "_shlorp._tcp")
+            me, name: name, service: testing ? env["SHLORP_SERVICE"] : "_shlorp._tcp")
         link.save = Saved.write
         // tests never touch the real clipboard
         let clipboard = Clipboard(
             testing ? NSPasteboard(name: .init(Saved.folder.lastPathComponent)) : .general)
-        model = Model(link: link, clipboard: clipboard)
+        model = Model(
+            link: link, clipboard: clipboard,
+            shelf: Shelf(Saved.folder.appending(path: "history"), me.me))
         notch = Notch(model: model) { [unowned self] in
             menu().popUp(positioning: nil, at: NSPoint(x: 0, y: $0.bounds.maxY + 6), in: $0)
         }
@@ -136,6 +139,7 @@ enum Saved {
         _ = model.updater.swap()  // who never clicks Restart gets it the next time
         model.link.stop()
         model.clipboard.tidy(keeping: [])
+        model.shelf.finish()
         RunLoop.main.run(until: .now + 0.1)  // the goodbye has to leave the Mac first
     }
     /// Opening the app again (Finder, Spotlight) shows the list.

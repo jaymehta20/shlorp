@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwctype>
+#include <dirent.h>
 #include <fcntl.h>
 #include <gio/gio.h>
 #include <glib-unix.h>
@@ -57,7 +58,7 @@ static void doPosted() {
     now.swap(posted);
   }
   for (auto &act : now)
-    act();
+    if (act) act();
 }
 void quit() {
   over = true;
@@ -117,6 +118,17 @@ void makeFolders(const Bytes &path) {
   for (size_t at = 1; (at = path.find('/', at)) != Bytes::npos; at++)
     mkdir(path.substr(0, at).c_str(), 0700);
   mkdir(path.c_str(), 0700);
+}
+void each(const Bytes &folder, const std::function<void(const Bytes &)> &act) {
+  DIR *d = opendir(folder.c_str());
+  if (!d) return;
+  while (dirent *e = readdir(d))
+    if (Bytes n = e->d_name; n != "." && n != "..") act(n);
+  closedir(d);
+}
+void wipe(const Bytes &folder) {
+  each(folder, [&](const Bytes &name) { unlink((folder + "/" + name).c_str()); });
+  rmdir(folder.c_str());
 }
 Bytes placeFor(const char *variable, const char *otherwise, const char *name) {
 #ifdef DEBUG
@@ -184,13 +196,19 @@ bool isNew() {
 void openLink(const Bytes &to) {
   g_app_info_launch_default_for_uri(to.c_str(), nullptr, nullptr);
 }
-void save(const Circle &c) {
-  Bytes next = devicesFile() + ".new";
+/// All of it or nothing.
+static bool writeFile(const Bytes &path, const Bytes &b) {
+  Bytes next = path + ".new";
   int file = open(next.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-  if (file < 0) return;
-  bool ok = writeAll(file, c.save()) && !fsync(file);
+  if (file < 0) return false;
+  bool ok = writeAll(file, b) && !fsync(file);
   close(file);
-  if (ok) rename(next.c_str(), devicesFile().c_str());
+  if (ok && !rename(next.c_str(), path.c_str())) return true;
+  unlink(next.c_str());
+  return false;
+}
+void save(const Circle &c) {
+  writeFile(devicesFile(), c.save());
 }
 std::optional<Bytes> readFile(const Bytes &path, size_t most) {
   int file = open(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -204,6 +222,27 @@ std::optional<Bytes> readFile(const Bytes &path, size_t most) {
   if (n < 0 || b.size() > most) return {};
   return b;
 }
+
+// ---- the history
+static Bytes historyFile(const Bytes &name) {
+  return folder() + "/history/" + name;
+}
+std::vector<Bytes> kept() {
+  std::vector<Bytes> all;
+  each(historyFile(""), [&](const Bytes &name) { all.push_back(name); });
+  return all;
+}
+std::optional<Bytes> readKept(const Bytes &name) {
+  return readFile(historyFile(name), maxClip + 1024);
+}
+bool writeKept(const Bytes &name, const Bytes &b) {
+  mkdir(historyFile("").c_str(), 0700);
+  return writeFile(historyFile(name), b);
+}
+void removeKept(const Bytes &name) {
+  unlink(historyFile(name).c_str());
+}
+
 Circle load() {
   if (auto b = readFile(devicesFile())) {
     if (auto c = Circle::load(*b)) return *c;

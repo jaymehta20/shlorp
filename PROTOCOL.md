@@ -11,11 +11,13 @@ It has 5 seconds to send a HELLO that is right, also while pairing. Of 16 connec
 Keys are P-256 (65-byte uncompressed points). HKDF and hashes use SHA-256. Ids and nonces are 16 bytes.
 
 ## Who calls whom
+
 A phone calls a computer. Between two of the same sort, the lower id calls. The one that is called can ask for a
 call by connecting, sending `13 | id` (hex 13) and hanging up. That proves nothing and only makes the other try now.
 If the other still has a session with that id, it sends PING, and closes the session after 3 seconds without a sound.
 
 ## Over Bluetooth
+
 A person can switch on a second way, for text only, for when a phone and a computer are near but not on the same Wi-Fi.
 The computer opens an L2CAP channel (LE, without Bluetooth's own encryption, since we have ours) and, while one of its phones is away, advertises one service UUID:
 `"shlorp2a" (8 bytes) | first 6 bytes of SHA256(computerId | day) | PSM (2)`, where `day` is a 4-byte count of days since 1970 in UTC.
@@ -25,6 +27,7 @@ A clip over 64 KB waits until there is Wi-Fi, and smaller ones go past it. No AC
 connection. An address learned over the network stays as it was. As soon as TCP works again, that session replaces this one.
 
 ## Pairing (only while the called device shows its "add a device" screen)
+
 1. caller: `11 | callerId`
 2. called: `commit = SHA256(calledPub | calledNonce)`, or the single byte `00` if it is not adding devices
 3. caller: `callerPub | callerNonce`
@@ -43,6 +46,7 @@ when it has the other's ROSTER. If that says one of the two was removed earlier,
 one starts clean and can pair again; both do if both were removed. Then a session starts. If two devices call each other at once, the call from the lower id counts.
 
 ## Session
+
 1. caller: `12 | callerId | callerEphemeral`
 2. called: `calledEphemeral`, or the single byte `00` if it does not know this device
 
@@ -50,6 +54,7 @@ one starts clean and can pair again; both do if both were removed. Then a sessio
 `pairSecret = HKDF(ecdh of the two identity keys, callerId | calledId, "shlorp2 pair")`
 
 ## Encrypted messages (both modes)
+
 Keys: `HKDF(ecdh | pairSecret, transcript, "shlorp2 caller>called")` and `"shlorp2 called>caller"`, where `ecdh` is
 of the throwaway keys. AES-256-GCM, nonce = 4 zero bytes and an 8-byte message counter per direction.
 Plaintext is one kind byte and a body:
@@ -57,10 +62,10 @@ Plaintext is one kind byte and a body:
 | Kind | Body |
 |---|---|
 | 1 HELLO | kind (1), listening port (2), identity key (65), device name in UTF-8. Sent first by both sides, proves the key. |
-| 2 CLIP | clip id (16), age in milliseconds (4), type (1 = UTF-8 text, 2 = image file: PNG, JPEG, WebP, HEIC, 3 = any other file), bytes. Type 3 starts with its name: length (1), UTF-8 |
+| 2 CLIP | clip id (16), age in milliseconds (4), type (1 = UTF-8 text, 2 = image file: PNG, JPEG, WebP, HEIC, 3 = any other file, 4 = several files), bytes. Type 3 starts with its name: length (1), UTF-8. Type 4 is for each file: name length (1), name, size (4), bytes |
 | 3 ACK | clip id |
 | 4 CONFIRM | empty, pairing only |
-| 5 PING / 6 PONG | empty. PING with one byte `1`, from a phone to a computer: "send me a PING every 4 minutes while somebody uses you". PING with one byte `2`, from everyone, right after ROSTER: "I take files". PING with byte `3` or `4`, from a phone: "somebody looks at me", or "not any more". PING with byte `5`, from a computer to a phone that said `3`: only to keep its Wi-Fi awake, every 100 ms around a copy |
+| 5 PING / 6 PONG | empty. PING with one byte `1`, from a phone to a computer: "send me a PING every 4 minutes while somebody uses you". PING with one byte `2`, from everyone, right after ROSTER: "I take files", and with one byte `6`: "also several at once". PING with byte `3` or `4`, from a phone: "somebody looks at me", or "not any more". PING with byte `5`, from a computer to a phone that said `3`: only to keep its Wi-Fi awake, every 100 ms around a copy |
 | 7 ROSTER | entries: `1`, id (16), kind (1), identity key (65), port (2), host length (1), host, name length (1), name; or `0`, id (16) for a removed device |
 
 A clip goes from the device it was copied on straight to each other device; nobody passes it on. It stays queued
@@ -71,8 +76,10 @@ A clip was copied its age before its first byte arrived (not its last: a photo c
 A clip that is older than the newest one a device already has goes in its history, not on its clipboard. The same goes
 for one from a computer that was copied more than 5 minutes before it arrived: by then nobody is waiting for it.
 
-Older versions hang up on type 3. So a file waits until the other side has said that it takes files, and other clips go
-past it. A file without bytes or without a name is refused. The receiver never trusts the name: letters that turn the
+Older versions hang up on types 3 and 4. So a file waits until the other side has said that it takes files, or several,
+and other clips go past it. A file without bytes or without a name is refused. Type 4 has 2 to 500 files, of which some
+can be empty but not all, and its 64 MB count the names too. Two with the same name, whatever the capitals: the later
+one gets a number. The receiver never trusts the name: letters that turn the
 writing direction go, control characters and `/\:*?"<>|` become `_`, spaces in front and dots and spaces at the end go,
 an empty one becomes `File`, and it is cut to 180 bytes, keeping an extension of up to 20.
 A new session from the same device replaces the old one, but only after its HELLO has been checked.

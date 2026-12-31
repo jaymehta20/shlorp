@@ -152,8 +152,9 @@ class Main : ComponentActivity() {
             "look" -> m.copied(Clip.of(rest))
             "copy" -> sent(Clip.of(rest))
             "board" -> Model.trialBoard = rest
-            // a picture or any other file
-            "load" -> m.load(android.net.Uri.fromFile(java.io.File(rest)), ::sent)
+            // a picture or any other file, or several: a|b
+            "load" ->
+                m.load(rest.split('|').map { android.net.Uri.fromFile(java.io.File(it)) }, ::sent)
             "light" -> Model.trialLight = rest == "on"
             "update" -> rest.split(' ').let { (url, key) -> m.updater.check(url, key, true) }
             "install" -> m.updater.install()
@@ -181,6 +182,7 @@ class Main : ComponentActivity() {
                     "clips ${m.clips.map { it.title }}",
                     "waiting ${m.clips.count { it.left.isNotEmpty() }}",
                     "files ${java.io.File(filesDir, "copies").list()?.size}",
+                    "kept ${java.io.File(filesDir, "history").list()?.size}",
                     "board ${Model.trialBoard}",
                     "version ${BuildConfig.VERSION_NAME} update ${m.updater.ready}",
                     "lesson ${m.guide.lesson} hint ${m.guide.hint}",
@@ -398,19 +400,20 @@ private fun Home(m: Model, new: Boolean) {
                         }
                     } else if (file)
                         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-                            for ((what, act) in listOf("Open" to m::open, "Save" to m::save)) Box(
-                                Modifier.weight(1f)
-                                    .height(56.dp)
-                                    .press { act(flight.clip) }
-                                    .background(if (what == "Open") c.go else c.fill, CircleShape),
-                                Alignment.Center,
-                            ) {
-                                Say(
-                                    what,
-                                    17,
-                                    color = if (what == "Open") c.onGo else c.ink,
-                                    weight = 500,
-                                )
+                            val acts =
+                                if (flight.clip.several) listOf("Save all" to m::save)
+                                else listOf("Open" to m::open, "Save" to m::save)
+                            for ((what, act) in acts) {
+                                val main = what == acts[0].first
+                                Box(
+                                    Modifier.weight(1f)
+                                        .height(56.dp)
+                                        .press { act(flight.clip) }
+                                        .background(if (main) c.go else c.fill, CircleShape),
+                                    Alignment.Center,
+                                ) {
+                                    Say(what, 17, color = if (main) c.onGo else c.ink, weight = 500)
+                                }
                             }
                         }
                     else
@@ -485,11 +488,11 @@ private fun Home(m: Model, new: Boolean) {
                                 "On its way",
                                 if (g.file != null) "Big ones take a moment" else "Almost there",
                             )
-                        g.look == Clip.Look.File && g.left.any { it.near && !it.files } ->
+                        g.left.any { it.near && !it.knows(g) } ->
                             Calm(
                                 "Waiting for an update",
                                 "Files need the newest Shlorp on " +
-                                    names(g.left.filter { it.near && !it.files }),
+                                    names(g.left.filter { it.near && !it.knows(g) }),
                                 asleep = true,
                             )
                         g.left.any { it.near } ->
@@ -541,6 +544,7 @@ private fun Home(m: Model, new: Boolean) {
                 if (version != null) item("update") { Fresh(version) { m.updater.install() } }
                 else m.guide.hint?.let { item(it) { Tip(it, m) } }
                 items(rows, key = { it.id }) {
+                    LaunchedEffect(it) { m.preview(it) }
                     Line(it, now, { choose = it }) { m.pick(it) }
                 }
             }

@@ -24,7 +24,7 @@ import SwiftUI
         defer: false)
     private let stage = NSView(), black = NSView(), mask = CAShapeLayer(), shadow = CAShapeLayer()
     private var face = Face.idle, turn = 0, notch = CGSize.zero, screen: NSScreen?
-    private let canvas = CGSize(width: 500, height: 500)
+    private let canvas = CGSize(width: 500, height: 620)
     /// Where the menu bar icon is on screen.
     var icon: () -> NSRect? = { nil }
     private var under = false, builtUnder = false
@@ -76,6 +76,9 @@ import SwiftUI
             case 51 where model.face == .list && model.query.isEmpty:
                 guard e.modifierFlags.contains(.command), !e.isARepeat else { return false }
                 model.removeSelected()
+            case 49 where model.face == .list && e.modifierFlags.isDisjoint(with: .command):
+                return e.isARepeat && model.peek != nil || model.space()
+            case 53 where model.peek != nil: model.stopLooking()
             case 53: model.query.isEmpty ? model.close(animated: false) : (model.query = "")
             default: return false
             }
@@ -121,7 +124,8 @@ import SwiftUI
     private func frame(_ size: CGSize) -> NSRect {
         let s = screen?.frame ?? .zero
         if under, let i = icon() {  // centred under the icon, but never off the screen
-            let x = min(max(i.midX, s.minX + 208), s.maxX - 208)
+            let room = Peek.width / 2 + 8  // it stays in its place when a copy is shown big
+            let x = min(max(i.midX, s.minX + room), s.maxX - room)
             return NSRect(
                 x: (x - size.width / 2).rounded(), y: i.minY - 5 + inset - size.height,
                 width: size.width, height: size.height)

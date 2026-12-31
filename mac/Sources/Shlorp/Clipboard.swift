@@ -21,7 +21,7 @@ import UniformTypeIdentifiers
     /// To paste a file it has to be somewhere under its own name. macOS empties this folder too.
     private let folder = FileManager.default.temporaryDirectory.appending(
         path: Saved.folder.lastPathComponent + "-files")
-    private var files: [Data: URL] = [:]
+    private var files: [Data: [URL]] = [:]
     /// Ours, and still on the clipboard.
     private var last: Data?
 
@@ -101,23 +101,8 @@ import UniformTypeIdentifiers
         ]
         guard !types.contains(where: { secret.contains($0.rawValue) }) else { return }
 
-        if types.contains(.fileURL) {  // one file: folders stay here, and so do several at once
-            guard board.pasteboardItems?.count == 1, let url = NSURL(from: board)?.filePathURL,
-                let v = try? url.resourceValues(forKeys: [
-                    .contentTypeKey, .fileSizeKey, .isRegularFileKey,
-                ]), v.isRegularFile == true
-            else { return }
-            guard v.fileSize ?? 0 <= maxClip else { return tooBig(url.lastPathComponent) }
-            let isPicture = [.png, .jpeg, .heic, .webP].contains {
-                v.contentType?.conforms(to: $0) == true
-            }
-            Task {
-                if let data = await Task.detached(operation: { try? Data(contentsOf: url) }).value {
-                    got(
-                        data, as: isPicture ? Clip.Body.image : { .file(url.lastPathComponent, $0) }
-                    )
-                }
-            }
+        if types.contains(.fileURL) {
+            lookAtFiles()
         } else if let text = board.string(forType: .string), !text.isEmpty {
             text.utf8.count <= maxClip ? copied(.text(text)) : tooBig("Text")
         } else if let data = board.data(forType: .png) ?? board.data(forType: .init("public.jpeg"))
@@ -135,6 +120,49 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Folders stay here, and so does what comes with one.
+    private func lookAtFiles() {
+        let all =
+            board.readObjects(
+                forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL]
+        let urls = (all ?? []).compactMap(\.filePathURL)
+        guard let first = urls.first, urls.count <= maxFiles else { return }
+        var size = 0
+        for url in urls {
+            guard
+                let v = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                v.isRegularFile == true
+            else { return }
+            size += v.fileSize ?? 0
+            if urls.count > 1 { size += url.lastPathComponent.utf8.count + 5 }
+        }
+        guard size <= maxClip else {
+            return tooBig(urls.count > 1 ? "\(urls.count) files" : first.lastPathComponent)
+        }
+        if urls.count > 1 {
+            Task {
+                let files = await Task.detached {
+                    urls.compactMap { url in
+                        (try? Data(contentsOf: url)).map {
+                            Clip.File(name: url.lastPathComponent, data: $0)
+                        }
+                    }
+                }.value
+                guard files.count == urls.count, files.contains(where: { !$0.data.isEmpty })
+                else { return }
+                copied(.files(files))
+            }
+            return
+        }
+        let type = try? first.resourceValues(forKeys: [.contentTypeKey]).contentType
+        let isPicture = [.png, .jpeg, .heic, .webP].contains { type?.conforms(to: $0) == true }
+        Task {
+            if let data = await Task.detached(operation: { try? Data(contentsOf: first) }).value {
+                got(data, as: isPicture ? Clip.Body.image : { .file(first.lastPathComponent, $0) })
+            }
+        }
+    }
+
     private func got(_ data: Data, as body: (Data) -> Clip.Body = Clip.Body.image) {
         guard !data.isEmpty else { return }
         data.count <= maxClip ? copied(body(data)) : tooBig("Photo")
@@ -143,35 +171,40 @@ import UniformTypeIdentifiers
     /// Only files that can still be pasted keep their place.
     func tidy(keeping ids: Set<Data>) {
         let pasted = count == board.changeCount ? last : nil
-        for (id, file) in files where !ids.contains(id) && id != pasted {
-            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        for id in files.keys where !ids.contains(id) && id != pasted {
+            try? FileManager.default.removeItem(at: folder.appending(path: id.hex))
             files[id] = nil
         }
     }
-    private func place(_ clip: Clip, _ name: String, _ data: Data) throws -> URL {
-        if let there = files[clip.id], FileManager.default.fileExists(atPath: there.path) {
+    private func place(_ clip: Clip, _ all: [Clip.File]) throws -> [URL] {
+        if let there = files[clip.id],
+            there.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) })
+        {
             return there
         }
         let own = folder.appending(path: clip.id.hex)
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-        var file = own.appending(path: name)
-        try data.write(to: file)
-        if clip.from != nil {  // the same care as with a download, when somebody opens an app
-            var v = URLResourceValues()
-            v.quarantineProperties = [
-                kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String
-            ]
-            try? file.setResourceValues(v)
+        files[clip.id] = try all.map {
+            var file = own.appending(path: $0.name)
+            try $0.data.write(to: file)
+            if clip.from != nil {  // the same care as with a download, when somebody opens an app
+                var v = URLResourceValues()
+                v.quarantineProperties = [
+                    kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String
+                ]
+                try? file.setResourceValues(v)
+            }
+            return file
         }
-        files[clip.id] = file
-        return file
+        return files[clip.id]!
     }
 
     func put(_ clip: Clip) {
-        var file: URL?
-        if case .file(let name, let data) = clip.body {
-            file = try? place(clip, name, data)
-            if file == nil { return }  // no room on the disk: leave what is on the clipboard
+        var placed: [URL] = []
+        if !clip.files.isEmpty {
+            // no room on the disk: leave what is on the clipboard
+            guard let there = try? place(clip, clip.files) else { return }
+            placed = there
         }
         board.clearContents()
         last = clip.id
@@ -182,7 +215,7 @@ import UniformTypeIdentifiers
             if clip.look == .secret {  // other clipboard apps should not keep it either
                 board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
             }
-        case .file: board.writeObjects([file! as NSURL])
+        case .file, .files: board.writeObjects(placed as [NSURL])
         case .image(let data):
             let item = NSPasteboardItem()
             let source = CGImageSourceCreateWithData(data as CFData, nil)

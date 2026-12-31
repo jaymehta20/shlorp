@@ -5,16 +5,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.security.DigestInputStream
 import java.security.MessageDigest
+
+/** At most this many files in one copy. */
+const val MAX_FILES = 500
+
+/** A file of a copy: its name, and where it is in the `file` of that. */
+class Part(val name: String, val at: Long, val size: Int)
 
 /**
  * One thing that was copied, on any device. The rules for looks and titles are the same as in
  * Clip.swift. Pictures and files live in a `file`: this process runs all day, so its memory has to
  * stay small. `mark` is the hash of it. The `text` of a file is its name, a picture has none.
+ * Several files are packed in one, the way they travel, and `parts` says where they are.
  */
 class Clip
 private constructor(
@@ -24,6 +39,7 @@ private constructor(
     val size: Int,
     private val mark: String,
     val from: String?,
+    val parts: List<Part> = if (text.isEmpty()) emptyList() else listOf(Part(text, 0, size)),
 ) {
     enum class Look {
         Text,
@@ -76,6 +92,9 @@ private constructor(
     val color
         get() = Color(0xFF000000 or title.drop(1).toLong(16))
 
+    val several
+        get() = parts.size > 1
+
     val lost
         get() = file?.exists() == false
 
@@ -93,7 +112,9 @@ private constructor(
                 ByteBuffer.allocate(4).putInt(age).array() +
                 when (look) {
                     Look.Image -> byteArrayOf(IMAGE)
-                    Look.File -> text.toByteArray().let { byteArrayOf(FILE, it.size.toByte()) + it }
+                    Look.File ->
+                        if (several) byteArrayOf(FILES)
+                        else text.toByteArray().let { byteArrayOf(FILE, it.size.toByte()) + it }
                     else -> byteArrayOf(TEXT)
                 }
         if (file == null) return head + text.toByteArray()
@@ -110,10 +131,35 @@ private constructor(
         return all
     }
 
+    fun copy(part: Part, to: OutputStream) =
+        file!!.inputStream().channel.use { from ->
+            val out = Channels.newChannel(to)
+            var done = 0L
+            while (done < part.size) {
+                val n = from.transferTo(part.at + done, part.size - done, out)
+                if (n <= 0) throw IOException()
+                done += n
+            }
+        }
+
+    /** For the history on the disk. A picture or a file stays where it is. */
+    fun saved(at: Long): ByteArray =
+        ByteArrayOutputStream().also { all ->
+            DataOutputStream(all).run {
+                writeLong(at)
+                writeUTF(from ?: "")
+                writeUTF(file?.name ?: "")
+                writeUTF(mark)
+                write(text.toByteArray())
+            }
+        }
+            .toByteArray()
+
     companion object {
         private const val TEXT: Byte = 1
         private const val IMAGE: Byte = 2
         private const val FILE: Byte = 3
+        private const val FILES: Byte = 4
         private val COLOR = Regex("#[0-9a-fA-F]{6}")
         private val LINK = Regex("""https?://\S+|([a-z0-9-]+\.)+[a-z]{2,}/\S*""")
         private val CODE =
@@ -136,7 +182,7 @@ private constructor(
             device: String? = null,
         ): Clip? {
             folder.mkdirs()
-            val part = File(folder, "$id.part")
+            val part = File(folder, "part.$id") // no copy begins like this
             val hash = MessageDigest.getInstance("SHA-256")
             try {
                 val size =
@@ -174,6 +220,106 @@ private constructor(
             }
         }
 
+        /** Several files with their names. Null when they are over the limit. */
+        fun save(files: List<Pair<String, () -> InputStream>>, folder: File): Clip? {
+            folder.mkdirs()
+            val id = randomBytes(16).hex()
+            val all = File(folder, id)
+            try {
+                RandomAccessFile(all, "rw").use { out ->
+                    val b = ByteArray(1 shl 16)
+                    for ((name, open) in files) {
+                        val called = name.asFileName().toByteArray()
+                        out.writeByte(called.size)
+                        out.write(called)
+                        val start = out.filePointer + 4
+                        out.writeInt(0) // not known yet
+                        open().use { from ->
+                            while (out.filePointer <= MAX_CLIP) {
+                                val got = from.read(b)
+                                if (got < 0) break
+                                out.write(b, 0, got)
+                            }
+                        }
+                        val end = out.filePointer
+                        if (end > MAX_CLIP) {
+                            all.delete()
+                            return null
+                        }
+                        out.seek(start - 4)
+                        out.writeInt((end - start).toInt())
+                        out.seek(end)
+                    }
+                }
+            } catch (e: Exception) {
+                all.delete()
+                throw e
+            }
+            return packed(id, all)
+        }
+
+        /** Never trusts what is in there, because it can come from another device. */
+        private fun packed(
+            id: String,
+            file: File,
+            device: String? = null,
+            mark: String? = null,
+        ): Clip =
+            try {
+                val parts = partsOf(file)
+                Clip(
+                    id,
+                    "${parts.size} files: " + parts.take(20).joinToString { it.name },
+                    file,
+                    parts.sumOf { it.size },
+                    mark ?: sha256(file.readBytes()).hex(),
+                    device,
+                    parts,
+                )
+            } catch (e: IOException) {
+                file.delete()
+                throw e
+            }
+
+        private fun partsOf(file: File) =
+            RandomAccessFile(file, "r").use { all ->
+                val names = mutableSetOf<String>()
+                val parts = mutableListOf<Part>()
+                while (all.filePointer < all.length()) {
+                    val raw = ByteArray(all.readUnsignedByte()).also(all::readFully)
+                    val size = all.readInt()
+                    val at = all.filePointer
+                    if (raw.isEmpty() || size < 0 || at + size > all.length()) throw BadMessage()
+                    val name = raw.decodeToString().asFileName()
+                    val stem = name.substringBeforeLast('.')
+                    var own = name
+                    var turn = 2
+                    while (!names.add(own.lowercase())) own =
+                        "$stem ${turn++}" + name.drop(stem.length)
+                    parts += Part(own, at, size)
+                    all.seek(at + size)
+                }
+                if (parts.size !in 2..MAX_FILES || parts.all { it.size == 0 }) throw BadMessage()
+                parts
+            }
+
+        /** What `saved` made. */
+        fun load(id: String, saved: ByteArray, folder: File): Clip {
+            val r = DataInputStream(saved.inputStream())
+            val at = r.readLong()
+            val from = r.readUTF().ifEmpty { null }
+            val name = r.readUTF()
+            val mark = r.readUTF()
+            val text = r.readBytes().decodeToString()
+            val file = File(folder, name)
+            if (name.isNotEmpty() && !file.exists()) throw FileNotFoundException()
+            return when (name) {
+                "" -> Clip(id, text, null, text.length, mark, from)
+                id -> packed(id, file, from, mark)
+                else -> Clip(id, text, file, file.length().toInt(), mark, from)
+            }.also { it.at = at }
+        }
+
         /**
          * `began`: when its first byte came in. A photo can take seconds, and what was copied
          * meanwhile is newer.
@@ -184,11 +330,17 @@ private constructor(
             device: String,
             began: Long = System.currentTimeMillis(),
         ): Clip {
-            if (m.size < 23 || m[21] !in TEXT..FILE) throw BadMessage()
+            if (m.size < 23 || m[21] !in TEXT..FILES) throw BadMessage()
             val id = m.copyOfRange(1, 17).hex()
             val at = began - ByteBuffer.wrap(m, 17, 4).int.toUInt().toLong()
             val clip =
-                if (m[21] != TEXT) {
+                if (m[21] == FILES) {
+                    if (m.size - 22 > MAX_CLIP) throw BadMessage()
+                    folder.mkdirs()
+                    val file = File(folder, id)
+                    file.outputStream().use { it.write(m, 22, m.size - 22) }
+                    packed(id, file, device)
+                } else if (m[21] != TEXT) {
                     val named = if (m[21] == FILE) 1 + (m[22].toInt() and 255) else 0
                     val start = 22 + named
                     if (m.size <= start || named == 1) throw BadMessage()

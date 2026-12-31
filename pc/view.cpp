@@ -57,7 +57,7 @@ void App::glyph(const Clip &c, float x, float y) {
   }
   canvas.round(b, 8, Color::white(.08f), true);
 }
-static Bytes age(int64_t date) {
+Bytes age(int64_t date) {
   int64_t s = (wallMs() - date) / 1000;
   return s < 60      ? "now"
          : s < 3600  ? std::to_string(s / 60) + "m"
@@ -91,6 +91,9 @@ void App::paint(Box b) {
       break;
     case Face::code:
       paintCode(b);
+      break;
+    case Face::first:
+      paintFirst(b);
       break;
   }
 }
@@ -129,6 +132,7 @@ void App::paintList(Box b) {
   if (on) canvas.round(gear, 9, Color::white(.1f));
   canvas.icon(Icon::gear, gear.x + 7, gear.y + 7, 16, on ? Color::white() : soft);
   hits.push_back({gear, [this] { menu(); }});
+  if (peek) return paintPeek(b);
 
   canvas.icon(Icon::search, b.x + 19, b.y + 56, 16, soft);
   Box field{b.x + 45, b.y + 44, b.w - 70, 40};
@@ -236,6 +240,18 @@ void App::paintLooking(Box b) {
   auto found = link.found();
   bool asks = link.pairing == Link::asking;
   float y = b.y + 18;
+  if (isBrandNew()) {
+    canvas.text("Now get it on your phone", {b.x + 10, y, b.w - 20, 24}, 18, 600, Color::white(),
+                center, false, -.2f);
+    canvas.text("Point its camera here, on the same Wi-Fi.", {b.x + 10, y + 28, b.w - 20, 20}, 14,
+                400, soft, center);
+    Box paper{b.x + (b.w - 173) / 2, y + 62, 173, 173};
+    canvas.round(paper, 18, Color::white());
+    canvas.pic(qr, {paper.x + 14, paper.y + 14, 145, 145}, 0, true);  // 29 squares: they stay sharp
+    canvas.text("Or open getshlorp.vercel.app", {b.x + 10, paper.bottom() + 9, b.w - 20, 20}, 13,
+                400, soft, center);
+    return button({b.x + 22, b.bottom() - 58, b.w - 44, 38}, "Not now", false, [this] { close(); });
+  }
   if (found.empty()) {
     husky(b.x + b.w / 2 - 32, y, 64);
     y += 78;
@@ -270,6 +286,26 @@ void App::paintLooking(Box b) {
   }
   button({b.x + 22, b.bottom() - 58, b.w - 44, 38}, asks ? "Cancel" : "Not now", false,
          [this] { close(); });
+}
+
+/// The very first copy, right after the first device.
+void App::paintFirst(Box b) {
+  husky(b.x + b.w / 2 - 32, b.y + 18, 64);
+  canvas.text("Copy something on this PC", {b.x + 10, b.y + 96, b.w - 20, 24}, 18, 600,
+              Color::white(), center, false, -.2f);
+  auto &all = link.circle.devices;
+  bool isPhone = !all.empty() && all[0].kind == phone;
+  canvas.text(isPhone ? "Then look at your phone." : "Then look at your other computer.",
+              {b.x + 10, b.y + 124, b.w - 20, 20}, 14, 400, soft, center);
+  Box r{b.x + 22, b.y + 158, b.w - 44, 44};
+  bool p = isPressed(r);
+  canvas.press(r, p);
+  canvas.round(r, 12, Color::white(.1f));
+  canvas.text(example, {r.x + 14, r.y, r.w - 80, 44}, 14, 500, Color::white());
+  canvas.text("Copy", {r.x, r.y, r.w - 14, 44}, 13, 500, green, right);
+  canvas.press(r, false);
+  hits.push_back({r, [this] { copyExample(); }});
+  button({b.x + 22, b.bottom() - 58, b.w - 44, 38}, "Skip", false, [this] { skipLesson(); });
 }
 
 void App::paintCode(Box b) {

@@ -53,13 +53,18 @@ open class Send : ComponentActivity() {
                 ?.toString()
         // only what another app shares: a path could point at a file of our own
         @Suppress("DEPRECATION")
-        val uri =
-            intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.takeIf { it.scheme == "content" }
+        val uris =
+            (if (intent.action == Intent.ACTION_SEND_MULTIPLE)
+                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                else listOf(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)))
+                .orEmpty()
+                .filterNotNull()
+                .filter { it.scheme == "content" }
         when {
             saved != null -> finish()
             fromClipboard -> window.decorView.postDelayed({ if (clip == null) finish() }, 8000)
-            uri != null -> {
-                model.load(uri, ::go)
+            uris.isNotEmpty() -> {
+                model.load(uris, ::go)
                 window.decorView.postDelayed({ if (clip == null) finish() }, 8000)
             }
             !text.isNullOrBlank() -> go(Clip.of(text))

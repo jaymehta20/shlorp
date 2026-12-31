@@ -28,8 +28,9 @@ enum Smart {
             return nil
         }
         let digits = card.filter(\.isNumber)
-        guard digits.wholeMatch(of: /(4|5[1-5]|2[2-7]|6|8[12]|508)[0-9]*/) != nil
-            ? digits.count == 16 : digits.wholeMatch(of: /3[47][0-9]{13}/) != nil
+        guard
+            digits.wholeMatch(of: /(4|5[1-5]|2[2-7]|6|8[12]|508)[0-9]*/) != nil
+                ? digits.count == 16 : digits.wholeMatch(of: /3[47][0-9]{13}/) != nil
         else { return nil }
         let sum = digits.reversed().enumerated().reduce(0) { sum, next in
             let n = next.element.wholeNumberValue! * (next.offset % 2 + 1)

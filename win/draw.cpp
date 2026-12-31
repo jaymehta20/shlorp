@@ -21,6 +21,8 @@ struct Canvas::Tools {
   SIZE size{};
   std::vector<bool> clips;  // what is open, the last one first to close: a layer, or only a clip
   void setup();
+  Com<IDWriteTextLayout> layout(const Wide &, float width, float height, float pt, int weight,
+                                bool wrap);
   Com<ID2D1Geometry> shape(Box, bool under);
 };
 Canvas::Canvas() : tools(std::make_unique<Tools>()) {}
@@ -188,35 +190,46 @@ void Canvas::unclip() {
   tools->clips.pop_back();
 }
 
+/// Null when Windows cannot make it.
+Com<IDWriteTextLayout> Canvas::Tools::layout(const Wide &w, float width, float height, float pt,
+                                             int weight, bool wrap) {
+  Com<IDWriteTextLayout> l;
+  auto &f = formats[{int(pt * 10), weight}];
+  if (!f)
+    dw->CreateTextFormat(L"Shlorp UI", fonts.Get(), DWRITE_FONT_WEIGHT(weight),
+                         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, pt, L"", &f);
+  if (f) dw->CreateTextLayout(w.c_str(), UINT32(w.size()), f.Get(), width, height, &l);
+  if (!l) return l;
+  l->SetTypography(tnum.Get(), {0, UINT32(w.size())});
+  l->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+  if (wrap) l->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, pt * 1.4f, pt * 1.1f);
+  return l;
+}
+float Canvas::tall(const Bytes &s, float width, float pt) {
+  tools->setup();
+  auto l = tools->layout(wide(s), width, 100'000, pt, 400, true);
+  DWRITE_TEXT_METRICS m{};
+  if (l) l->GetMetrics(&m);
+  return m.height;
+}
 float Canvas::text(const Bytes &s, Box b, float pt, int weight, Color c, Align align, bool wrap,
                    float tracking) {
-  auto &f = tools->formats[{int(pt * 10), weight}];
-  if (!f) {
-    tools->dw->CreateTextFormat(L"Shlorp UI", tools->fonts.Get(), DWRITE_FONT_WEIGHT(weight),
-                                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, pt, L"", &f);
-    if (!f) return 0;
-  }
   Wide w = wide(s);
-  Com<IDWriteTextLayout> l;
-  tools->dw->CreateTextLayout(w.c_str(), UINT32(w.size()), f.Get(), b.w, b.h, &l);
+  auto l = tools->layout(w, b.w, b.h, pt, weight, wrap);
   if (!l) return 0;
-  DWRITE_TEXT_RANGE all{0, UINT32(w.size())};
-  l->SetTypography(tools->tnum.Get(), all);
-  l->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
   l->SetTextAlignment(align == left     ? DWRITE_TEXT_ALIGNMENT_LEADING
                       : align == center ? DWRITE_TEXT_ALIGNMENT_CENTER
                                         : DWRITE_TEXT_ALIGNMENT_TRAILING);
   if (!wrap) {
     DWRITE_TRIMMING cut{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     Com<IDWriteInlineObject> dots;
-    tools->dw->CreateEllipsisTrimmingSign(f.Get(), &dots);
+    tools->dw->CreateEllipsisTrimmingSign(l.Get(), &dots);
     l->SetTrimming(&cut, dots.Get());
     l->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-  } else
-    l->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, pt * 1.4f, pt * 1.1f);
+  }
   if (tracking)
     if (Com<IDWriteTextLayout1> one; SUCCEEDED(l.As(&one)))
-      one->SetCharacterSpacing(0, tracking, 0, all);
+      one->SetCharacterSpacing(0, tracking, 0, {0, UINT32(w.size())});
   tools->ink->SetColor(C(c));
   tools->t->DrawTextLayout({b.x, b.y}, l.Get(), tools->ink.Get(),
                            D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);

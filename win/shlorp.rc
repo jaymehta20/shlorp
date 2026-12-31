@@ -4,6 +4,7 @@
 1 RCDATA "../shared/dog.png"
 2 RCDATA "../shared/dog-blink.png"
 3 RCDATA "../shared/dog-menu.png"
+4 RCDATA "../shared/qr.png"
 400 RCDATA "../pc/ui-400.ttf"
 500 RCDATA "../pc/ui-500.ttf"
 600 RCDATA "../pc/ui-600.ttf"

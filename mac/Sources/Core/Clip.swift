@@ -6,6 +6,11 @@ public struct Clip: Identifiable, Equatable, Sendable {
         case text(String)
         case image(Data)
         case file(String, Data)  // its name, and what is in it
+        case files([File])  // two or more, copied at once
+    }
+    public struct File: Equatable, Sendable {
+        public let name: String, data: Data
+        public init(name: String, data: Data) { (self.name, self.data) = (name, data) }
     }
     public enum Look: Equatable, Sendable {
         case text, link, code, image, file
@@ -33,6 +38,14 @@ public struct Clip: Identifiable, Equatable, Sendable {
         case .file(let name, let data):
             (look, title) = (.file, name.asFileName)
             self.body = .file(title, data.offMemory)
+        case .files(let files):
+            // together in one piece off the memory, and each file is a part of that
+            let packed = files.packed.offMemory
+            let named = (try? [File](packed: packed)) ?? files
+            self.body = .files(named)
+            look = .file
+            title =
+                "\(named.count) files: " + named.prefix(20).map(\.name).joined(separator: ", ")
         case .text(let text):
             self.body = body
             if let hidden = Smart.hidden(text) {
@@ -46,10 +59,18 @@ public struct Clip: Identifiable, Equatable, Sendable {
         }
     }
 
+    public var files: [File] {
+        switch body {
+        case .text, .image: []
+        case .file(let name, let data): [File(name: name, data: data)]
+        case .files(let all): all
+        }
+    }
     public var size: Int {
         switch body {
         case .text(let t): t.utf8.count
         case .image(let d), .file(_, let d): d.count
+        case .files(let all): all.reduce(0) { $0 + $1.data.count }
         }
     }
 
@@ -72,39 +93,92 @@ public struct Clip: Identifiable, Equatable, Sendable {
     // MARK: on the wire: id, age, type, bytes
     var wire: Data {
         let age = UInt32(clamping: Int(max(0, Date.now.timeIntervalSince(date)) * 1000))
-        let head = id + withUnsafeBytes(of: age.bigEndian) { Data($0) }
-        return switch body {
-        case .text(let t): head + [1] + Data(t.utf8)
-        case .image(let d): head + [2] + d
-        case .file(let name, let d): head + [3, UInt8(name.utf8.count)] + Data(name.utf8) + d
-        }
+        return id + age.bytes + body.bytes
     }
 
     /// `began`: when its first byte came in. A photo can take seconds, and what was copied
     /// meanwhile is newer.
     init(wire: Data, from: String, began: Date = .now) throws {
         guard wire.count > 21 else { throw WireError.badMessage }
-        let bytes = Data(wire.dropFirst(21))
-        let id = Data(wire.prefix(16))
-        let date =
-            began - TimeInterval(wire.dropFirst(16).prefix(4).reduce(0) { $0 << 8 | Int($1) })
-            / 1000
-        switch wire[wire.startIndex + 20] {
+        let age = Double(wire.dropFirst(16).prefix(4).number) / 1000
+        self.init(
+            id: Data(wire.prefix(16)), try Body(bytes: wire.dropFirst(20)), from: from,
+            date: began - age)
+    }
+}
+
+extension Clip.Body {
+    /// Its type and what is in it: on the wire, and on the disk.
+    var bytes: Data {
+        switch self {
+        case .text(let t): [1] + Data(t.utf8)
+        case .image(let d): [2] + d
+        case .file(let name, let d): [3, UInt8(name.utf8.count)] + Data(name.utf8) + d
+        case .files(let all): [4] + all.packed
+        }
+    }
+    init(bytes all: Data) throws {
+        guard let type = all.first, all.count > 1 else { throw WireError.badMessage }
+        let bytes = Data(all.dropFirst())
+        switch type {
         case 1:
             guard let text = String(data: bytes, encoding: .utf8) else {
                 throw WireError.badMessage
             }
-            self.init(id: id, .text(text), from: from, date: date)
-        case 2: self.init(id: id, .image(bytes), from: from, date: date)
+            self = .text(text)
+        case 2: self = .image(bytes)
         case 3:
             let end = 1 + Int(bytes[0])
             guard bytes.count > end, let name = String(data: bytes[1..<end], encoding: .utf8)
             else { throw WireError.badMessage }
-            self.init(id: id, .file(name, Data(bytes[end...])), from: from, date: date)
+            self = .file(name, Data(bytes[end...]))
+        case 4: self = .files(try [Clip.File](packed: bytes))
         default: throw WireError.badMessage
         }
     }
 }
+
+/// At most this many files in one copy.
+public let maxFiles = 500
+
+extension [Clip.File] {
+    var packed: Data {
+        reduce(into: Data()) { all, file in
+            let name = Data(file.name.asFileName.utf8)
+            all += [UInt8(name.count)] + name + UInt32(file.data.count).bytes + file.data
+        }
+    }
+    /// Every file is a part of `packed`, not a copy of it. All names are safe, and different.
+    init(packed: Data) throws {
+        self = []
+        var rest = packed[...]
+        func take(_ count: Int) throws -> Data {
+            guard rest.count >= count else { throw WireError.badMessage }
+            defer { rest = rest.dropFirst(count) }
+            return rest.prefix(count)
+        }
+        var names: Set<String> = []
+        while !rest.isEmpty {
+            guard let raw = String(data: try take(try take(1).number), encoding: .utf8),
+                !raw.isEmpty
+            else { throw WireError.badMessage }
+            let name = raw.asFileName
+            let dot = name.lastIndex(of: ".") ?? name.endIndex
+            var own = name
+            var turn = 2
+            while !names.insert(own.lowercased()).inserted {
+                own = "\(name[..<dot]) \(turn)\(name[dot...])"
+                turn += 1
+            }
+            append(Clip.File(name: own, data: try take(try take(4).number)))
+        }
+        guard (2...maxFiles).contains(count), contains(where: { !$0.data.isEmpty }) else {
+            throw WireError.badMessage
+        }
+    }
+}
+
+extension Data { fileprivate var number: Int { reduce(0) { $0 << 8 | Int($1) } } }
 
 extension String {
     /// Safe as the name of a file on every system, because it can come from another device.
@@ -144,7 +218,7 @@ extension Data {
     }
 }
 
-/// The list both people see. It is gone when the app quits.
+/// The list both people see.
 public struct History {
     public private(set) var clips: [Clip] = []
     let maxCount: Int, maxBytes: Int
@@ -163,6 +237,10 @@ public struct History {
             return bytes <= maxBytes
         }.count
         clips.removeLast(clips.count - max(1, keep))
+    }
+    /// What was there before a restart. Something copied since then is newer.
+    public mutating func add(old: [Clip]) {
+        for c in old where !clips.contains(where: { $0.id == c.id || $0.body == c.body }) { add(c) }
     }
     public mutating func clear() { clips = [] }
     public mutating func remove(_ id: Data) { clips.removeAll { $0.id == id } }
