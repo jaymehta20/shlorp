@@ -28,8 +28,10 @@ static bool wouldBlock() {
 }
 static void nonBlocking(Sock s) {
   fcntl(s, F_SETFL, O_NONBLOCK);
+#ifdef SO_NOSIGPIPE  // Linux has no such thing: there the app ignores the signal
   int on = 1;
   setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
 }
 static void closeSock(Sock s) {
   ::close(s);
@@ -495,6 +497,12 @@ struct Pipe : std::enable_shared_from_this<Pipe> {
         }
       }
     }
+    // the others get a turn, and then on with what is still there: Linux does not call again for
+    // that
+    if (!closed)
+      after(0, [w = weak_from_this()] {
+        if (auto p = w.lock()) p->pull();
+      });
   }
   void close() {
     if (closed) return;

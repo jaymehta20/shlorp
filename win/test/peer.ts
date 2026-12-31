@@ -7,6 +7,6 @@ export async function buildPeer() {
   const here = import.meta.dir
   const ssl = '/opt/homebrew/opt/openssl@3'
   const peer = newFolder() + '/peer'
-  await $`clang++ -std=c++20 -g -fsanitize=address,undefined -Wall -Wextra ${here}/peer.cpp ${here}/../core.cpp -I${ssl}/include -L${ssl}/lib -lcrypto -o ${peer}`
+  await $`clang++ -std=c++20 -g -fsanitize=address,undefined -Wall -Wextra ${here}/peer.cpp ${here}/../core.cpp ${here}/../../linux/crypto.cpp -I${ssl}/include -L${ssl}/lib -lcrypto -o ${peer}`
   return peer
 }

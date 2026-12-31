@@ -28,13 +28,14 @@ jobs:
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          all='mac android windows site'
+          all='mac android windows linux site'
           # the workflows, the version or what the apps share: look at everything, and when in doubt too
           files=$(git diff --name-only "$BEFORE" HEAD) || files=VERSION
           if grep -qE '^(\.github/|shared/|release/|test/|VERSION)' <<<"$files"; then
             parts=$all
           else
-            parts=$(sed -nE 's,^(mac|android|win|site)/.*,\1,p' <<<"$files" | sed 's/^win$/windows/' | sort -u | xargs)
+            # Linux uses the Core of Windows
+            parts=$(sed -nE 's,^(mac|android|win|linux|site)/.*,\1,p' <<<"$files" | sed 's/^win$/windows linux/' | sort -u | xargs)
           fi
           echo "parts= $parts " | tee -a "$GITHUB_OUTPUT"
 
@@ -106,6 +107,20 @@ jobs:
         with:
           name: windows-pictures
           path: win/test/shots
+
+  linux:
+    needs: changed
+    if: contains(needs.changed.outputs.parts, ' linux ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y libavahi-client-dev libssl-dev
+      - run: linux/build.sh
+      - run: linux/build.sh debug
+      - run: |
+          g++ -std=c++20 win/test/peer.cpp win/core.cpp linux/crypto.cpp -lcrypto -o peer
+          ./peer
 
   site:
     needs: changed

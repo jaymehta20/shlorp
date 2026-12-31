@@ -24,7 +24,7 @@ struct Bad : std::runtime_error {
   using runtime_error::runtime_error;
 };
 
-// ---- crypto.h: crypto_win.cpp, and test/crypto_mac.cpp for the tests
+// ---- crypto_win.cpp, and ../linux/crypto.cpp for Linux and the tests on a Mac
 struct Key {
   Bytes secret, pub;
 };  // 32 bytes, 65 bytes
@@ -90,7 +90,7 @@ struct History {
 };
 
 // ---- devices
-enum Kind : uint8_t { mac = 1, windows = 2, phone = 3 };
+enum Kind : uint8_t { mac = 1, windows = 2, phone = 3 };  // Linux says windows too
 struct Device {
   Bytes id, key;
   Kind kind;

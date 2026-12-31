@@ -16,7 +16,7 @@ async function needs(app: App, want: RegExp) {
 async function restarts(a: App, b: App) {
   const state = await needs(b, /port [1-9]/)
   const [id, port] = [/id (\w+)/, /port (\d+)/].map((part) => state.match(part)![1])
-  await a.say(`meet ${id} ${port} 2 B`)
+  await a.say(`meet ${id} 127.0.0.1 ${port} 2 B`)
   await a.say('pair')
   await b.say('pair')
   await a.say('tap B')

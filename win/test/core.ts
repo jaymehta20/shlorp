@@ -1,5 +1,6 @@
 // The connection code of the Windows app against the real Mac app, and against itself. About 40 s.
 // Run: mac/build.sh debug && bun win/test/core.ts photo.jpg
+// Or the same with the real Linux app: linux/test/box.sh && bun win/test/core.ts photo.jpg linux
 import { readFileSync } from 'fs'
 import {
   type App,
@@ -15,15 +16,23 @@ import {
   test,
 } from '../../test/kit'
 import { guesses, idlers, network } from '../../test/network'
+import { bring, linuxApp, thisMac } from '../../linux/test/box'
 import { buildPeer } from './peer'
 
 const photo = process.argv[2]
-const peer = await buildPeer()
-ok('its own small tests', run(peer).includes('self test ok'))
+const onLinux = process.argv[3] === 'linux'
+const host = onLinux ? thisMac : '127.0.0.1'
+let computer = (name: string) => linuxApp(name)
+if (onLinux) bring(photo)
+else {
+  const peer = await buildPeer()
+  ok('its own small tests', run(peer).includes('self test ok'))
+  computer = (name) => start(name, [peer, name, newFolder()])
+}
 
 const macbook = mac('Mac')
-const pc = start('PC', [peer, 'PC', newFolder()])
-const studio = start('Studio', [peer, 'Studio', newFolder()])
+const pc = computer('PC')
+const studio = computer('Studio')
 const [aMac, aPc] = [1, 2]
 
 /** Puts a PC on Bonjour, where the Mac looks. */
@@ -36,7 +45,7 @@ async function announce(x: App) {
 /** The PCs do not look on Bonjour here, so the test tells `x` where `y` is. */
 async function meet(x: App, y: App, kind: number) {
   const { id, port } = await y.about()
-  await x.say(`meet ${id} ${port} ${kind} ${y.name}`)
+  await x.say(`meet ${id} ${host} ${port} ${kind} ${y.name}`)
 }
 async function pair(x: App, y: App) {
   await x.until(new RegExp(`found \\[[^\\]]*"${y.name}"`), `${x.name} finds ${y.name}`)
@@ -62,6 +71,7 @@ async function pcAndMac() {
   await pc.say('copyimage ' + photo)
   await macbook.until(/rows \["Photo"/, 'a photo reaches the Mac')
   const { path, sum } = someFile()
+  if (onLinux) bring(path)
   await pc.say('copyfile ' + path)
   const state = await macbook.until(/board \S+\/Tax return 2026.pdf/, 'a file with its name')
   const there = state.match(/board (\/.*?) \|/)![1]
@@ -116,14 +126,14 @@ async function onlySome() {
 }
 
 /** Two PCs of their own, with a network between them that the test can spoil. */
-const left = start('Left', [peer, 'Left', newFolder()])
-const right = start('Right', [peer, 'Right', newFolder()])
+const left = computer('Left')
+const right = computer('Right')
 let networks: Awaited<ReturnType<typeof network>>[] = []
 async function introduce() {
   const [toLeft, toRight] = networks
   const [aboutLeft, aboutRight] = [await left.about(), await right.about()]
-  await left.say(`meet ${aboutRight.id} ${toRight.port} ${aPc} Right`)
-  await right.say(`meet ${aboutLeft.id} ${toLeft.port} ${aPc} Left`)
+  await left.say(`meet ${aboutRight.id} ${host} ${toRight.port} ${aPc} Right`)
+  await right.say(`meet ${aboutLeft.id} ${host} ${toLeft.port} ${aPc} Left`)
   await right.say('pair')
   await left.say('pair')
   await pair(left, right)

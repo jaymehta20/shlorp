@@ -1,7 +1,8 @@
 # Shlorp protocol, version 2
 
 Every device listens on TCP and announces `_shlorp._tcp` over Bonjour: the service name is the device's name,
-TXT `v` = 2, `id` = 32 hex characters, `k` = kind. Kinds: 1 Mac, 2 Windows, 3 phone.
+TXT `v` = 2, `id` = 32 hex characters, `k` = kind. Kinds: 1 Mac, 2 Windows or Linux, 3 phone.
+Older versions refuse any other kind, so a new sort of computer says 2.
 Every device has a 16-byte id and a P-256 identity key, made once. All your devices know each other's id and
 public key (the roster) and connect directly to each other. There is no server and no main device.
 Every message is a 4-byte big-endian length, then the body. Until the other side has proved who it is,

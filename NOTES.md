@@ -109,6 +109,15 @@ carries things through it.
   adds itself to the Start menu and to login, and can be removed in Settings.
 - The shortcut is Win Alt V, or Ctrl Alt V when that is taken.
 
+## Linux (`linux/`)
+
+- Not an app yet: it finds devices, pairs, and sends and gets copies, but has no window and does not
+  touch the clipboard. Only a test can drive it.
+- It is the Core of Windows (`win/core.cpp`) with what that needs from Linux: `crypto` is OpenSSL,
+  `net` finds devices with Avahi, `system` waits with epoll and keeps files.
+- To the others it says that it is a Windows computer. Older versions refuse a kind they do not know,
+  and for them it only matters that it is a computer and not a Mac.
+
 ## Website (`site/`)
 
 - Vite, with React only for the parts that move. The words are plain HTML in `index.html`.
@@ -177,6 +186,8 @@ folder and its own clipboard, never yours. The scripts share `test/kit.ts` and r
 | `bun android/test/update.ts` | An update on Android |
 | `bun win/test/core.ts photo.jpg` | The Windows Core on a Mac, with the real Mac app and on a bad network |
 | `bun win/test/again.ts` | 48 restarts, connected again every time |
+| `linux/test/box.sh`, then `bun win/test/core.ts photo.jpg linux` | The Linux app in a small Linux machine, with the real Mac app and on a bad network |
+| `bun linux/test/find.ts` | Two Linux computers that find each other, and a phone |
 | `win/test/wine.sh`, then `bun win/test/drive.ts photo.jpg` | The Windows app in Wine |
 | `bun win/test/real.ts` | The Windows app on a real Windows. GitHub runs it at every push |
 | `bun win/test/update.ts` | Moving in and updating, in Wine |
