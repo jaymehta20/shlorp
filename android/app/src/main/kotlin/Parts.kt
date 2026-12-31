@@ -1,12 +1,10 @@
 package app.shlorp
 
 import android.Manifest
-import android.app.StatusBarManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.Intent
-import android.graphics.drawable.Icon
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,12 +76,12 @@ fun LazyItemScope.Fresh(version: String, install: () -> Unit) {
 }
 
 @Composable
-fun Head(all: List<Device>, open: () -> Unit) {
+fun Head(all: List<Device>, modifier: Modifier, open: () -> Unit) {
     val c = Now.current
     val near = all.count { it.near }
     val one = all.singleOrNull()
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).press("Your devices", .985f, open),
+        modifier.fillMaxWidth().heightIn(min = 64.dp).press("Your devices", .985f, open),
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
@@ -111,16 +109,22 @@ private fun status(d: Device) =
     if (d.air) "Connected over Bluetooth"
     else if (d.near) "Connected" else if (d.forgotten) "It forgot this phone" else "Out of range"
 
+/** Comes up a little while it fades in, again for every new `step`. */
+@Composable
+fun Modifier.rise(step: Any = Unit): Modifier {
+    val come = remember(step) { Animatable(0f) }
+    LaunchedEffect(step) { come.animateTo(1f, tween(240, 60, Out)) }
+    return graphicsLayer {
+        alpha = come.value
+        translationY = 8.dp.toPx() * (1 - come.value)
+    }
+}
+
 @Composable
 fun Calm(title: String, more: String, asleep: Boolean = false) {
-    val come = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { come.animateTo(1f, tween(240, 60, Out)) }
     Column(
         Modifier.fillMaxSize()
-            .graphicsLayer {
-                alpha = come.value
-                translationY = 8.dp.toPx() * (1 - come.value)
-            }
+            .rise()
             .semantics { liveRegion = LiveRegionMode.Polite },
         Arrangement.Center,
         Alignment.CenterHorizontally,
@@ -434,18 +438,10 @@ fun BoxScope.Devices(open: Boolean, close: () -> Unit, m: Model) =
         }
         if (Build.VERSION.SDK_INT >= 31 && all.any { it.kind == MAC }) OverAir(m)
         if (all.any { it.kind != PHONE }) LoginCodes(m)
-        if (
-            Build.VERSION.SDK_INT >= 33 &&
-                !remember(open) { here.getSharedPreferences("board", 0).getBoolean("tile", false) }
-        )
+        if (Build.VERSION.SDK_INT >= 33 && !m.guide.hasTile)
             Choice({
                 close()
-                here.getSystemService(StatusBarManager::class.java).requestAddTileService(
-                    ComponentName(here, Tile::class.java),
-                    "Shlorp",
-                    Icon.createWithResource(here, R.drawable.ic_up),
-                    here.mainExecutor,
-                ) {}
+                addTile(here.applicationContext)
             }) {
                 Say("Add the quick settings button", 17)
             }
@@ -523,12 +519,22 @@ fun Setup(link: Link) {
     LaunchedEffect(link.pairing) {
         if (link.devices.isEmpty()) link.startPairing()
     } // the first device: nothing to choose
+    // what is already open somewhere shows up within a second or two: do not send anyone away first
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(2500)
+        waited = true
+    }
     val first = link.devices.isEmpty()
     BackHandler(!first || link.pairing is Pairing.Asking || link.pairing is Pairing.Code) {
         link.stopPairing()
     }
     Column(
-        Modifier.widthIn(max = 420.dp).fillMaxSize().safeDrawingPadding().padding(24.dp),
+        Modifier.widthIn(max = 420.dp)
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .padding(24.dp)
+            .rise(link.pairing::class to link.new.isEmpty()),
         Arrangement.Center,
         Alignment.CenterHorizontally,
     ) {
@@ -543,10 +549,12 @@ fun Setup(link: Link) {
                 }
                 Spacer(Modifier.height(24.dp))
                 val all = link.new
+                val alone = link.wifi != null && all.isEmpty()
                 Say(
                     if (link.wifi == null) "Turn on Wi-Fi"
                     else if (all.isEmpty())
-                        if (first) "Open Shlorp on your computer"
+                        if (first && waited) "Now get it on your computer"
+                        else if (first) "Looking for your computer"
                         else "Open Shlorp on your other device"
                     else if (all.size == 1) "Is this yours?" else "Which one is yours?",
                     26,
@@ -561,7 +569,8 @@ fun Setup(link: Link) {
                 Say(
                     if (link.wifi == null) "Your devices need the same network"
                     else if (all.isEmpty())
-                        (if (first) "It will show up here on the same Wi-Fi"
+                        (if (first && waited) "Open this there, on the same Wi-Fi"
+                        else if (first) "On your Wi-Fi"
                         else "Choose Add a device there too")
                     else "Found on your Wi-Fi",
                     16,
@@ -592,6 +601,7 @@ fun Setup(link: Link) {
                         }
                     }
                 }
+                if (alone && waited) Address()
                 if (!first) Quiet("Cancel") { link.stopPairing() }
             }
             is Pairing.Asking -> {
@@ -625,15 +635,7 @@ fun Setup(link: Link) {
                         )
                     }
                 else
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .height(56.dp)
-                            .press { link.confirm() }
-                            .background(c.go, CircleShape),
-                        Alignment.Center,
-                    ) {
-                        Say("Connect", 17, color = c.onGo, weight = 500)
-                    }
+                    Go("Connect") { link.confirm() }
                 Quiet(if (p.agreed) "Cancel" else "No") { link.stopPairing() }
             }
         }
@@ -650,8 +652,50 @@ private fun Calm2(title: String, more: String) {
     Spacer(Modifier.height(28.dp))
 }
 
+/** Where to get Shlorp, and a way to get that to the computer. */
 @Composable
-private fun Quiet(text: String, run: () -> Unit) =
+private fun Address() {
+    val c = Now.current
+    val here = LocalContext.current
+    Box(
+        Modifier.rise()
+            .fillMaxWidth()
+            .height(76.dp)
+            .background(c.card, RoundedCornerShape(24.dp))
+            .border(1.dp, c.line, RoundedCornerShape(24.dp)),
+        Alignment.Center,
+    ) {
+        Say(SITE.substringAfter("//"), 21, weight = 500, lines = 1)
+    }
+    Spacer(Modifier.height(10.dp))
+    Go("Share the link") {
+        val share =
+            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, SITE)
+        here.startActivity(
+            Intent.createChooser(share, null)
+                .putExtra(
+                    Intent.EXTRA_EXCLUDE_COMPONENTS,
+                    arrayOf(ComponentName(here, Send::class.java)),
+                ),
+        )
+    }
+}
+
+/** The one thing to press. */
+@Composable
+fun Go(text: String, run: () -> Unit) =
+    Box(
+        Modifier.fillMaxWidth().height(56.dp).press(onClick = run).background(
+            Now.current.go,
+            CircleShape,
+        ),
+        Alignment.Center,
+    ) {
+        Say(text, 17, color = Now.current.onGo, weight = 500)
+    }
+
+@Composable
+fun Quiet(text: String, run: () -> Unit) =
     Box(
         Modifier.padding(top = 8.dp).fillMaxWidth().height(56.dp).press(onClick = run),
         Alignment.Center,

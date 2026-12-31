@@ -1,3 +1,4 @@
+import CoreImage
 import CryptoKit
 import Network
 import PhoneSide
@@ -657,6 +658,16 @@ final class SameNumbers: XCTestCase {
         for n in [0, 1, 40, 128, 129, 140] {
             XCTAssertNil(Update.newer(in: list.prefix(n), for: "mac", than: 1, key: key))
         }
+    }
+    /// What the camera of a phone sees in the first window.
+    func testTheCodeOpensTheWebsite() {
+        let page = CGRect(x: 0, y: 0, width: 370, height: 370)
+        let code = CIImage(data: Data(contentsOfFile: "shared/qr.png"))!.samplingNearest()
+            .transformed(by: .init(a: 10, b: 0, c: 0, d: 10, tx: 40, ty: 40))
+            .composited(over: CIImage(color: .white).cropped(to: page))
+        let found = CIDetector(ofType: CIDetectorTypeQRCode, context: nil)!.features(in: code)
+        let says = found.compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+        XCTAssertEqual(says, ["https://getshlorp.vercel.app"])
     }
     /// WireTest.sameNumbersAsTheMac in the Android app checks the same three.
     func testSameNumbersAsAndroid() throws {

@@ -21,7 +21,8 @@ struct NotchView: View {
             CGSize(
                 width: 340,
                 height: notch.height
-                    + (found.isEmpty ? 244 : 152 + 50 * CGFloat(min(found.count, 5))))
+                    + (found.isEmpty ? 354 : 152 + 50 * CGFloat(min(found.count, 5))))
+        case .first: CGSize(width: 340, height: notch.height + 268)
         case .code: CGSize(width: 340, height: notch.height + 188)
         case .allow: CGSize(width: 340, height: notch.height + 236)
         }
@@ -41,14 +42,16 @@ struct NotchView: View {
                 case .looking(let found, let asking):
                     Ask(
                         title: found.isEmpty
-                            ? "Open Shlorp on your other device"
+                            ? model.devices.isEmpty
+                                ? "Now get it on your phone" : "Open Shlorp on your other device"
                             : found.count == 1 ? "Is this yours?" : "Which one is yours?",
                         text: asking != nil
                             ? "Now open Add a device there"
                             : found.isEmpty
-                                ? "Stay on the same Wi-Fi. It shows up here by itself."
-                                : "Found on your Wi-Fi",
-                        dog: found.isEmpty
+                                ? model.devices.isEmpty
+                                    ? "Point its camera here, on the same Wi-Fi."
+                                    : "It shows up here on the same Wi-Fi."
+                                : "Found on your Wi-Fi"
                     ) {
                         Choice(asking == nil ? "Not now" : "Cancel") { model.close() }
                     } middle: {
@@ -56,11 +59,24 @@ struct NotchView: View {
                         // once
                         VStack(spacing: 6) {
                             ForEach(found.prefix(5)) { f in
-                                Pick(found: f, asking: f.name == asking) {
-                                    model.link.pair(with: f)
-                                }
+                                Pick(
+                                    icon: f.kind.isPhone ? .phone : .laptop, name: f.name,
+                                    how: f.name == asking ? "Waiting" : "Connect",
+                                    waits: f.name == asking
+                                ) { model.link.pair(with: f) }
                             }
                         }.padding(.top, found.isEmpty ? 0 : 10)
+                        if found.isEmpty { Address() }
+                    }
+                case .first(let phone):
+                    Ask(
+                        title: "Copy something on this Mac",
+                        text: "Then look at your \(phone ? "phone" : "other computer").", dog: true
+                    ) {
+                        Choice("Skip") { model.skipLesson() }
+                    } middle: {
+                        Pick(name: Model.example, how: "Copy") { model.copyExample() }
+                            .padding(.top, 9)
                     }
                 case .allow:
                     Ask(
@@ -479,22 +495,38 @@ extension Ask where Middle == EmptyView {
     }
 }
 
-/// A device that can be added.
+/// Where to get Shlorp. The code is `shared/qr.png`, 29 points wide, so its squares stay sharp.
+private struct Address: View {
+    static let site = "getshlorp.vercel.app"
+    var body: some View {
+        Image(nsImage: .bundled("qr")).resizable().interpolation(.none)
+            .frame(width: 145, height: 145).padding(14)
+            .background(.white, in: .rect(cornerRadius: 18, style: .continuous))
+            .padding(.top, 11).padding(.bottom, 5)
+            .accessibilityLabel("A code for your phone’s camera. It opens \(Self.site)")
+        Text("Or open \(Self.site)").font(.shlorp(13)).foregroundStyle(Color.soft)
+            .textSelection(.enabled)
+    }
+}
+
+/// Something you can take: a device to add, or a first copy.
 private struct Pick: View {
-    let found: Found, asking: Bool, act: () -> Void
+    var icon: Icon?
+    let name: String, how: String
+    var waits = false
+    let act: () -> Void
     var body: some View {
         Button(action: act) {
             HStack(spacing: 11) {
-                (found.kind.isPhone ? Icon.phone : .laptop).view(18)
-                Text(found.name).font(.shlorp(14, 500)).lineLimit(1)
+                icon?.view(18)
+                Text(name).font(.shlorp(14, 500)).lineLimit(1)
                 Spacer(minLength: 0)
-                Text(asking ? "Waiting" : "Connect").font(.shlorp(13, 500)).foregroundStyle(
-                    asking ? Color.soft : .green)
+                Text(how).font(.shlorp(13, 500)).foregroundStyle(waits ? Color.soft : .green)
             }
             .padding(.horizontal, 14).frame(height: 44).background(
                 .white.opacity(0.1), in: .rect(cornerRadius: 12, style: .continuous)
             ).contentShape(Rectangle())
-        }.buttonStyle(Press()).disabled(asking)
+        }.buttonStyle(Press()).disabled(waits)
     }
 }
 

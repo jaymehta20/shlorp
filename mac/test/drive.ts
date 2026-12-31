@@ -77,10 +77,27 @@ async function pairing() {
     pretend.lines.some((line) => line.startsWith('paired')),
   )
   await pretend.say('connect', /^connected/)
-  await sleep(4000)
+  await sleep(300)
+  await firstCopy(pretend)
   const resting = await app.say()
   ok('at rest the window is only the notch', atRest(resting), resting)
   return pretend
+}
+/** Setup only ends when something went there and something came back. */
+async function firstCopy(phone: ReturnType<typeof start>) {
+  check('then it asks for a first copy', await app.say(), /first\(phone: true\)/)
+  check('a card number does not count', await after('copy 4242 4242 4242 4242', 500), /first\(/)
+  check('the example is one', await after('example', 400), /news.*Who’s a good.*Sent to/, /board Who’s/)
+  await shot('3-first-copy')
+  ok('and the phone has it', (await phone.say('got', /^got/)).includes('Who’s a good dog?'))
+  phone.tell('text 14 Hill Road')
+  await app.until(/news.*14 Hill Road/, 'one comes back')
+  await app.until(/news.*You’re all set/, 'and it says how to open the list')
+  await sleep(400)
+  await shot('3-all-set')
+  await app.until(/\| idle/, 'and that was all')
+  await sleep(500)
+  await app.say('clear')
 }
 const atRest = (state: string) => /\| idle/.test(state) && !/window 500/.test(state)
 

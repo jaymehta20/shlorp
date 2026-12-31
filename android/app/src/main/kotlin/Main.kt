@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.tween
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +80,7 @@ class Main : ComponentActivity() {
         super.onStart()
         window.decorView.removeCallbacks(leave)
         model.link.visible = true
+        model.files.done()
         model.link.check()
         model.updater.check()
         Stay.start(this)
@@ -101,6 +104,7 @@ class Main : ComponentActivity() {
     override fun onWindowFocusChanged(has: Boolean) {
         super.onWindowFocusChanged(has)
         if (has && model.link.devices.isNotEmpty()) model.read()
+        if (has) model.guide.look() // a permission may have changed
     }
 
     /** test/drive.ts talks to the trial build. The real app has none of this. */
@@ -156,6 +160,7 @@ class Main : ComponentActivity() {
             "mute" ->
                 m.link.devices.filter { it.name == rest }.forEach { m.link.mute(it, !it.muted) }
             "clear" -> m.clear()
+            "skip" -> m.guide.lesson = null
             "hurry" -> m.forgetAfter = rest.toLong()
             "forget" -> m.link.devices.filter { it.name == rest }.forEach(m.link::forget)
         }
@@ -178,6 +183,7 @@ class Main : ComponentActivity() {
                     "files ${java.io.File(filesDir, "copies").list()?.size}",
                     "board ${Model.trialBoard}",
                     "version ${BuildConfig.VERSION_NAME} update ${m.updater.ready}",
+                    "lesson ${m.guide.lesson} hint ${m.guide.hint}",
                     "found ${m.link.found.map { it.name }}",
                 )
                 .joinToString(" | "),
@@ -186,17 +192,21 @@ class Main : ComponentActivity() {
 }
 
 @Composable
-fun Root(m: Model) =
+fun Root(m: Model) {
+    // coming from setup it fades in; an ordinary opening is instant
+    val new = remember { m.link.devices.isEmpty() || m.guide.lesson != null }
     Box(Modifier.fillMaxSize().background(Now.current.surface), Alignment.TopCenter) {
-        if (m.link.devices.isEmpty() || m.link.pairing != Pairing.Off) Setup(m.link) else Home(m)
+        if (m.link.devices.isEmpty() || m.link.pairing != Pairing.Off) Setup(m.link)
+        else if (m.guide.lesson == Lesson.Send) SendBack(m) else Home(m, new)
     }
+}
 
 // MARK: every day
 
 private const val PULL = -80 // dp: let go above this and it is sent
 
 @Composable
-private fun Home(m: Model) {
+private fun Home(m: Model, new: Boolean) {
     val c = Now.current
     val here = LocalContext.current
     val density = LocalDensity.current
@@ -208,6 +218,8 @@ private fun Home(m: Model) {
     var choose by remember { mutableStateOf<Clip?>(null) }
     val all = m.link.devices
     val targets = m.link.targets
+    val lesson = m.guide.lesson
+    BackHandler(lesson != null) { m.guide.lesson = null }
     var rest by remember { mutableStateOf(Rect.Zero) }
     val high = (LocalConfiguration.current.screenHeightDp * .29f).coerceIn(170f, 264f).dp
     val pad = with(density) { 24.dp.roundToPx() }
@@ -256,7 +268,12 @@ private fun Home(m: Model) {
         if (shown!!.fell) { // out of the hole, onto the clipboard
             flight.y.snapTo(hole.y - rest.bottom - pad)
             flight.show.snapTo(1f)
-            flight.y.animateTo(0f, bounce(.5f, .76f), 900 * dp)
+            var landed = false
+            flight.y.animateTo(0f, bounce(.5f, .76f), 900 * dp) {
+                if (value < 0 || landed) return@animateTo
+                landed = true
+                feel.performHapticFeedback(HapticFeedbackType.ContextClick)
+            }
         } else flight.show.animateTo(1f, tween(220, easing = Out))
     }
 
@@ -278,7 +295,8 @@ private fun Home(m: Model) {
     }
 
     Column(Modifier.widthIn(max = 480.dp).statusBarsPadding().padding(horizontal = 16.dp)) {
-        Head(all) { sheet = true }
+        val rise = if (new) Modifier.rise(lesson == null) else Modifier
+        if (lesson == null) Head(all, rise) { sheet = true } else Spacer(Modifier.height(64.dp))
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().height(high + 66.dp)) {
             Box(Modifier.fillMaxWidth().height(high).onPlaced { rest = it.boundsInRoot() })
@@ -344,7 +362,10 @@ private fun Home(m: Model) {
                             Row(
                                 Modifier.weight(1f)
                                     .height(56.dp)
-                                    .press { send() }
+                                    .press {
+                                        send()
+                                        m.guide.sentByHand()
+                                    }
                                     .background(if (go) c.go else c.ink, CircleShape),
                                 Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
                                 Alignment.CenterVertically,
@@ -433,13 +454,21 @@ private fun Home(m: Model) {
                             }
                         }
                 }
+            else if (lesson != null)
+                Box(
+                    Modifier.fillMaxWidth()
+                        .height(high)
+                        .rise()
+                        .background(c.fill, RoundedCornerShape(28.dp)),
+                )
             else
                 m.gone.let { g ->
                     when {
                         g == null ->
                             Calm(
                                 "Copy something",
-                                "Then open Shlorp to send it to " +
+                                if (m.guide.hasTile) "Then swipe down and tap Shlorp"
+                                else "Then open Shlorp to send it to " +
                                     if (all.size == 1) all[0].name else "your devices",
                             )
                         g.left.isEmpty() ->
@@ -480,6 +509,7 @@ private fun Home(m: Model) {
                 }
         }
         Spacer(Modifier.height(10.dp))
+        if (lesson != null) return@Column FirstCopy(m, lesson, hole)
         val now by
             produceState(System.currentTimeMillis()) {
                 while (true) {
@@ -487,7 +517,7 @@ private fun Home(m: Model) {
                     value = System.currentTimeMillis()
                 }
             }
-        Box(Modifier.fillMaxSize()) {
+        Box(rise.fillMaxSize()) {
             val rows = m.clips.filter { it !== shown?.clip }
             val list = rememberLazyListState()
             // who is at the top stays there: otherwise it holds on to the row that was the first
@@ -507,7 +537,9 @@ private fun Home(m: Model) {
                                     .calculateBottomPadding(),
                     ),
             ) {
-                m.updater.ready?.let { v -> item("update") { Fresh(v) { m.updater.install() } } }
+                val version = m.updater.ready
+                if (version != null) item("update") { Fresh(version) { m.updater.install() } }
+                else m.guide.hint?.let { item(it) { Tip(it, m) } }
                 items(rows, key = { it.id }) {
                     Line(it, now, { choose = it }) { m.pick(it) }
                 }
@@ -519,6 +551,7 @@ private fun Home(m: Model) {
             )
         }
     }
+    if (lesson == Lesson.Copy) Expecting(hole)
     Canvas(Modifier.fillMaxSize()) {
         flight?.let { fly(it, rest, hole, tone(it.clip, c)) }
         for (f in leaving) if (f !== flight) fly(f, rest, hole, tone(f.clip, c))

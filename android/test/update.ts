@@ -49,6 +49,7 @@ async function setUp() {
   await macbook.say('yes')
   await device.say('confirm')
   await device.until(/devices \[MacBook\]/, 'paired')
+  await device.say('skip')
   for (const text of ['Order 40-2291', 'npm run build', '14 Hill Road']) {
     await macbook.say('copy ' + text)
     await sleep(150)

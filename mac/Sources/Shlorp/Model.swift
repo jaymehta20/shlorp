@@ -8,7 +8,11 @@ enum Face: Equatable {
     case looking([Found], asking: String?)
     case code(String, agreed: Bool)
     case news(News)
+    /// The very first copy, right after the first device: is that a phone?
+    case first(phone: Bool)
 }
+/// What somebody who just connected their first device still has to see.
+private enum Lesson { case copy, shortcut }
 struct News: Equatable {
     let id = UUID()
     let title: String, detail: String
@@ -60,6 +64,7 @@ struct News: Equatable {
     @ObservationIgnored private var lostFocus = ContinuousClock.now - .seconds(9)
     @ObservationIgnored private var askAllow = false
     @ObservationIgnored private var news: News?
+    @ObservationIgnored private var lesson: Lesson?
     /// The words in the pictures that were read.
     @ObservationIgnored private var words: [Data: String] = [:]
     @ObservationIgnored private var reader: Task<Void, Never>?
@@ -75,6 +80,10 @@ struct News: Equatable {
         link.joined = { [unowned self] device in
             askAllow = !clipboard.allowed
             let n = link.devices.count
+            if n == 1 {
+                lesson = .copy  // it says who is connected
+                if !askAllow { return update() }
+            }
             tell(
                 News(
                     title: "\(device.name) is connected",
@@ -121,8 +130,31 @@ struct News: Equatable {
     private func copied(_ body: Clip.Body) {
         let clip = Clip(body.clean)
         add(clip)
-        if clip.look != .secret { link.send(clip) }
+        guard clip.look != .secret else { return }
+        link.send(clip)
+        if lesson == .copy, let first = link.devices.first {
+            lesson = .shortcut
+            guard !isOpen else { return }
+            tell(
+                News(
+                    title: clip.title,
+                    detail: (link.isNear(first) ? "Sent to " : "Waiting for ") + first.name
+                ))
+        }
     }
+    /// For who cannot think of anything to copy.
+    func copyExample() {
+        let example = Clip.Body.text(Self.example)
+        clipboard.put(Clip(example))
+        copied(example)
+    }
+    static let example = "Who’s a good dog?"
+    func skipLesson() {
+        lesson = nil
+        tell(Self.ready)
+    }
+    private static let ready = News(
+        title: "You’re all set", detail: "⌃⌘V shows everything you copied")
 
     private func arrived(_ clip: Clip) {
         clipboard.look()  // something copied here a moment ago must not be lost under this one
@@ -327,6 +359,7 @@ struct News: Equatable {
 
     func openUp(underIcon: Bool = false, animated: Bool = true) {
         news = nil
+        if lesson == .copy { lesson = .shortcut }
         self.underIcon = underIcon
         link.check()
         allowed = clipboard.allowed
@@ -339,6 +372,7 @@ struct News: Equatable {
 
     func close(animated: Bool = true) {
         (isOpen, askAllow, news, underIcon) = (false, false, nil, false)
+        if lesson == .copy { lesson = .shortcut }  // not allowed to see one
         reader?.cancel()
         link.pairing == .off ? update(animated: animated) : link.stopPairing()
     }
@@ -358,6 +392,7 @@ struct News: Equatable {
             fit()
             if allowed, askAllow {
                 askAllow = false
+                if lesson == .copy { return update() }
                 tell(News(title: "All set", detail: "Copy here, paste there"))
             }
         }
@@ -378,10 +413,13 @@ struct News: Equatable {
         Task {
             try? await Task.sleep(for: .seconds(3))
             while reading, news == n { try? await Task.sleep(for: .milliseconds(400)) }
-            if news == n {
-                news = nil
-                update()
+            guard news == n else { return }
+            if lesson == .shortcut, n.clip != nil {  // the first one that came back
+                lesson = nil
+                return tell(Self.ready)
             }
+            news = nil
+            update()
         }
     }
 
@@ -406,6 +444,8 @@ struct News: Equatable {
                     .allow
                 } else if isOpen {
                     .list
+                } else if lesson == .copy, let device = link.devices.first {
+                    .first(phone: device.kind.isPhone)
                 } else {
                     .idle
                 }

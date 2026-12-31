@@ -24,14 +24,29 @@ carries things through it.
   Everything else springs or eases out, and stands still when the system asks for less motion.
 - One font, Google Sans Flex, and one icon set, Phosphor. Other scripts come from the system.
 
+## The first five minutes
+
+On the Mac and on Android. Windows and Linux do not have this yet.
+
+- **Each device helps you to the other.** The Mac shows a code for the camera of a phone
+  (`shared/qr.png`, the address of the website), and the phone a link to share. The phone first looks
+  for 2.5 seconds, because the other one is often open already.
+- **Setup ends when something went there and something came back,** not when two devices are connected.
+  You copy on the computer, it falls out of the camera hole, and you send it back. Every step can be
+  skipped, and only the first device of a phone or a Mac starts it.
+- **The quick settings button is learned there,** because it is the fast way from any app. Android puts
+  a new button on the last page and has no way to ask for a better place, so the text says where it is.
+- **After that one hint at a time** (`Guide.kt`): the notification for files, and after three copies sent
+  with the button in the app a faster way. Who uses it or closes it does not see it again.
+
 ## Decisions
 
 - **Native everywhere:** Swift on the Mac, Kotlin and Compose on Android, C++ on Windows
   and Linux. Small apps instead of one big framework.
 - **No server and no account.** Devices find each other with Bonjour and talk over TCP on the same
   Wi-Fi. When one is away, copies wait for it.
-- **Pairing is comparing six digits** on two screens. No QR code, because two computers have no
-  camera to scan it with.
+- **Pairing is comparing six digits** on two screens, not a QR code, because two computers have no
+  camera to scan it with. The code in the first window only opens the website.
 - **A copy goes to all your devices.** Each device has a switch for that, and a single copy can go
   to a single device. Add a new device to any one of yours and all the others know it. Removing
   works the same way, and a removed device starts clean.
@@ -64,7 +79,8 @@ carries things through it.
 - **Any file, one at a time, up to 64 MB.** Folders and several files at once stay where they are, and
   so does a file that was cut on Windows. A computer puts a file it gets in a temporary folder, marked
   as downloaded, and on the clipboard, and deletes it when something else is copied. A phone shows it
-  with Open and Save, and leaves its clipboard alone.
+  with Open and Save, and leaves its clipboard alone. When Shlorp is closed, a notification does. It
+  makes no sound, because every file you copy on the computer comes. Text comes without one.
 - **What is too big says nothing when you copy it,** because you may not want to send it at all. The
   list has one quiet line about it, until something else is on the clipboard.
 - **A copy that is good for one more thing gets one button:** Open, Mail, Call, Maps or Calendar. It
@@ -113,6 +129,7 @@ carries things through it.
   that keeps it alive.
 - `Smart.kt` is what a text is and what to offer for it. Addresses and dates come from Android itself,
   and not every phone knows them.
+- `Guide.kt` is what a new user sees, and the hints after that. `Files.kt` is the notification.
 - `Air.kt` is Bluetooth and `Codes.kt` the login codes. The switch for Bluetooth needs Android 12:
   before that, Android asks for your location to look for a device.
 - Google's library for the codes is the only one that is not from Android itself. A phone without

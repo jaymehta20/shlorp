@@ -46,6 +46,7 @@ open class Send : ComponentActivity() {
     }
 
     protected open fun begin(saved: Bundle?) {
+        if (intent.action == Intent.ACTION_PROCESS_TEXT) model.guide.close(Hint.Words)
         val text =
             (intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
                     ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT))

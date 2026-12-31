@@ -59,11 +59,14 @@ class Model(private val app: App) {
     val link = Link(app, app.scope, folder, ::arrived, codes::listen)
 
     val updater = Updater(app)
+    val guide = Guide(app, link)
+    val files = Files(app)
     private val board = app.getSystemService(ClipboardManager::class.java)
 
     init {
         link.changed = {
             if (link.devices.isEmpty()) Stay.stop(app)
+            guide.look()
             app.scope.launch { introduce() }
         }
         app.scope.launch { introduce() }
@@ -167,6 +170,8 @@ class Model(private val app: App) {
             if (clips.first() === clip && !clip.late) {
                 write(clip)
                 show(clip, fell = link.visible)
+                if (guide.lesson == Lesson.Copy) guide.lesson = Lesson.Got
+                if (clip.look == Clip.Look.File && !link.visible) files.tell(clip)
             }
             if (clip.file != null && !link.visible)
                 rest() // a photo passes through memory several times
@@ -178,6 +183,7 @@ class Model(private val app: App) {
         clip.at = System.currentTimeMillis()
         add(clip)
         link.send(clip, to)
+        guide.lesson = null // that is all there is to learn
         shown?.clip?.big = null
         shown = null
         gone = clip
@@ -268,6 +274,7 @@ class Model(private val app: App) {
         MimeTypeMap.getSingleton().getMimeTypeFromExtension(clip.file!!.extension.lowercase())
 
     fun open(clip: Clip) {
+        files.done()
         val look =
             Intent(Intent.ACTION_VIEW)
                 .setDataAndType(address(clip), typeOf(clip) ?: "*/*")
@@ -279,6 +286,7 @@ class Model(private val app: App) {
     }
 
     fun save(clip: Clip) {
+        files.done()
         app.scope.launch {
             val saved =
                 withContext(IO) {
@@ -308,7 +316,7 @@ class Model(private val app: App) {
      */
     fun read() {
         forget()
-        if (BuildConfig.TRIAL) return
+        if (BuildConfig.TRIAL || guide.lesson == Lesson.Copy) return
         val about = board.primaryClipDescription ?: return
         if (about.timestamp == readAt) return
         readAt = about.timestamp

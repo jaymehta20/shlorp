@@ -15,7 +15,7 @@
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
-    <!-- to offer a login code: asked for when you switch that on -->
+    <!-- for a file that came, or a login code: asked for when you tap Allow or switch codes on -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- to update itself -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -74,6 +74,14 @@
             android:taskAffinity=""
             android:label="Shlorp"
             android:theme="@style/Shlorp.Over" />
+        <!-- behind the notification of a file -->
+        <activity
+            android:name=".OpenFile"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Shlorp.Over" />
+        <receiver android:name=".SaveFile" android:exported="false" />
         <service android:name=".Stay" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <service
             android:name=".Tile"

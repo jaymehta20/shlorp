@@ -36,5 +36,5 @@ class Tile : TileService() {
     }
 
     private fun added(yes: Boolean) =
-        getSharedPreferences("board", MODE_PRIVATE).edit().putBoolean("tile", yes).apply()
+        model.guide.tile(yes)
 }

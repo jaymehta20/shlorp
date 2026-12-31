@@ -20,7 +20,9 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
@@ -1057,7 +1059,9 @@ class Link(
         }
 
     private fun heardOf(f: Found) {
-        if (f.id == circle.id.hex()) return
+        // or what is left on the network of this phone before Shlorp was installed again
+        val host = InetAddress.getByName(f.host) // a number, so this asks nobody
+        if (f.id == circle.id.hex() || NetworkInterface.getByInetAddress(host) != null) return
         found.removeAll { it.id == f.id }
         found += f
         val d = devices.firstOrNull { it.id == f.id } ?: return

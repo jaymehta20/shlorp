@@ -45,6 +45,8 @@ async function pairing() {
   await device.say()
   await sleep(1200)
   await device.shot('01-looking')
+  await sleep(2200)
+  await device.shot('01-address')
   await device.say(`pair ${id} ${device.thisMac()} ${port}`)
   await sleep(800)
   await device.shot('02-asking')
@@ -58,7 +60,40 @@ async function pairing() {
   await device.shot('04-agreed')
   await macbook.say('yes')
   await device.until(/devices \[MacBook\]/, 'paired and connected')
-  await sleep(400)
+}
+
+const tile = `${packageName}/app.shlorp.Tile`
+
+/** Setup only ends when something came here and something went back. */
+async function firstMinutes() {
+  await device.until(/lesson Copy/, 'then it waits for a first copy')
+  await sleep(700)
+  await device.shot('05-first-wait')
+  await macbook.until(/first\(/, 'the Mac asks for one')
+  await macbook.say('example')
+  await device.until(/shown Who’s a good dog\?.*lesson Got/, 'it falls out of the camera hole')
+  await sleep(1000)
+  await device.shot('05-first-got')
+  device.press('Now send one back')
+  await sleep(600)
+  await device.shot('05-first-send')
+  device.press('Add the button')
+  await sleep(1500)
+  await device.shot('05-first-ask', true)
+  device.press('Add tile')
+  await sleep(1200)
+  await device.shot('05-first-added')
+  device.shell('cmd statusbar expand-settings')
+  await sleep(1200)
+  await device.shot('05-first-shade', true)
+  device.shell('cmd statusbar click-tile ' + tile)
+  await macbook.until(/news.*Who’s a good dog.*from: Optional/, 'the button sends it back')
+  await device.until(/gone Who’s.*lesson null/, 'and that was all')
+  device.shell(`cmd statusbar remove-tile ${tile}; cmd statusbar collapse`)
+  await sleep(1200)
+  await device.shot('05-first-done')
+  await device.say('clear')
+  await sleep(700)
   await device.shot('05-empty')
 }
 
@@ -162,6 +197,36 @@ async function files() {
   device.press('^Save"|Save')
   await sleep(1500)
   ok('Save puts it in Downloads', sumOf(saved) === sum, sumOf(saved))
+  device.shell(`pm grant ${packageName} android.permission.POST_NOTIFICATIONS`)
+  device.shell(`rm -f '${saved}'; input keyevent KEYCODE_HOME`)
+  await sleep(700)
+  await macbook.say('copy Between')
+  await macbook.say('copyfile ' + path)
+  await sleep(1500)
+  device.shell('cmd statusbar expand-notifications')
+  await sleep(1200)
+  await device.shot('08-notification', true)
+  const note = device.find(name)
+  ok('a file that comes while Shlorp is closed says so', !!note)
+  if (note && !device.find('^Save"|Save')) {
+    // only the first notification is open by itself
+    device.shell(`input swipe ${note.x} ${note.y} ${note.x} ${note.y + 400} 300`)
+    await sleep(900)
+  }
+  const save = device.find('^Save"|Save')
+  if (save) device.shell(`input tap ${save.x} ${save.y}`)
+  await sleep(1500)
+  ok('Save works from there', sumOf(saved) === sum, sumOf(saved))
+  const told = () => device.shell(`dumpsys notification | grep 'pkg=${packageName}.*id=3'`).trim()
+  ok('and then it is gone', !told(), told())
+  device.shell('cmd statusbar collapse')
+  await macbook.say('copy Between two')
+  await macbook.say('copyfile ' + path)
+  await sleep(1500)
+  ok('a new one says so again', !!told())
+  await device.until(/shown Tax return 2026.pdf/, 'it is on the big card too')
+  ok('and once you see it there, that is enough', !told(), told())
+  await sleep(700)
   device.press('^Open"|Open')
   await sleep(2500)
   ok('Open gives it to another app', !device.frontApp().includes(packageName), device.frontApp())
@@ -189,6 +254,28 @@ async function files() {
   await device.say('load ' + there)
   await device.until(/gone Tax return 2026.pdf sent 1 left 0/, 'and it can be sent from Shlorp')
   device.shell(`rm -f '${there}' '${saved}'`)
+}
+
+/** One at a time, and only for who does it the long way. */
+async function hints() {
+  const byHand = async () => {
+    for (const text of ['One', 'Two', 'Three']) {
+      await device.say('look ' + text)
+      await sleep(500)
+      device.press('Send to MacBook')
+      await sleep(500)
+    }
+  }
+  await byHand()
+  await device.until(/hint Button/, 'a hint about the quick settings button')
+  await sleep(500)
+  await device.shot('22-hint-button')
+  device.press('Close')
+  await device.until(/hint null/, 'which can be closed')
+  await byHand()
+  await device.until(/hint Words/, 'and later one about the text menu')
+  await sleep(500)
+  await device.shot('23-hint-words')
 }
 
 async function photos(photo: string) {
@@ -224,10 +311,10 @@ async function fromOtherApps() {
   const send = `${packageName}/app.shlorp.Send`
   device.shell(`am start -a android.intent.action.PROCESS_TEXT -n ${send} ${words}`)
   await macbook.until(/board From any app/, 'the text menu sends')
+  await device.until(/hint null/, 'and who uses it needs no hint')
   await device.say('board From the tile')
   device.shell('input keyevent KEYCODE_HOME')
   await sleep(500)
-  const tile = `${packageName}/app.shlorp.Tile`
   device.shell('cmd statusbar add-tile ' + tile)
   await sleep(1500)
   device.shell('cmd statusbar click-tile ' + tile)
@@ -290,10 +377,12 @@ async function macLeaves() {
 await test(
   async () => {
     await pairing()
+    await firstMinutes()
     await toTheMac()
     await fromTheMac()
     await smart()
     await files()
+    await hints()
     if (photo) await photos(photo)
     await smoothness()
     await fromOtherApps()

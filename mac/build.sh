@@ -20,7 +20,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c "$kind" --show-bin-path)/Shlorp" "$app/Contents/MacOS/"
 [ "$kind" = release ] && strip -rSTx "$app/Contents/MacOS/Shlorp"
 cp Resources/* ../shared/{GoogleSansFlex.ttf,GoogleSansFlex-OFL.txt} \
-  ../shared/{dog.png,dog-blink.png,dog-menu.png} "$app/Contents/Resources/"
+  ../shared/{dog.png,dog-blink.png,dog-menu.png,qr.png} "$app/Contents/Resources/"
 
 read -r name number <<<"${SHLORP_VERSION:-$(cat ../VERSION)}"
 cp Info.plist "$app/Contents/"

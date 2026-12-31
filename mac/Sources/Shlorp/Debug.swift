@@ -104,6 +104,8 @@
                     to: URL(fileURLWithPath: rest))
             case "close": model.close()
             case "yes": model.link.confirm()
+            case "example": model.copyExample()
+            case "skip": model.skipLesson()
             case "wake": model.link.wakePhones()
             case "soon": model.clipboard.lookClosely()
             case "pair": model.link.startPairing()
