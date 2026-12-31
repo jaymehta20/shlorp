@@ -3,7 +3,7 @@
 // The phone is only there with a SERIAL, and needs android/gradlew -p android assembleTrial.
 import { ok, service, sleep, test } from '../../test/kit'
 import { phone } from '../../android/test/phone'
-import { folderOf, linuxApp, shell } from './box'
+import { folderOf, linuxApp, removeScreens, shell } from './box'
 
 const desk = linuxApp('Desk', service)
 const laptop = linuxApp('Laptop', service)
@@ -92,6 +92,7 @@ await test(
   async () => {
     await desk.quit()
     await laptop.quit()
+    removeScreens()
     shell(`rm -rf ${folderOf('')}* /tmp/big.bin`)
   },
 )

@@ -1,8 +1,8 @@
 // The Windows connection code, running on the Mac without a window, driven through stdin. Tests
 // only.
-#include "../core.h"
+#include "core.h"
 #include "../../test/door.h"
-#include "../update.h"
+#include "update.h"
 #include <cstdio>
 #include <cstring>
 #include <fstream>

@@ -1,10 +1,11 @@
 // Where it starts, and what Windows tells us.
-#include "app.h"
+#include "win.h"
 #include <dwmapi.h>
 #include <shellapi.h>
-#include <windowsx.h>
 
 HWND window;
+const char *const networkHint =
+    "Stay on the same Wi-Fi. If Windows asks about the network, choose Allow.";
 
 static void stopEverything() {
   app->swap();  // who never clicks Restart gets the update the next time
@@ -20,6 +21,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     tray(NIM_ADD);
     return 0;
   }
+  if (input(m, wp, lp)) return 0;
   switch (m) {
     case WM_DO: {
       std::unique_ptr<Do> d((Do *)lp);
@@ -58,42 +60,12 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_ACTIVATE:
       if (LOWORD(wp) == WA_INACTIVE && app->face == Face::list && !app->inMenu) {
         app->lostFocus = steadyMs();
-        app->before = nullptr;
+        keepFocus();
         app->close();
       }
       return 0;
     case WM_MOUSEACTIVATE:
       return app->face == Face::list ? MA_ACTIVATE : MA_NOACTIVATE;
-    case WM_MOUSEMOVE:
-      app->mouseMoved(lp);
-      return 0;
-    case WM_MOUSELEAVE:
-      if (app->over >= 0) {
-        app->over = -1;
-        app->dirty = true;
-      }
-      return 0;
-    case WM_LBUTTONDOWN:
-      app->over = app->pressed = app->hitAt(lp);
-      app->dirty = true;
-      SetCapture(w);
-      return 0;
-    case WM_LBUTTONUP:
-      app->mouseUp(lp);
-      return 0;
-    case WM_RBUTTONUP:
-      if (app->face == Face::list) app->rowMenu(lp);
-      return 0;
-    case WM_MOUSEWHEEL:
-      app->scroll -= float(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA * 88;
-      app->dirty = true;
-      return 0;
-    case WM_KEYDOWN:
-      if (app->key(wp)) return 0;
-      break;
-    case WM_CHAR:
-      if (GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_MENU) < 0) app->typed(wchar_t(wp));
-      return 0;
     case WM_SETTINGCHANGE:
       if (lp && !lstrcmpW((const wchar_t *)lp, L"ImmersiveColorSet")) tray(NIM_MODIFY);
       return 0;
@@ -156,6 +128,15 @@ static void makeWindow(HINSTANCE me) {
   RegisterClassW(&c);
   window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"Shlorp", L"Shlorp",
                            WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, me, nullptr);
+}
+
+void quit() {
+  DestroyWindow(window);
+}
+bool wantsNoMotion() {
+  BOOL on = TRUE;
+  SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
+  return !on;
 }
 
 static Bytes computerName() {

@@ -1,5 +1,5 @@
 // One file that installs itself: it copies itself to its own folder and starts from there.
-#include "app.h"
+#include "win.h"
 #include <shellapi.h>
 #include <shlobj.h>
 

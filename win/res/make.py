@@ -1,4 +1,4 @@
-"""Makes the fonts and the icon inside Shlorp.exe, from ../../shared and ../../design.
+"""Makes the fonts in ../../pc and the icon of Shlorp.exe, from ../../shared and ../../design.
 
 Run: uv run --with fonttools --with pillow python3 make.py
 """
@@ -32,7 +32,7 @@ def make_font(weight, style):
     names.setName(f'Shlorp UI {weight}', UNIQUE_NAME, *WINDOWS_ENGLISH)
     names.setName(f'Shlorp UI {weight}', FULL_NAME, *WINDOWS_ENGLISH)
     names.setName(f'ShlorpUI-{weight}', POSTSCRIPT_NAME, *WINDOWS_ENGLISH)
-    font.save(here / f'ui-{weight}.ttf')
+    font.save(root / f'pc/ui-{weight}.ttf')
 
 
 def make_icon():

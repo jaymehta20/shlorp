@@ -1,11 +1,92 @@
-// Lets a test drive the real app: see ../../test/door.h.
+// Lets a test drive the real app: see ../../test/door.h. A copy is made by another program, so it
+// comes in like anybody's.
 #include "../../test/door.h"
-#include "../app.h"
+#include "../linux.h"
+#include <algorithm>
+#include <gdk/gdkwayland.h>
 
-void remoteControl(Link &link, History &history) {
-  static Door door(link, history);
+struct AppDoor : Door {
+  explicit AppDoor(std::function<void(const Clip &)> arrived) : Door(app->link, app->history) {
+    link.arrived = [this, arrived](const Clip &c) {
+      arrived(c);
+      if (history.clips[0].id == c.id && !c.late) put(c);
+    };
+    app->board.copied = [this, copied = app->board.copied](bool image, Bytes b, Bytes name) {
+      copied(image, std::move(b), std::move(name));
+      put(history.clips[0]);
+    };
+  }
+
+ private:
+  /// What is copied, as names of forms and what is in them.
+  void offer(const std::vector<std::pair<Bytes, Bytes>> &forms) {
+    static int turn = 0;
+    Bytes folder = "/tmp/copied-" + std::to_string(getpid()), all;
+    makeFolders(folder);
+    for (auto &[type, what] : forms) {
+      Bytes file = folder + "/" + std::to_string(turn++ % 20);
+      std::ofstream(file) << what;
+      all += " '" + type + "' " + file;
+    }
+    bool onWayland = GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default());
+    Bytes command =
+        onWayland ? "set --" + all + "; wl-copy -t \"$1\" <\"$2\"" : "/build/copy" + all;
+    command += " >/dev/null 2>&1 &";
+    if (system(command.c_str())) printf("cannot copy\n");
+  }
+  void copy(const Clip &c) override {
+    if (c.image)
+      offer({{c.text().starts_with("\x89PNG") ? "image/png" : "image/jpeg", c.text()}});
+    else if (c.name.empty())
+      offer({{"text/plain;charset=utf-8", c.text()}});
+  }
+  void other(const Bytes &word, const Bytes &rest) override {
+    if (word == "copyfile" || word == "cutfile") {
+      char *uri = g_filename_to_uri(rest.c_str(), nullptr, nullptr);
+      Bytes list = uri, how = word == "cutfile" ? "cut\n" : "copy\n";
+      g_free(uri);
+      offer({{"text/uri-list", list + "\r\n"}, {"x-special/gnome-copied-files", how + list}});
+    }
+    if (word == "secret") offer({{"UTF8_STRING", rest}, {"x-kde-passwordManagerHint", "secret"}});
+    if (word == "open") app->openUp(false);
+    if (word == "toggle") app->toggle();
+    if (word == "shut") app->close();
+    if (word == "news") app->tell(rest, "Ready to paste");
+    if (word == "speed") {
+      std::vector<int64_t> all;
+      for (int i = 0; i < 40; i++) {
+        app->close(false);
+        int64_t began = g_get_monotonic_time();
+        app->openUp(false, false);
+        all.push_back(g_get_monotonic_time() - began);
+      }
+      app->close(false);
+      std::sort(all.begin(), all.end());
+      printf("speed open: middle %d us, worst %d us\n", int(all[20]), int(all[39]));
+    }
+  }
+  Bytes more() override {
+    static const char *faces[] = {"idle", "news", "list", "looking", "code"};
+    Bytes s = Bytes(" | face ") + faces[int(app->face)] + " | at " + std::to_string(app->at()) +
+              " | tall " + std::to_string(int(app->listHeight())) + " | search [" + app->query +
+              "] | shows [";
+    for (auto &c : app->rows)
+      s += "\"" + c.title + "\" ";
+    // where a test can click, from the middle of the top edge
+    auto *picture = drawn(app->canvas);
+    float half =
+        picture ? float(cairo_image_surface_get_width(picture)) / app->canvas.scale / 2 : 0;
+    s += "] | places [";
+    for (auto &h : app->hits)
+      s += std::to_string(int(h.box.x + h.box.w / 2 - half)) + "," +
+           std::to_string(int(h.box.y + h.box.h / 2)) + " ";
+    return s + "]";
+  }
+};
+
+void remoteControl() {
+  static AppDoor door(app->link.arrived);
   whenReadable(0, [] {
-    if (!door.read())
-      quit();
+    if (!door.read()) quit();
   });
 }

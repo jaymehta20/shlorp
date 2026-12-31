@@ -1,6 +1,6 @@
 // Lets the test script drive the real app through stdin. Not in the released app. The words are the
 // ones of mac/Sources/Shlorp/Debug.swift.
-#include "../app.h"
+#include "../win.h"
 #include <algorithm>
 #include <cstdio>
 #include <shellapi.h>

@@ -28,6 +28,8 @@ static bool wouldBlock() {
 }
 static void nonBlocking(Sock s) {
   fcntl(s, F_SETFL, O_NONBLOCK);
+  // a program that we start would keep it open, and the other side would never see us leave
+  fcntl(s, F_SETFD, FD_CLOEXEC);
 #ifdef SO_NOSIGPIPE  // Linux has no such thing: there the app ignores the signal
   int on = 1;
   setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);

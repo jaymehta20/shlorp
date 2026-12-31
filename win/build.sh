@@ -6,9 +6,9 @@ cd "$(dirname "$0")"
 kind=${1:-release}
 out=build/$kind
 gcc=x86_64-w64-mingw32
-files=(*.cpp)
+files=(*.cpp ../pc/*.cpp)
 flags=(
-  -std=c++20 -Wall -Wextra
+  -std=c++20 -Wall -Wextra -I. -I../pc
   -Wno-missing-field-initializers -Wno-cast-function-type -Wno-misleading-indentation
   -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DNTDDI_VERSION=0x0A00000B
 )
@@ -36,7 +36,8 @@ printf '#define SHLORP_VERSION "%s"\n#define SHLORP_BUILD %s\n' "$name" "$number
 $gcc-windres shlorp.rc -O coff -o "$out/res.o"
 pids=()
 for f in "${files[@]}"; do
-  $gcc-g++ "${flags[@]}" -c "$f" -o "$out/$(basename "$f" .cpp).o" &
+  o=${f#../}  # both folders have an input.cpp
+  $gcc-g++ "${flags[@]}" -c "$f" -o "$out/${o//\//-}.o" &
   pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p"; done

@@ -1,0 +1,7 @@
+g++
+libavahi-client-dev
+libgtk-3-dev
+libgtk-layer-shell-dev
+libssl-dev
+libwayland-bin
+pkg-config

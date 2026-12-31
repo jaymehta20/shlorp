@@ -206,10 +206,9 @@ void App::paintLooking(Box b) {
   Bytes title = found.empty()       ? "Open Shlorp on your other device"
                 : found.size() == 1 ? "Is this yours?"
                                     : "Which one is yours?";
-  Bytes detail = asks ? "Now open Add a device there"
-                 : found.empty()
-                     ? "Stay on the same Wi-Fi. If Windows asks about the network, choose Allow."
-                     : "Found on your Wi-Fi";
+  Bytes detail = asks            ? "Now open Add a device there"
+                 : found.empty() ? networkHint
+                                 : "Found on your Wi-Fi";
   canvas.text(title, {b.x + 10, y, b.w - 20, 24}, 18, 600, Color::white(), center, false, -.2f);
   canvas.text(detail, {b.x + 22, y + 29, b.w - 44, 60}, 14, 400, soft, center, true);
   y += 64;
@@ -250,7 +249,7 @@ void App::paintCode(Box b) {
   button({b.x + 30 + half, y, half, 38}, "Connect", true, [this] { link.confirm(); });
 }
 
-/// The husky blinks now and then, unless Windows is asked to keep still.
+/// The husky blinks now and then, unless the system is asked to keep still.
 void App::startBlinking() {
   int turn = ++blinkTurn;
   blink = false;

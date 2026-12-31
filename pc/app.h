@@ -1,18 +1,13 @@
-// The app itself: one window, what it knows and what it shows.
+// The app itself: one window, what it knows and what it shows. The same on Windows and Linux.
 #pragma once
+#include "board.h"  // the clipboard: each system has its own
 #include "draw.h"
 #include "update.h"
 #include "version.h"
+#include <string_view>
 
 inline constexpr bool isAlpha =
     std::string_view(SHLORP_VERSION).find("alpha") != std::string_view::npos;
-
-// Messages our window sends to itself, or to the Shlorp that is already running.
-constexpr UINT WM_DO = WM_APP + 1;     // something to run on the main thread
-constexpr UINT WM_TRAY = WM_APP + 2;   // the icon next to the clock was used
-constexpr UINT WM_NET = WM_APP + 3;    // a connection has something to say
-constexpr UINT WM_OPEN = WM_APP + 4;   // show the list
-constexpr UINT WM_LEAVE = WM_APP + 5;  // quit
 
 enum class Face { idle, news, list, looking, code };
 
@@ -26,6 +21,15 @@ struct Hit {
   Box box;
   Do act;
   int row = -1;
+};
+
+enum class Press { esc, up, down, pageUp, pageDown, enter, back, backWord, clear };
+
+struct Item {   // in a menu
+  Bytes title;  // empty: a line between two groups
+  Do act;       // nothing: grey
+  std::optional<bool> checked;
+  std::vector<Item> inside;
 };
 
 struct App {
@@ -60,10 +64,10 @@ struct App {
   void tell(Bytes title, Bytes detail, Bytes clip = "");
   void checkForUpdate(bool asked = false);
 
-  // shape.cpp: how big it is right now, and where
+  // shape.cpp: how big it is right now
   Canvas canvas;
-  HWND before = nullptr;  // the window you were in, which gets the keyboard back
-  bool dirty = false;     // must be drawn again
+  bool under = false;  // under the icon next to the clock, instead of at the top of the screen
+  bool dirty = false;  // must be drawn again
   bool moving = false;
   void frame();
 
@@ -72,17 +76,19 @@ struct App {
   int pressed = -1, over = -1;
   float scroll = 0;
   bool inMenu = false;
-  int hitAt(LPARAM) const;
-  void mouseMoved(LPARAM);
-  void mouseUp(LPARAM);
-  bool key(WPARAM);
-  void typed(wchar_t);
+  int hitAt(float x, float y) const;  // in points
+  void mouseMoved(float x, float y, bool really);
+  void mouseLeft();
+  void mouseDown(float x, float y);
+  void mouseUp(float x, float y);
+  bool key(Press);
+  void typed(const Bytes &);
 
   // menu.cpp
   void menu();
-  void rowMenu(LPARAM);
+  void rowMenu(float x, float y);
 
-  // install.cpp
+  // win/install.cpp
   void install();
   bool swap();
 
@@ -105,17 +111,14 @@ struct App {
   void speakRow();
 
   // shape.cpp
-  bool under = false;       // under the icon next to the clock, instead of at the top of the screen
   bool builtUnder = false;  // the same, for the shape that is on the screen now
   bool sameFace = false;    // only its height changes: no bounce
   float fromW = 150, fromH = 0, toW = 150, toH = 0;  // on its way from one size to the next
   int64_t began = 0, appeared = 0;
-  HMONITOR monitor = nullptr;
   std::pair<float, float> sizeOf(Face);
   std::pair<float, float> now();
   void show(Face next, bool animated);
   void hide();
-  void place();
 
   // view.cpp
   Pic dog, dogBlink;
@@ -135,33 +138,37 @@ struct App {
   void glyph(const Clip &, float x, float y);
   bool isPressed(const Box &) const;
   void startBlinking();
-
-  // input.cpp
-  POINT mouse{-1, -1};
-  Wide halfLetter;  // the first half of an emoji, until the second one comes
-  int popUp(HMENU);
 };
 extern App *app;
 
 constexpr float rowHeight = 44;
-bool wantsNoMotion();  // someone turned animations off in Windows
 
-// shape.cpp
-RECT trayPlace();  // where our icon is; empty when Windows hides it
-void tray(DWORD what);
-
-// voice.cpp: for people who listen instead of look
-void speak(const Bytes &);
-LRESULT describeWindow(WPARAM, LPARAM);  // WM_GETOBJECT
-
-// install.cpp: one file that installs itself
-bool isInstalled();  // this is the one in its own folder
-bool moveIn();       // this one was downloaded and opened: install it, or update what is there
-void tidyAfterUpdate();
-void quitOther();  // and wait until it is gone
-int uninstall();
+// ---- given by the system
+void post(Do);                         // runs on the main thread, from any thread
+void background(std::function<Do()>);  // elsewhere; what it returns runs on the main thread
+Bytes resource(int id);     // 1 the husky, 2 blinking, 3 for the menu bar, 400 to 600 the font
+void save(const Circle &);  // who this computer is, and its devices: only for this user
+Circle load();
+void browse(std::function<void(std::map<Bytes, Found>)>);  // again: looks from the beginning
+void announce(const Bytes &name, uint16_t port, const Bytes &id);
+void goodbye();
+void speak(const Bytes &);  // for people who listen instead of look
+bool wantsNoMotion();       // someone turned animations off
 bool opensAtLogin();
 void setOpensAtLogin(bool);
+void popUp(std::vector<Item>);  // a menu at the mouse
+void quit();
+extern const char *const networkHint;  // what to do when nothing is found
+
+// the window: only big enough for the shape and its shadow
+void chooseScreen(App &);  // the one you are looking at; sets the scale
+struct Spot {
+  float shapeTop, shapeWidth, shapeHeight;  // inside the picture; no top: it hangs from the edge
+  float slide, opacity;
+};
+void present(App &, const Spot &);  // puts what was drawn on the screen
+void showWindow(bool focus);
+void hideWindow();  // and the keyboard goes back to the app you were in
 
 #ifdef DEBUG
 void remoteControl();  // test/remote.cpp

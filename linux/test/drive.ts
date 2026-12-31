@@ -1,0 +1,209 @@
+// The real Linux app on a real desktop, used with its keyboard and mouse: two computers. About 30 s.
+// Run: linux/test/box.sh once, then: bun linux/test/drive.ts photo.jpg [wayland]
+// Pictures go to shots/.
+import { copyFileSync, rmSync, writeFileSync } from 'fs'
+import { type App, newFolder, ok, sha256, shotsIn, sleep, test } from '../../test/kit'
+import { at, bring, type Desktop, fetchFile, folderOf, linuxApp, removeScreens, shell } from './box'
+
+const photo = process.argv[2]
+const desktop: Desktop = process.argv[3] === 'wayland' ? 'wayland' : 'x11'
+const shots = shotsIn(import.meta.dir)
+const inBox = newFolder()
+const pdf = inBox + '/Tax return.pdf'
+copyFileSync(photo, inBox + '/photo.jpg')
+writeFileSync(pdf, 'a tax return')
+for (const file of [inBox + '/photo.jpg', pdf]) bring(file)
+
+const pc = linuxApp('PC', 'none', desktop, { SHLORP_KEYS: '1' })
+const studio = linuxApp('Studio', 'none', desktop, { SHLORP_OLDER: '1' })
+const here = (words: string) => at('PC', desktop, words)
+
+/** A picture of the whole screen, and the part of it where the shape can be. */
+async function shot(name: string) {
+  await sleep(700) // until nothing moves
+  const file = `/tmp/${name}-${desktop}.png`
+  here(desktop === 'wayland' ? `grim ${file}` : `import -window root ${file}`)
+  shell(`convert ${file} -crop 560x520+440+0 +repage ${file}`)
+  const black = shell(
+    `convert ${file} -fill white +opaque black -format '%[fx:100*(1-mean)]' info:`,
+  )
+  ok('is on the screen: ' + name, Number(black) > 4, black + '%')
+  fetchFile(file, `${shots}/${name}-${desktop}.png`)
+}
+/** Names as xdotool knows them. */
+function press(key: string) {
+  const [last, ...held] = key.split('+').reverse()
+  const hold = held.map((k) => '-M ' + k).join(' ')
+  here(desktop === 'wayland' ? `wtype ${hold} -k ${last}` : `xdotool key ${key}`)
+}
+function type(text: string) {
+  here(desktop === 'wayland' ? `wtype '${text}'` : `xdotool type '${text}'`)
+}
+/** x from the middle of the screen. */
+function click(x: number, y: number) {
+  const left = 720 + x
+  here(
+    desktop === 'wayland'
+      ? `/build/click ${left} ${y}`
+      : `xdotool mousemove ${left} ${y} sleep 0.1 click 1`,
+  )
+}
+async function clickPlace(number: number) {
+  const place = (await pc.say()).match(/places \[([^\]]*)\]/)![1].split(' ')[number]
+  click(...(place.split(',').map(Number) as [number, number]))
+}
+/** What another app gets when it pastes. */
+const pasted = (type: string) =>
+  here(
+    desktop === 'wayland' ? `wl-paste -n -t ${type}` : `xclip -selection clipboard -o -t ${type}`,
+  )
+const pastedSum = (type: string) =>
+  here(
+    (desktop === 'wayland'
+      ? `wl-paste -n -t ${type}`
+      : `xclip -selection clipboard -o -t ${type}`) + ' | sha256sum',
+  ).split(' ')[0]
+
+async function meet(x: App, y: App) {
+  const { id, port } = await y.about()
+  await x.say(`meet ${id} 127.0.0.1 ${port} 2 ${y.name}`)
+}
+
+async function pairing() {
+  await Promise.all([pc.about(), studio.about()])
+  await shot('1-start')
+  await meet(pc, studio)
+  await pc.until(/face looking.*|found \["Studio"/, 'the other one is found')
+  await shot('2-found')
+  await clickPlace(0)
+  const state = await pc.until(/pairing 3 \d{6}/, 'a click on it gives a number')
+  ok('the same on both', (await studio.say()).includes(state.match(/pairing 3 (\d{6})/)![1]))
+  await shot('3-code')
+  await studio.say('yes')
+  await clickPlace(1)
+  await pc.until(/devices \["Studio" \].*face news/, 'a click on Connect pairs them')
+  await shot('4-connected')
+}
+
+async function arrives() {
+  await studio.say('copy नमस्ते, 14 Hill Road, second floor')
+  await pc.until(/board नमस्ते, 14 Hill Road/, 'a copy arrives')
+  await shot('5-arrived')
+  ok('and can be pasted', pasted('UTF8_STRING').startsWith('नमस्ते, 14 Hill Road'), pasted('TARGETS'))
+  await studio.say(`copyimage ${inBox}/photo.jpg`)
+  await pc.until(/rows \["Photo"/, 'a photo arrives')
+  await shot('6-photo')
+  const type = pastedSum('image/jpeg')
+  ok('the same photo is pasted', type === sha256(Buffer.from(await Bun.file(photo).bytes())), type)
+  const png = here(
+    (desktop === 'wayland'
+      ? 'wl-paste -t image/png'
+      : 'xclip -selection clipboard -o -t image/png') + ' | head -c 4 | tail -c 3',
+  )
+  ok('also by an app that only takes PNG', png === 'PNG', png)
+  await studio.say('copyfile ' + pdf)
+  await pc.until(/board Tax return.pdf/, 'a file arrives')
+  await shot('6-file')
+  const uri = pasted('text/uri-list')
+  const path = decodeURIComponent(uri.replace('file://', '')).trim()
+  ok('it has a place of its own', path.startsWith(folderOf('PC')) && path !== pdf, uri)
+  ok('byte for byte', shell(`cat '${path}'`) === 'a tax return')
+}
+
+async function staysHere() {
+  if (desktop === 'x11') {
+    await pc.say('secret hunter2')
+    await sleep(300)
+    await pc.say('cutfile ' + pdf)
+    await sleep(300)
+  }
+  ok('its own copies do not come back', !/rows .*rows|"Tax return.pdf" "Tax/.test(await pc.say()))
+  const state = await studio.say()
+  ok('passwords and what was cut stay here', !/hunter2/.test(state + (await pc.say())), state)
+}
+
+async function list() {
+  for (const text of [
+    '#2F6FED',
+    'npm run build',
+    'https://github.com/emilkowalski/skills',
+    'A much longer line that does not fit in the list and has to end in three dots somewhere',
+  ]) {
+    await pc.say('copy ' + text)
+    await pc.until(/./, 'copied')
+    await sleep(250)
+  }
+  await studio.until(/rows \["A much longer/, 'all of them go to Studio')
+  await sleep(3000)
+  if (desktop === 'x11') press('super+alt+v')
+  else await pc.say('toggle')
+  await pc.until(/face list/, desktop === 'x11' ? 'the shortcut opens the list' : 'the list opens')
+  await shot('7-list')
+  press('Down')
+  press('Down')
+  await pc.until(/at 2/, 'arrow keys')
+  type('hill')
+  await pc.until(/shows \["नमस्ते, 14 Hill Road, second floor" \]/, 'typing searches')
+  await pc.until(/tall 148 /, 'the list is as tall as what is in it')
+  await shot('8-search')
+  press(desktop === 'wayland' ? 'ctrl+a' : 'ctrl+a')
+  await pc.until(/search \[\]/, 'Ctrl A starts again')
+  press('ctrl+v')
+  await pc.until(/search \[A much longer line/, 'Ctrl V pastes in the search')
+  press('ctrl+BackSpace')
+  await pc.until(/three dots \]/, 'Ctrl Backspace takes a word')
+  press('Escape')
+  await pc.until(/search \[\].*/, 'Esc empties the search')
+  type('hill')
+  await pc.until(/search \[hill\]/, 'and it works again')
+  press('Return')
+  await pc.until(/face idle.*board/, 'Enter copies and closes')
+  ok('what was chosen can be pasted', pasted('UTF8_STRING').includes('14 Hill Road'))
+  await pc.say('toggle')
+  await pc.until(/face list/, 'open again')
+  press('Escape')
+  await pc.until(/face idle/, 'Esc closes')
+  await pc.say('toggle')
+  await sleep(400)
+  click(-500, 700)
+  await pc.until(/face idle/, 'a click next to it closes')
+}
+
+async function menus() {
+  await pc.say('open')
+  await sleep(600)
+  await clickPlace(0)
+  press('Down')
+  await shot('9-menu')
+  press('Escape')
+  await sleep(300)
+  await pc.until(/face list/, 'the list is still there after its menu')
+  press('Down')
+  await pc.until(/at 1/, 'and has the keyboard back')
+  await clickPlace(0)
+  await sleep(400)
+  press('Down')
+  press('Down')
+  press('Return')
+  await pc.until(/rows \[\]/, 'Clear history, from the menu')
+  await shot('10-empty')
+  await pc.say('shut')
+  await pc.say('speed')
+  console.log('     ' + pc.lines.findLast((line) => line.startsWith('speed open')))
+}
+
+await test(
+  async () => {
+    await pairing()
+    await arrives()
+    await staysHere()
+    await list()
+    await menus()
+  },
+  async () => {
+    await Promise.all([pc.quit(), studio.quit()])
+    removeScreens()
+    shell(`rm -rf ${folderOf('')}*`)
+    rmSync(inBox, { recursive: true, force: true })
+  },
+)

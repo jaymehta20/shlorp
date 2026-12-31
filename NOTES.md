@@ -26,8 +26,8 @@ carries things through it.
 
 ## Decisions
 
-- **Native everywhere:** Swift on the Mac, Kotlin and Compose on Android, C++ on Windows. Three
-  small apps instead of one big framework.
+- **Native everywhere:** Swift on the Mac, Kotlin and Compose on Android, C++ on Windows
+  and Linux. Small apps instead of one big framework.
 - **No server and no account.** Devices find each other with Bonjour and talk over TCP on the same
   Wi-Fi. When one is away, copies wait for it.
 - **Pairing is comparing six digits** on two screens. No QR code, because two computers have no
@@ -50,7 +50,7 @@ carries things through it.
   a phone on a desk sleeps too deeply to ask it again. So a computer that is in use pings a phone
   that wants codes every four minutes, and one that nobody uses lets it sleep. It is
   two taps for every code, and also off until you switch it on.
-- **Passwords are never sent.** Password managers mark them, and all three apps respect the mark.
+- **Passwords are never sent.** Password managers mark them, and all the apps respect the mark.
 - **What comes in through Apple's Universal Clipboard stays on that Mac,** or two Macs would answer
   each other forever. So a copy from an iPhone does not travel on to Android.
 - **A copy that waited while something newer was copied** goes in the history, not on the clipboard.
@@ -97,24 +97,38 @@ carries things through it.
 - Battery: it looks for devices for 20 s when you open it, and in the background at most 8 s in
   10 minutes, or when it joins another network.
 
+## Windows and Linux together (`pc/`)
+
+- `core.cpp` is the Core of the Mac again. It has nothing of a system in it, so it also builds on a
+  Mac, where the tests run it against the real Mac app.
+- `app` is what the app does, `shape` how big it is, `view` what is in it, `input` and `menu` what the
+  mouse and the keys mean. `draw.h` and the end of `app.h` say what each system has to bring: drawing,
+  a window, the clipboard, menus, files.
+
 ## Windows (`win/`)
 
 - Plain Win32, and Direct2D in a layered window. No GPU, which would cost 40 MB, and no packages.
-- `core.cpp` is the Core of the Mac again. It has nothing of Windows in it, so it also builds on a
-  Mac, where the tests run it against the real Mac app.
-- The rest: `app` is what it does, `shape` how big it is and where, `view` what is in it, `input`
-  and `menu` the mouse and the keys, `voice` Narrator, `install` moving in and updating, `board` the
-  clipboard, `net` Bonjour and downloads, `draw`, `pictures`, `system` and `main`.
+- `shape` is where the window is and the icon next to the clock, `voice` Narrator, `install` moving in
+  and `update` updating, `board` the clipboard, `net` Bonjour and downloads.
 - One exe that installs itself: opened from Downloads it moves to `%LOCALAPPDATA%\Programs\Shlorp`,
   adds itself to the Start menu and to login, and can be removed in Settings.
 - The shortcut is Win Alt V, or Ctrl Alt V when that is taken.
 
 ## Linux (`linux/`)
 
-- Not an app yet: it finds devices, pairs, and sends and gets copies, but has no window and does not
-  touch the clipboard. Only a test can drive it.
-- It is the Core of Windows (`win/core.cpp`) with what that needs from Linux: `crypto` is OpenSSL,
-  `net` finds devices with Avahi, `system` waits with epoll and keeps files.
+- Not released yet. It works on X11, and on Wayland with KDE, Sway, Hyprland and others that have
+  layers (`wlr-layer-shell`) and data control. Still missing: an icon next to the clock, updates,
+  packages, and GNOME, which has neither of the two and needs an extension. Until then it runs there as
+  an X11 app, and only sees some of the copies.
+- GTK 3 for the window and what is typed, because it can still put an X11 window at a place. Cairo and
+  Pango draw into a picture, and GTK only shows it. OpenSSL, and Avahi to find devices.
+- The window is clear, at the top of the screen, and always has the same size. Only the black shape
+  gets clicks. Without a compositor the window is cut out in that shape, and has no shadow.
+- `board` has the rules of the clipboard, `x11` and `wayland` reach it. Data control exists under two
+  names with the same content: KDE only has the new one since Plasma 6.5, and others only the old one.
+- The menu is drawn in our own window (`menu.cpp`). The menus of GTK do not always open next to a layer.
+- The shortcut on X11 is Super Alt V, or Ctrl Alt V. On Wayland no app can take one: there you give
+  `shlorp` a shortcut in the settings of the desktop, because starting it again opens the list.
 - To the others it says that it is a Windows computer. Older versions refuse a kind they do not know,
   and for them it only matters that it is a computer and not a Mac.
 
@@ -188,6 +202,7 @@ folder and its own clipboard, never yours. The scripts share `test/kit.ts` and r
 | `bun win/test/again.ts` | 48 restarts, connected again every time |
 | `linux/test/box.sh`, then `bun win/test/core.ts photo.jpg linux` | The Linux app in a small Linux machine, with the real Mac app and on a bad network |
 | `bun linux/test/find.ts` | Two Linux computers that find each other, and a phone |
+| `bun linux/test/drive.ts photo.jpg`, and again with `wayland` | The Linux app on an X11 and a Wayland desktop, used with keys and a mouse |
 | `win/test/wine.sh`, then `bun win/test/drive.ts photo.jpg` | The Windows app in Wine |
 | `bun win/test/real.ts` | The Windows app on a real Windows. GitHub runs it at every push |
 | `bun win/test/update.ts` | Moving in and updating, in Wine |

@@ -16,7 +16,7 @@ import {
   test,
 } from '../../test/kit'
 import { guesses, idlers, network } from '../../test/network'
-import { bring, linuxApp, thisMac } from '../../linux/test/box'
+import { bring, linuxApp, removeScreens, thisMac } from '../../linux/test/box'
 import { buildPeer } from './peer'
 
 const photo = process.argv[2]
@@ -61,6 +61,8 @@ async function pcAndMac() {
   await Promise.all([announce(pc), announce(studio)])
   await meet(pc, macbook, aMac)
   await pc.say('pair')
+  // before the PC tells it about Studio, for the same reason as below
+  await macbook.until(/found \[(?=[^\]]*"PC")(?=[^\]]*"Studio")/, 'the Mac finds both')
   await pair(macbook, pc)
   await pc.until(/devices \["Mac" \]/, 'the PC knows the Mac')
   await macbook.until(/devices \["PC"\]/, 'and the Mac knows the PC')
@@ -84,6 +86,7 @@ async function pcAndMac() {
 
 async function threeDevices() {
   await meet(pc, studio, aPc)
+  await meet(studio, macbook, aMac) // in a machine of its own, the address that the PC saw is wrong
   await studio.say('pair')
   await pc.say('pair')
   await pair(pc, studio)
@@ -215,5 +218,6 @@ await test(
     for (const app of [macbook, pc, studio, left, right]) app.kill()
     for (const service of announced) service.kill()
     for (const n of networks) n.stop()
+    if (onLinux) removeScreens()
   },
 )

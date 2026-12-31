@@ -34,8 +34,8 @@ jobs:
           if grep -qE '^(\.github/|shared/|release/|test/|VERSION)' <<<"$files"; then
             parts=$all
           else
-            # Linux uses the Core of Windows
-            parts=$(sed -nE 's,^(mac|android|win|linux|site)/.*,\1,p' <<<"$files" | sed 's/^win$/windows linux/' | sort -u | xargs)
+            # pc is in both
+            parts=$(sed -nE 's,^(mac|android|win|pc|linux|site)/.*,\1,p' <<<"$files" | sed -E 's/^(win|pc)$/windows linux/' | sort -u | xargs)
           fi
           echo "parts= $parts " | tee -a "$GITHUB_OUTPUT"
 
@@ -115,11 +115,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - run: sudo apt-get update && sudo apt-get install -y libavahi-client-dev libssl-dev
+      - run: sudo apt-get update && sudo apt-get install -y $(cat linux/needs.txt)
       - run: linux/build.sh
       - run: linux/build.sh debug
       - run: |
-          g++ -std=c++20 win/test/peer.cpp win/core.cpp linux/crypto.cpp -lcrypto -o peer
+          g++ -std=c++20 -Ipc win/test/peer.cpp pc/core.cpp linux/crypto.cpp -lcrypto -o peer
           ./peer
 
   site:

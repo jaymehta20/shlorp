@@ -1,6 +1,6 @@
-"""Makes ../icons.h: the Phosphor icons of the Mac app as straight lines and beziers.
+"""Makes icons.h: the Phosphor icons of the Mac app as straight lines and beziers.
 
-Direct2D has no parser for SVG paths, and this way every Windows draws them the same.
+Direct2D has no parser for SVG paths, and this way Windows and Linux draw them the same.
 Run: python3 icons.py
 """
 
@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
-mac_icons = (here / '../../mac/Sources/Shlorp/Look.swift').read_text()
+mac_icons = (here / '../mac/Sources/Shlorp/Look.swift').read_text()
 
 # In the order of enum Icon in draw.h.
 FROM_THE_MAC = ['text', 'link', 'code', 'file', 'search', 'gear', 'check', 'clock', 'laptop', 'phone']
@@ -113,8 +113,8 @@ def flatten(path):
 
 paths = {icon: path_of(icon) for icon in FROM_THE_MAC} | {'enter': ENTER}
 lines = [f'    "{flatten(path)}",  // {icon}\n' for icon, path in paths.items()]
-(here / '../icons.h').write_text(
-    '// Phosphor, the one icon set. Made by res/icons.py, in the order of enum Icon.\n'
+(here / 'icons.h').write_text(
+    '// Phosphor, the one icon set. Made by icons.py, in the order of enum Icon.\n'
     '// clang-format off\n'
     'static const char *paths[] = {\n' + ''.join(lines) + '};\n'
 )

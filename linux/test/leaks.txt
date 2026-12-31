@@ -1,0 +1,7 @@
+# what the libraries of GTK keep until the end
+leak:libfontconfig
+leak:libpango
+leak:libgtk-3
+leak:libgdk-3
+leak:libglib-2
+leak:libgobject-2

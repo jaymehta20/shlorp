@@ -4,9 +4,9 @@
 1 RCDATA "../shared/dog.png"
 2 RCDATA "../shared/dog-blink.png"
 3 RCDATA "../shared/dog-menu.png"
-400 RCDATA "res/ui-400.ttf"
-500 RCDATA "res/ui-500.ttf"
-600 RCDATA "res/ui-600.ttf"
+400 RCDATA "../pc/ui-400.ttf"
+500 RCDATA "../pc/ui-500.ttf"
+600 RCDATA "../pc/ui-600.ttf"
 1 24 "shlorp.manifest"
 1 VERSIONINFO FILEVERSION 0,SHLORP_BUILD,0,0 PRODUCTVERSION 0,SHLORP_BUILD,0,0
 BEGIN
