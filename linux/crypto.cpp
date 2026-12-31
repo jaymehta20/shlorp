@@ -44,8 +44,12 @@ Key newKey() {
   Pkey k(EVP_EC_gen("P-256"));
   must(bool(k));
   Key out{Bytes(32, 0), Bytes(65, 0)};
-  size_t n;
-  must(EVP_PKEY_get_octet_string_param(k.get(), OSSL_PKEY_PARAM_PUB_KEY, raw(out.pub), 65, &n));
+  // not as a parameter of the key: OpenSSL 3.0 gives that one in its short form
+  unsigned char *pub = nullptr;
+  size_t n = EVP_PKEY_get1_encoded_public_key(k.get(), &pub);
+  if (n) out.pub.assign(reinterpret_cast<char *>(pub), n);
+  OPENSSL_free(pub);
+  must(n == 65);
   BIGNUM *d = nullptr;
   must(EVP_PKEY_get_bn_param(k.get(), OSSL_PKEY_PARAM_PRIV_KEY, &d));
   Number own(d);

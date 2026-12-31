@@ -14,7 +14,7 @@ stop() {
 }
 
 main() {
-  [ "$(uname -s)" = Darwin ] || stop "This is for Macs. Windows and Android are on $site"
+  [ "$(uname -s)" = Darwin ] || stop "This is for Macs. The other apps are on $site"
   [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || stop "Shlorp needs a Mac with Apple silicon."
   [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || stop "Shlorp needs macOS 14 or newer."
 

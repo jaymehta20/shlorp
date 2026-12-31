@@ -73,6 +73,8 @@ const how: Record<string, string> = {
     </ol><p>Only this once. Updates come by themselves.</p>`,
   Windows:
     '<p>If Windows doesn’t know us yet, choose <b>More info</b>, then <b>Run anyway</b>. Only this once.</p>',
+  Linux:
+    '<p>Open the file and press <b>Install</b>, then find Shlorp in your apps. This one is for Ubuntu, Mint and Debian, on Intel or AMD. On Fedora or openSUSE, <a href="/Shlorp.rpm" download>take this one</a>.</p>',
   Android: '<p>If your phone asks, let your browser install apps. Only this once.</p>',
 }
 for (const link of document.querySelectorAll<HTMLElement>('[data-for]'))

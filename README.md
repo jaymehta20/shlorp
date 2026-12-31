@@ -5,7 +5,7 @@
 > **Alpha.** It works, but expect a rough edge now and then.
 
 Copy here, paste there. Shlorp puts what you copy on all your devices, straight over your Wi-Fi.
-For Mac, Windows and Android. No account, no server, about 1 MB.
+For Mac, Windows, Linux and Android. No account, no server, about 1 MB.
 
 **[getshlorp.vercel.app](https://getshlorp.vercel.app)**, or on a Mac, in Terminal:
 
@@ -22,6 +22,8 @@ curl -fsSL https://getshlorp.vercel.app/install.sh | sh
 | [`mac/`](mac) | Swift and SwiftUI. macOS 14, Apple silicon |
 | [`android/`](android) | Kotlin and Compose. Android 10 |
 | [`win/`](win) | C++ and Direct2D, built on a Mac. Windows 10 |
+| [`linux/`](linux) | C++ and GTK 3. Ubuntu 22.04, or as new |
+| [`pc/`](pc) | What the Windows and the Linux app share |
 | [`site/`](site) | The website |
 | [`release/`](release) | Makes and signs a new version of all the apps |
 | [`shared/`](shared) | The font and the husky, used by every app |

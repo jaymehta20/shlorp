@@ -14,20 +14,23 @@ docker run --rm -v "$PWD:/w:ro" -v "$PWD/$made:/made" ubuntu:22.04 sh -ec '
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends file rpm $(cat /w/linux/needs.txt) >/dev/null 2>&1
   /w/linux/package.sh && cp $OUT/Shlorp.* /made
+  cd /w && g++ -std=c++20 -static-libstdc++ -static-libgcc -Ipc win/test/peer.cpp pc/core.cpp linux/crypto.cpp -lcrypto -o /made/peer
   rpm -qpR $OUT/Shlorp.rpm | grep -v rpmlib | xargs'
 
-# it needs no screen to say that there is none, and by then all its libraries are loaded
+# `peer` tests the Core with the OpenSSL that is there: versions differ in more than their number.
+# The app needs no screen to say that there is none, and by then all its libraries are loaded
 starts='
   missing=$(ldd /usr/bin/shlorp | grep "not found" || true)
   said=$(shlorp 2>&1 || true)
   curl=$(ldconfig -p | grep -c "libcurl.so.4 " || true)
-  [ -z "$missing" ] && [ "$curl" != 0 ] && echo "$said" | grep -q "needs a desktop" && exit
+  [ -z "$missing" ] && [ "$curl" != 0 ] && echo "$said" | grep -q "needs a desktop" &&
+    cd /w && /made/peer && exit
   echo "$missing $said curl $curl"; exit 1'
 deb='export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq; apt-get install -y -qq --no-install-recommends /made/Shlorp.deb >/dev/null 2>&1'
 failed=0
 try() {
-  if docker run --rm -v "$PWD/$made:/made:ro" "$1" sh -c "$2; $starts"; then
+  if docker run --rm -v "$PWD:/w:ro" -v "$PWD/$made:/made:ro" "$1" sh -c "$2; $starts"; then
     echo "ok   $1"
   else
     echo "FAIL $1"

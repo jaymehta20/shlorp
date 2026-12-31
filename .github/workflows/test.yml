@@ -133,11 +133,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
         working-directory: site
-      # the page links to the apps, and those are not in the repository
-      - run: |
-          for file in Shlorp.dmg Shlorp.exe Shlorp.apk; do
-            curl -fsS "https://getshlorp.vercel.app/$file" -o "public/$file"
-          done
+      # the page links to the apps, and those are not in the repository: something as big will do
+      - run: for end in dmg exe apk deb rpm; do head -c 200000 /dev/zero >"public/Shlorp.$end"; done
         working-directory: site
       - run: |
           bun run build

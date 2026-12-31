@@ -116,7 +116,7 @@ carries things through it.
 
 ## Linux (`linux/`)
 
-- Not released yet. It works on X11, and on Wayland with KDE, Sway, Hyprland and others that have
+- It works on X11, and on Wayland with KDE, Sway, Hyprland and others that have
   layers (`wlr-layer-shell`) and data control. Still missing: GNOME, which has neither of the two and
   needs an extension. Until then it runs there as an X11 app, and only sees some of the copies.
 - GTK 3 for the window and what is typed, because it can still put an X11 window at a place. Cairo and

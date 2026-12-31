@@ -102,7 +102,7 @@ const w = await open({
 })
 assert.deepEqual(
   await w.locator('.buttons').first().locator('a').allInnerTexts(),
-  ['Download for Windows', 'Mac', 'Android'],
+  ['Download for Windows', 'Mac', 'Linux', 'Android'],
   'your own system comes first',
 )
 w.on('download', (file) => file.cancel())
@@ -114,6 +114,18 @@ assert(
 )
 for (const href of await w.locator('.buttons a').evaluateAll((all) => all.map((a) => a.href)))
   assert((await w.request.head(href)).headers()['content-length'] > 100_000, href + ' is there')
+
+const l = await open({
+  viewport: { width: 1280, height: 860 },
+  userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0',
+})
+l.on('download', (file) => file.cancel())
+await l.locator('.buttons a', { hasText: 'Download for Linux' }).first().click()
+const rpm = await l
+  .locator('.how a')
+  .first()
+  .evaluate((a) => a.href)
+assert((await l.request.head(rpm)).headers()['content-length'] > 100_000, 'the other package')
 
 const t = await open({ viewport: { width: 768, height: 1024 } })
 assert.deepEqual(
