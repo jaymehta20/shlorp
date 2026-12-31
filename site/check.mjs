@@ -57,6 +57,23 @@ assert.equal(
   'no broken pictures',
 )
 
+// what a search engine reads
+const pages = [
+  ...(await (await fetch(new URL('/sitemap.xml', url))).text()).matchAll(/<loc>(.*?)<\/loc>/g),
+].map(([, page]) => page)
+assert(pages.length > 6, 'the sitemap')
+const titles = new Set()
+for (const page of pages) {
+  await p.goto(new URL(new URL(page).pathname, url).href)
+  const canonical = await p.locator('link[rel=canonical]').getAttribute('href')
+  assert.equal(canonical, page, 'every page says its own address')
+  assert.equal(await p.locator('h1').count(), 1, page)
+  titles.add(await p.title())
+  const about = await p.locator('meta[name=description]').getAttribute('content')
+  assert(about.length <= 170, 'a result shows all of it: ' + page)
+}
+assert.equal(titles.size, pages.length, 'every page has its own title')
+
 const q = await open({
   viewport: { width: 390, height: 800 },
   reducedMotion: 'reduce',

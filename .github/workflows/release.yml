@@ -100,9 +100,10 @@ jobs:
         run: |
           version=$(cut -d' ' -f1 VERSION)
           mkdir out
-          for end in dmg zip apk exe deb rpm aab; do
+          for end in dmg zip apk exe linux deb rpm aab; do
             cp "made/Shlorp.$end" "out/Shlorp-$version.$end"
           done
+          cp made/latest.txt out/ # site.yml takes all of them from here
           rm made/Shlorp.aab
           cp made/* site/public/
           kind=()

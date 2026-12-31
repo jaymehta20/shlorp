@@ -17,8 +17,8 @@
 
 ![A copy on the Mac lands on the phone](design/readme.png)
 
-Shlorp puts what you copy on all your devices, straight over your own Wi-Fi. Text, links, pictures and
-files. No account, no server, no ads, and each app is 1 to 2 MB.
+Shlorp syncs your clipboard between Mac, Windows, Linux and Android, straight over your own Wi-Fi. Text,
+links, pictures and files. No account, no server, no ads, and each app is 1 to 2 MB.
 
 > **Alpha.** It works, but expect a rough edge now and then.
 

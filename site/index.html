@@ -3,13 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Shlorp: copy here, paste there</title>
+    <title>Shlorp: clipboard sync for Mac, Windows, Linux and Android</title>
+    <link rel="canonical" href="https://getshlorp.vercel.app/" />
     <meta
       name="description"
-      content="Shlorp puts what you copy on all your devices. For Mac, Windows, Linux and Android, straight over your Wi-Fi, free and without an account."
+      content="Copy on one device, paste on the others. Shlorp is one clipboard for your Mac, PC and Android phone, straight over your Wi-Fi. Free, open source, no account."
     />
     <meta name="theme-color" content="#ffffff" />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Shlorp" />
     <meta property="og:url" content="https://getshlorp.vercel.app/" />
     <meta property="og:title" content="Copy here. Paste there." />
     <meta
@@ -25,6 +27,33 @@
     />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/icon.svg" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "Shlorp",
+            "alternateName": ["getshlorp", "Shlorp clipboard sync"],
+            "url": "https://getshlorp.vercel.app/"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "Shlorp",
+            "description": "Clipboard sync for Mac, Windows, Linux and Android, straight over your own Wi-Fi.",
+            "url": "https://getshlorp.vercel.app/",
+            "image": "https://getshlorp.vercel.app/share.png",
+            "sameAs": "https://github.com/jaymehta20/shlorp",
+            "applicationCategory": "UtilitiesApplication",
+            "operatingSystem": "macOS 14, Windows 10, Linux, Android 10",
+            "softwareVersion": "%VITE_VERSION%",
+            "releaseNotes": "https://getshlorp.vercel.app/new",
+            "license": "https://github.com/jaymehta20/shlorp/blob/main/LICENSE",
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+          }
+        ]
+      }
+    </script>
     <link rel="preload" href="/google-sans-flex.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
@@ -270,6 +299,16 @@
             </p>
           </details>
           <details>
+            <summary>Which devices go together?</summary>
+            <p>
+              All of them, as many as you have. Step by step:
+              <a href="/android-mac">Android and Mac</a>,
+              <a href="/android-windows">Android and Windows</a>,
+              <a href="/android-linux">Android and Linux</a>,
+              <a href="/mac-windows">Mac and Windows</a>.
+            </p>
+          </details>
+          <details>
             <summary>What can I copy?</summary>
             <p>
               Text, links, code, colours, pictures and any other file, or several at once, up to 64
@@ -315,7 +354,10 @@
           </details>
           <details>
             <summary>What does it cost?</summary>
-            <p>Nothing. There are no servers to pay for, so there is nothing to charge for.</p>
+            <p>
+              Nothing. There are no servers to pay for, so there is nothing to charge for. The code
+              is open too, <a href="https://github.com/jaymehta20/shlorp">on GitHub</a>.
+            </p>
           </details>
         </div>
       </section>
@@ -359,7 +401,7 @@
             Ubuntu&nbsp;22.04, Android&nbsp;10, or newer. Free.<br />
             <a class="quiet" href="/new">What’s new</a>&ensp;<a class="quiet" href="/privacy"
               >Privacy</a
-            >
+            >&ensp;<a class="quiet" href="https://github.com/jaymehta20/shlorp">Code</a>
           </p>
         </div>
         <span class="dog end__dog" aria-hidden="true"></span>

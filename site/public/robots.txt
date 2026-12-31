@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://getshlorp.vercel.app/sitemap.xml

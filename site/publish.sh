@@ -5,9 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 site=https://getshlorp.vercel.app
-files=(latest.txt Shlorp.zip Shlorp.apk Shlorp.exe Shlorp.dmg)
-# shortcut: only until the first version with Linux is online
-grep -q ^linux- public/latest.txt && files+=(Shlorp.linux Shlorp.deb Shlorp.rpm)
+files=(latest.txt Shlorp.{zip,apk,exe,dmg,linux,deb,rpm})
 for file in "${files[@]}"; do
   if [ ! -f "public/$file" ]; then
     echo "public/$file is missing: run ../release/release.py"
@@ -15,7 +13,7 @@ for file in "${files[@]}"; do
   fi
 done
 
-bun run build >/dev/null
+env -u VERCEL_TOKEN bun run build >/dev/null
 vercel build --prod --yes >/dev/null 2>&1
 rm -f .vercel/.env*.local
 vercel deploy --prebuilt --prod --yes 2>&1 | grep -oE 'https://[^ "]+' | tail -1

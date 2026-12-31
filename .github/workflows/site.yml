@@ -31,14 +31,12 @@ jobs:
             [ "$busy" = 0 ] && break
             sleep 20
           done
-      - name: The downloads that are online now
+      - name: The downloads of the newest version, not from the website, where somebody could have changed them
         run: |
-          get() {
-            for file; do curl -fsS "https://getshlorp.vercel.app/$file" -o "public/$file"; done
-          }
-          get latest.txt Shlorp.zip Shlorp.apk Shlorp.exe Shlorp.dmg
-          # shortcut: only until the first version with Linux is online
-          if grep -q ^linux- public/latest.txt; then get Shlorp.linux Shlorp.deb Shlorp.rpm; fi
+          tag=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+          gh release download "$tag" --dir public
+          rm public/*.aab
+          for file in public/Shlorp-*; do mv "$file" "public/Shlorp.${file##*.}"; done
           awk 'NR > 1 { n = split($6, path, "/"); print $5 "  public/" path[n] }' public/latest.txt | sha256sum --check --strict
           awk 'NR == 2 { print $3, $2 }' public/latest.txt >../VERSION
         working-directory: site

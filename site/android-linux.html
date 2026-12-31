@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Copy on Android, paste on Linux: a shared clipboard - Shlorp</title>
+    <meta
+      name="description"
+      content="Share one clipboard between an Android phone and Linux, on X11 and Wayland. Copy text, photos and files on one and paste them on the other, over your own Wi-Fi."
+    />
+    <link rel="canonical" href="https://getshlorp.vercel.app/android-linux" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Shlorp" />
+    <meta property="og:url" content="https://getshlorp.vercel.app/android-linux" />
+    <meta property="og:title" content="Copy on Android, paste on Linux." />
+    <meta
+      property="og:description"
+      content="Share one clipboard between an Android phone and Linux, on X11 and Wayland. Copy text, photos and files on one and paste them on the other, over your own Wi-Fi."
+    />
+    <meta property="og:image" content="https://getshlorp.vercel.app/share.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/icon.svg" />
+    <link rel="preload" href="/google-sans-flex.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/src/page.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28" />Shlorp</a>
+      <button class="theme" type="button" aria-label="Dark" aria-pressed="false"></button>
+    </header>
+    <main class="words">
+      <h1>Copy on Android, paste on Linux.</h1>
+      <p>
+        Shlorp gives your phone and your Linux computer one clipboard, over your own Wi-Fi. KDE
+        Connect can do that too, among many other things. Shlorp does only this, with a history you
+        can search, and it also works with a Mac or a Windows PC next to it.
+      </p>
+      <h2>Set it up</h2>
+      <ol>
+        <li>
+          Install the package: <a href="/Shlorp.deb">.deb</a> for Ubuntu, Debian and Mint, or
+          <a href="/Shlorp.rpm">.rpm</a> for Fedora. After that it updates itself, without a
+          password.
+        </li>
+        <li>
+          Open Shlorp, point your phone’s camera at the code, and install the
+          <a href="/Shlorp.apk">Android app</a>.
+        </li>
+        <li>Both show six digits. If they match, press Connect on both.</li>
+      </ol>
+      <h2>From the computer</h2>
+      <p>
+        Just copy. It’s on your phone, ready to paste, and files arrive with Open and Save. Super
+        Alt V shows everything you copied. On Wayland no app can take a shortcut by itself, so add
+        one in your keyboard settings that runs shlorp.
+      </p>
+      <h2>From the phone</h2>
+      <p>
+        Android doesn’t let an app look at your clipboard in the background, so on the phone it
+        takes one tap. Pick the way you like:
+      </p>
+      <ul>
+        <li>Copy, swipe down, and tap Shlorp in quick settings.</li>
+        <li>Select some words, and choose Shlorp in the menu instead of Copy.</li>
+        <li>Press Share, and choose Shlorp. This is the way for photos and files.</li>
+      </ul>
+      <h2>Which desktops</h2>
+      <p>
+        X11, and Wayland with KDE Plasma, Sway or Hyprland. On GNOME, the desktop of Ubuntu, it
+        runs, but doesn’t see every copy you make yet.
+      </p>
+      <h2>Who can see it</h2>
+      <p>
+        Only your own devices. Copies go straight from one to the other, encrypted, and there is no
+        server and no account. <a href="https://github.com/jaymehta20/shlorp">The code is open</a>,
+        so you can check. What a password manager marks as secret is never sent.
+      </p>
+      <h2>What you need</h2>
+      <p>
+        An Intel or AMD processor, Ubuntu 22.04, Debian 12, a current Fedora, or newer, and a phone
+        with Android 10 or newer.
+      </p>
+      <h2>Other devices</h2>
+      <p>
+        <a href="/android-mac">Android and Mac</a>,
+        <a href="/android-windows">Android and Windows</a>, or
+        <a href="/mac-windows">Mac and Windows</a>. Have three or more? Connect a new one to any of
+        yours, and they all know each other.
+      </p>
+    </main>
+  </body>
+</html>

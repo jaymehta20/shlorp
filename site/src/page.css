@@ -714,6 +714,23 @@ details[open]::details-content {
 .words p + p {
   margin-top: 12px;
 }
+.words :is(ol, ul) {
+  margin: 0;
+  padding-left: 22px;
+  color: var(--soft);
+}
+.words p + ul {
+  margin-top: 8px;
+}
+.words li + li {
+  margin-top: 6px;
+}
+.words :is(p, li) a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ink) 35%, transparent);
+  text-underline-offset: 3px;
+}
 .words time {
   display: block;
   margin-top: 56px;

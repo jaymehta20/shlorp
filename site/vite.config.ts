@@ -11,7 +11,12 @@ const theme = {
   ],
 }
 
+const pages = [
+  ...['index', 'new', 'privacy'],
+  ...['android-mac', 'android-windows', 'android-linux', 'mac-windows'],
+]
+
 export default defineConfig({
   plugins: [react(), theme],
-  build: { rollupOptions: { input: ['index.html', 'new.html', 'privacy.html'] } },
+  build: { rollupOptions: { input: pages.map((name) => name + '.html') } },
 })
