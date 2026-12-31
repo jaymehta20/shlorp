@@ -13,5 +13,5 @@ const theme = {
 
 export default defineConfig({
   plugins: [react(), theme],
-  build: { rollupOptions: { input: ['index.html', 'privacy.html'] } },
+  build: { rollupOptions: { input: ['index.html', 'new.html', 'privacy.html'] } },
 })

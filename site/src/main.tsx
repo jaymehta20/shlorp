@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Code } from './code'
 import { Devices } from './devices'
 import { Hero } from './hero'
 import { List } from './list'
@@ -58,6 +59,7 @@ for (const [id, view] of Object.entries({
   tap: <Tap />,
   list: <List copied={say} />,
   devices: <Devices />,
+  code: <Code />,
   pair: <Pair />,
 }))
   createRoot(document.getElementById(id)!).render(<StrictMode>{view}</StrictMode>)

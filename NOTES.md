@@ -149,6 +149,7 @@ carries things through it.
 - `src/theme.js` makes the page dark when the system is, and the button in the header turns it around.
   `vite.config.ts` puts it in the head of every page, so nothing flashes.
 - The page has a notch of its own that reacts when you copy something, and the list on it works.
+- `new.html` is What's new, written by hand: a version gets a few lines when people would notice it.
 - `art/land.py` draws the landscapes. `release/window.py` uses the same one for the window of the
   disk image, which has to look right with and without the bars at the bottom of Finder.
 

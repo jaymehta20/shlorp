@@ -271,7 +271,8 @@ dd {
   --small: 560;
   container-type: inline-size;
 }
-#tap {
+#tap,
+#code {
   --w: 520;
   --small: 520;
 }
@@ -300,7 +301,7 @@ dd {
   }
 }
 @container (width < 480px) {
-  #tap:empty::before {
+  :is(#tap, #code):empty::before {
     height: calc(min(100cqw, 358px) * var(--small) / 358);
   }
 }
@@ -510,6 +511,32 @@ kbd {
   vertical-align: 1px;
 }
 
+/* three short things in a row */
+.more dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px clamp(32px, 6vw, 80px);
+  margin-top: 40px;
+}
+.more dt {
+  font-weight: 500;
+}
+.more dd {
+  margin-top: 6px;
+  text-wrap: pretty;
+}
+.more a {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.15s;
+}
+@media (hover: hover) and (pointer: fine) {
+  .more a:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
 /* the heading on the left, so every section starts at the same edge */
 .say,
 .ask-us {
@@ -526,7 +553,7 @@ kbd {
 }
 .facts dl {
   display: grid;
-  grid-template-columns: repeat(4, auto);
+  grid-template-columns: repeat(5, auto);
   justify-content: space-between;
   gap: 36px 24px;
   margin-top: 44px;
@@ -537,7 +564,7 @@ kbd {
   justify-content: flex-end;
 }
 .facts dd {
-  font-size: clamp(40px, 5.6vw, 68px);
+  font-size: clamp(36px, 4.8vw, 56px);
   line-height: 1;
   font-weight: 500;
   letter-spacing: -0.045em;
@@ -665,7 +692,7 @@ details[open]::details-content {
   text-underline-offset: 3px;
 }
 
-/* ---- the privacy page ---- */
+/* ---- the pages with only words ---- */
 .words {
   max-width: 660px;
   margin: 0 auto;
@@ -682,6 +709,16 @@ details[open]::details-content {
 }
 .words p {
   color: var(--soft);
+  text-wrap: pretty;
+}
+.words time {
+  display: block;
+  margin-top: 56px;
+  font-size: 15px;
+  color: var(--soft);
+}
+.words time + h2 {
+  margin-top: 4px;
 }
 .end__dog {
   position: absolute;
@@ -1188,6 +1225,10 @@ details[open]::details-content {
 }
 
 /* ---- copying on the phone ---- */
+.plate[data-wall='night'] {
+  background: url(/night.png) center 70% / auto 135%;
+  image-rendering: pixelated;
+}
 .plate[data-wall='dusk'],
 .screen[data-wall='dusk'] {
   background: url(/dusk.png) center 70% / auto 135%;
@@ -1369,6 +1410,156 @@ details[open]::details-content {
   margin-left: -18px;
   border-radius: 2px;
   background: rgb(0 0 0/0.22);
+}
+
+/* ---- a login code ---- */
+.home {
+  position: absolute;
+  inset: -1px;
+  padding-top: 82px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #fff;
+  background: url(/dusk.png) 30% 0 / auto 100%;
+  image-rendering: pixelated;
+}
+.ss-phone:has(.home) .ss-phone__status {
+  color: #fff;
+}
+/* it shows through at the edge */
+.ss-phone:has(.home) .ss-phone__screen {
+  background: #6b4f8f;
+}
+.home__time {
+  font-size: 84px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+}
+.home__day {
+  margin-top: 8px;
+  font-size: 18px;
+}
+.home__rest {
+  position: absolute;
+  left: 300px;
+  top: 470px;
+}
+.push,
+.consent {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  background: light-dark(#fff, #2b2832);
+  color: light-dark(#1d1a26, #efecf6);
+  box-shadow: 0 12px 30px -10px rgb(20 10 50/0.5);
+  opacity: 0;
+}
+.push {
+  top: 214px;
+  height: 92px;
+  padding: 0 18px;
+  border-radius: 28px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  transform: translateY(24px) scale(0.97);
+  transition:
+    opacity 0.14s,
+    transform 0.2s var(--out);
+}
+.push--ours {
+  top: 314px;
+}
+.push[data-on] {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.2s var(--out),
+    transform 0.46s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.push[data-pressed] {
+  transform: scale(0.98);
+}
+.push__who {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #c9b6ea;
+  color: #33215a;
+  font-weight: 500;
+  font-size: 18px;
+}
+.push--ours .push__who {
+  background: #1fa45a;
+  color: #fff;
+}
+.push b,
+.push small {
+  display: block;
+}
+.push b,
+.consent b {
+  font-size: 16px;
+  line-height: 21px;
+  font-weight: 500;
+}
+.push small,
+.consent p {
+  font-size: 15px;
+  line-height: 20px;
+  color: light-dark(#5f5a6b, #b3aebf);
+}
+.consent {
+  top: 236px;
+  padding: 24px 24px 18px;
+  border-radius: 28px;
+  transform: scale(0.96);
+  transition:
+    opacity 0.14s,
+    transform 0.14s;
+}
+.consent[data-on] {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.2s var(--out),
+    transform 0.24s var(--out);
+}
+.consent b {
+  font-size: 19px;
+  line-height: 25px;
+}
+.consent p {
+  margin: 12px 0 16px;
+  max-width: none;
+}
+.consent > span {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.consent i {
+  font-style: normal;
+  font-size: 16px;
+  font-weight: 500;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 22px;
+  display: grid;
+  place-items: center;
+  transition: transform 0.14s var(--out);
+}
+.consent i:last-child {
+  background: #5a4c80;
+  color: #fff;
+}
+.consent i[data-pressed] {
+  transform: scale(0.97);
 }
 
 /* ---- the list you can use ---- */
@@ -1835,6 +2026,9 @@ details[open]::details-content {
   .button:first-child {
     grid-column: 1/-1;
   }
+  .more dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .facts dl {
     grid-template-columns: auto auto;
     justify-content: start;
@@ -1864,7 +2058,7 @@ details[open]::details-content {
   }
   .end {
     --px: 5px;
-    height: calc(740px + var(--more, 0px));
+    height: calc(776px + var(--more, 0px));
     background-position: 42% 100%;
   }
   /* the mountains of the night are higher: down, until the words have only sky behind them */
