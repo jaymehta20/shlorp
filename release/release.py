@@ -3,7 +3,7 @@
 Puts Shlorp.dmg, .zip (the Mac's update), .apk, .exe and the signed latest.txt in ../site/public. Nothing goes online: that is a separate step.
 Needs the keys in ~/.shlorp-release. Losing them means nobody can be updated any more, so keep a copy somewhere safe."""
 
-import hashlib, plistlib, shutil, subprocess, tempfile
+import hashlib, os, plistlib, shutil, subprocess, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from sign import public, sign
@@ -11,7 +11,8 @@ from sign import public, sign
 here = Path(__file__).resolve().parent
 root = here.parent
 out = root / 'site/public'
-key = str(Path.home() / '.shlorp-release/update.pem')
+keys = Path.home() / '.shlorp-release'
+key = str(keys / 'update.pem')
 SITE = 'https://getshlorp.vercel.app'
 
 
@@ -59,9 +60,31 @@ def android(tmp):
     assert f"versionCode='{build}' versionName='{name}'" in run(
         tools / 'aapt2', 'dump', 'badging', apk
     )
-    if 'CN=Shlorp' not in run(tools / 'apksigner', 'verify', '--print-certs', apk):
-        raise SystemExit('the APK is not signed with our key')
-    shutil.copy(apk, tmp / 'Shlorp.apk')
+    # Up to 0.4.0-alpha.4 the app had another key, of a kind that Google Play refuses. The old key vouches
+    # for the new one here, or Android would not update those apps. 28: also on Android 10 to 12.
+    os.environ['SHLORP_PASSWORD'] = (keys / 'password').read_text().strip()
+    password = '--ks-pass', 'env:SHLORP_PASSWORD'
+    old = '--ks', keys / 'android.jks', *password
+    new = '--ks', keys / 'android-play.jks', *password
+    vouch = '--lineage', keys / 'android.lineage', '--rotation-min-sdk-version', '28'
+    signer = tools / 'apksigner'
+    signed = tmp / 'Shlorp.apk'
+    run(
+        signer,
+        'sign',
+        *vouch,
+        '--v4-signing-enabled',
+        'false',
+        '--out',
+        signed,
+        *old,
+        '--next-signer',
+        *new,
+        apk,
+    )
+    run(signer, 'verify', signed)
+    if run(signer, 'lineage', '--in', signed, '--print-certs').count('CN=Shlorp') != 2:
+        raise SystemExit('the APK is not signed with our two keys')
 
 
 def windows(tmp):

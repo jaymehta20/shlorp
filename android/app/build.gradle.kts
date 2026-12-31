@@ -31,9 +31,9 @@ android {
     }
     buildFeatures { buildConfig = true }
     signingConfigs {
-        if (keys.resolve("android.jks").exists())
+        if (keys.resolve("android-play.jks").exists())
             create("own") {
-                storeFile = keys.resolve("android.jks")
+                storeFile = keys.resolve("android-play.jks")
                 keyAlias = "shlorp"
                 storePassword = keys.resolve("password").readText()
                 keyPassword = storePassword

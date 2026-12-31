@@ -134,8 +134,11 @@ carries things through it.
 - GitHub needs four secrets: `SHLORP_KEYS` (`tar cz -C ~/.shlorp-release . | base64`),
   `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
 - The keys are in `~/.shlorp-release`: `update.pem` signs the list of versions, `mac.*` is the
-  certificate for the Mac, `android.jks` the Android key. **Without them nobody can be updated any
-  more.**
+  certificate for the Mac, `android-play.jks` the Android key. **Without them nobody can be updated
+  any more.**
+- `android.jks` is the Android key up to 0.4.0-alpha.4, of a kind that Google Play refuses. With
+  `android.lineage` it vouches for the new one in the website's APK, or Android would not update
+  those apps.
 - `latest.txt` has a signature and a line for each platform. An app takes only what this key has
   signed, only something newer, and only a file that is the same byte for byte.
 - Mac and Windows look 15 s after starting and every hour, fetch quietly, and say once that it is

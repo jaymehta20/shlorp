@@ -48,5 +48,5 @@ Shlorp is an alpha: it works, but expect a rough edge now and then.
   notification shows it. When it is stopped, copies only arrive after opening the app." They want a
   short video: connect a computer, close the app, copy on the computer, paste on the phone.
 - No permission for text messages is asked: login codes come through Google's SMS User Consent API.
-- App signing: choose to use our own key (`android.jks`), not a new one of Google. Only then can Play
+- App signing: choose to use our own key (`android-play.jks`), not a new one of Google. Only then can Play
   update the app of somebody who got it from the website. **This cannot be changed afterwards.**
