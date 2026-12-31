@@ -28,3 +28,9 @@ for file in "${files[@]}"; do
   echo "$site/$file is not what we made"
   exit 1
 done
+
+# Bing, DuckDuckGo and others look at the pages again at once. The key is not a secret: it only has to
+# be on the website too. Google has the sitemap.
+pages=$(grep -oE 'https://getshlorp[^<]*' public/sitemap.xml | sed 's/.*/"&"/' | paste -sd, -)
+curl -fsS -o /dev/null https://api.indexnow.org/indexnow -H 'Content-Type: application/json' \
+  -d "{\"host\":\"${site#https://}\",\"key\":\"7a20517cb89ff34f3bf2a48e28fe9989\",\"urlList\":[$pages]}" || echo "IndexNow did not answer"
