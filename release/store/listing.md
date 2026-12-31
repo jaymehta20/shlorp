@@ -52,3 +52,33 @@ Shlorp is an alpha: it works, but expect a rough edge now and then.
 - No permission for text messages is asked: login codes come through Google's SMS User Consent API.
 - App signing: choose to use our own key (`android-play.jks`), not a new one of Google. Only then can Play
   update the app of somebody who got it from the website. **This cannot be changed afterwards.**
+
+## Uploads by GitHub
+
+Google trusts `main` of this repository, by its number, to act as an account that can only release to
+testers. No key, so nothing to keep secret or to lose. Once, in https://shell.cloud.google.com:
+
+```sh
+(
+set -e
+P=shlorp-play-$RANDOM$RANDOM
+# a new project only lets its owner do all of this after a few minutes
+again() { for i in $(seq 20); do "$@" && return; sleep 15; done; exit 1; }
+gcloud projects create $P --name="Shlorp Play"
+gcloud services enable iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com androidpublisher.googleapis.com --project=$P
+gcloud iam service-accounts create play-upload --display-name="Uploads to Google Play" --project=$P
+again gcloud iam workload-identity-pools create github --location=global --project=$P
+again gcloud iam workload-identity-pools providers create-oidc shlorp --location=global --workload-identity-pool=github --project=$P \
+  --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository_id=assertion.repository_id" \
+  --attribute-condition="assertion.repository_id == '1517941566' && assertion.ref == 'refs/heads/main'"
+N=$(gcloud projects describe $P --format="value(projectNumber)")
+POOL=projects/$N/locations/global/workloadIdentityPools/github
+again gcloud iam service-accounts add-iam-policy-binding play-upload@$P.iam.gserviceaccount.com --project=$P \
+  --role=roles/iam.workloadIdentityUser --member="principalSet://iam.googleapis.com/$POOL/attribute.repository_id/1517941566"
+echo; echo "PLAY_PROVIDER $POOL/providers/shlorp"; echo "PLAY_ACCOUNT play-upload@$P.iam.gserviceaccount.com"
+)
+```
+
+The last two lines are the variables GitHub needs. Then in Play Console, Users and permissions, invite
+that account, for Shlorp only, with "Release apps to testing tracks".

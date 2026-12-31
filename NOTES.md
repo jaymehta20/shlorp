@@ -211,7 +211,8 @@ On the Mac and on Android. Windows and Linux do not have this yet.
   already there. Vercel does not build anything: the apps are not in the repository, so a page it built
   would have no downloads. `vercel.json` at the top switches that off.
 - GitHub needs four secrets: `SHLORP_KEYS` (`tar cz -C ~/.shlorp-release . | base64`),
-  `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
+  `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. For Google Play it has no secret, only two
+  variables: `PLAY_PROVIDER` and `PLAY_ACCOUNT`.
 - The keys are in `~/.shlorp-release`: `update.pem` signs the list of versions, `mac.*` is the
   certificate for the Mac, `android-play.jks` the Android key. **Without them nobody can be updated
   any more.**
@@ -230,6 +231,9 @@ On the Mac and on Android. Windows and Linux do not have this yet.
   do it, so that build cannot install anything, and "Check for updates" opens Play. It has the same
   key and name as the one from the website and installs over it.
 - What Google Play shows and asks is in `release/store/`.
+- A release also goes to the closed test on Google Play (`play.yml`, `play.py`), with the newest part of
+  What's new as its notes. While Google reviews an older version the new one waits, because sending it
+  would start that review again. `play.yml` looks once a day, so it goes when the review is done.
 - `install.sh` on the website installs the Mac app from Terminal, without that warning: macOS only
   stops what a browser downloaded. It takes only an app with our certificate.
 - Opened from Applications, the Mac app ejects the disk image it came in and puts it in the Bin.

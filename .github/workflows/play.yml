@@ -1,0 +1,41 @@
+# The newest release goes to the testers on Google Play. release.yml starts this, and once a day it
+# looks again, because a version that comes while Google reviews the one before has to wait.
+# Google knows this repository by its number, so there is no password anywhere. Setting that up is
+# in release/store/listing.md.
+name: Play
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * *'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: play
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 release/play_test.py
+      - uses: google-github-actions/auth@v3
+        id: google
+        with:
+          workload_identity_provider: ${{ vars.PLAY_PROVIDER }}
+          service_account: ${{ vars.PLAY_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+      - name: Give it to the testers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOKEN: ${{ steps.google.outputs.access_token }}
+        run: |
+          tag=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+          gh release download "$tag" --pattern '*.aab' --output Shlorp.aab
+          read -r _ build < <(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/VERSION?ref=$tag")
+          python3 release/play.py Shlorp.aab "$build"

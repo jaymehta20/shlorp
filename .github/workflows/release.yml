@@ -116,3 +116,10 @@ jobs:
         run: |
           npm install --global vercel
           site/publish.sh
+
+  play:
+    needs: publish
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/play.yml
