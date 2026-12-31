@@ -1,7 +1,7 @@
 # The newest release goes to the testers on Google Play. release.yml starts this, and once a day it
 # looks again, because a version that comes while Google reviews the one before has to wait.
-# Google knows this repository by its number, so there is no password anywhere. Setting that up is
-# in release/store/listing.md.
+# Google knows this repository by its number, so there is no password anywhere. The two names below are
+# only secrets to keep them out of the logs. Setting that up is in release/store/listing.md.
 name: Play
 on:
   workflow_call:
@@ -20,13 +20,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 release/play_test.py
-      - uses: google-github-actions/auth@v3
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         id: google
         with:
-          workload_identity_provider: ${{ vars.PLAY_PROVIDER }}
-          service_account: ${{ vars.PLAY_ACCOUNT }}
+          workload_identity_provider: ${{ secrets.PLAY_PROVIDER }}
+          service_account: ${{ secrets.PLAY_ACCOUNT }}
           token_format: access_token
           access_token_scopes: https://www.googleapis.com/auth/androidpublisher
           create_credentials_file: false

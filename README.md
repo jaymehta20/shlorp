@@ -1,88 +1,69 @@
-<img src="design/icon/icon-1024.png" width="96" alt="">
+<p align="center">
+  <a href="https://getshlorp.vercel.app"><img src="design/icon/icon-1024.png" width="96" alt=""></a>
+</p>
 
-# Shlorp
+<h1 align="center">Shlorp</h1>
 
-> **Alpha.** It works, but expect a rough edge now and then.
+<p align="center">Copy here, paste there.</p>
 
-Copy here, paste there. Shlorp puts what you copy on all your devices, straight over your Wi-Fi.
-For Mac, Windows, Linux and Android. No account, no server, about 1 MB.
-
-**[getshlorp.vercel.app](https://getshlorp.vercel.app)**, or on a Mac, in Terminal:
-
-```sh
-curl -fsSL https://getshlorp.vercel.app/install.sh | sh
-```
+<p align="center">
+  <a href="https://getshlorp.vercel.app"><strong>Website</strong></a> ·
+  <a href="https://getshlorp.vercel.app/Shlorp.dmg">Mac</a> ·
+  <a href="https://getshlorp.vercel.app/Shlorp.exe">Windows</a> ·
+  <a href="https://getshlorp.vercel.app/Shlorp.deb">Linux</a> ·
+  <a href="https://getshlorp.vercel.app/Shlorp.apk">Android</a> ·
+  <a href="https://getshlorp.vercel.app/new">What’s new</a>
+</p>
 
 ![A copy on the Mac lands on the phone](design/readme.png)
 
-## What is where
+Shlorp puts what you copy on all your devices, straight over your own Wi-Fi. Text, links, pictures and
+files. No account, no server, no ads, and each app is 1 to 2 MB.
+
+> **Alpha.** It works, but expect a rough edge now and then.
+
+## Install
+
+You need it on at least two devices.
 
 | | |
 |---|---|
-| [`mac/`](mac) | Swift and SwiftUI. macOS 14, Apple silicon |
-| [`android/`](android) | Kotlin and Compose. Android 10 |
-| [`win/`](win) | C++ and Direct2D, built on a Mac. Windows 10 |
-| [`linux/`](linux) | C++ and GTK 3. Ubuntu 22.04, or as new |
-| [`pc/`](pc) | What the Windows and the Linux app share |
-| [`site/`](site) | The website |
-| [`release/`](release) | Makes and signs a new version of all the apps |
-| [`shared/`](shared) | The font and the husky, used by every app |
-| [`design/`](design) | The icon, and the scripts that make its pictures |
-| [`test/`](test) | What the tests of all the apps share |
-| [`PROTOCOL.md`](PROTOCOL.md) | How the devices find each other and talk |
-| [`NOTES.md`](NOTES.md) | How it works inside, and why |
+| **Mac**, macOS 14, Apple silicon | [Shlorp.dmg](https://getshlorp.vercel.app/Shlorp.dmg), or in Terminal: `curl -fsSL https://getshlorp.vercel.app/install.sh \| sh` |
+| **Windows** 10 or 11 | [Shlorp.exe](https://getshlorp.vercel.app/Shlorp.exe) |
+| **Linux**, Intel or AMD | [Shlorp.deb](https://getshlorp.vercel.app/Shlorp.deb) for Ubuntu and Debian, [Shlorp.rpm](https://getshlorp.vercel.app/Shlorp.rpm) for Fedora |
+| **Android** 10 | [Shlorp.apk](https://getshlorp.vercel.app/Shlorp.apk) |
 
-## Build
+Apple and Microsoft don’t know Shlorp yet, so a Mac and a Windows PC warn you once.
+[What to click](https://getshlorp.vercel.app/#questions). After that it updates itself. The only real
+downloads are on **getshlorp.vercel.app** and in the
+[releases](https://github.com/jaymehta20/shlorp/releases) here.
 
-On a Mac, with Xcode, the Android SDK and [Bun](https://bun.sh).
+## Use
 
-```sh
-mac/build.sh                                  # mac/build/Shlorp.app
-win/build.sh                                  # win/build/Shlorp.exe, needs: brew install mingw-w64
-android/gradlew -p android assembleRelease    # android/app/build/outputs/apk/release
-cd site && bun install && bun run dev
-```
+1. Open Shlorp on both. If the two show the same six digits, press Connect.
+2. Copy something on a computer, and paste it on the others. From a phone it takes one tap: the button in
+   quick settings, the text menu, the share sheet or the app.
+3. Everything you copied is one shortcut away: ⌃⌘V on a Mac, Win Alt V on Windows, Super Alt V on
+   Linux. Type to search, Enter to copy, Space to see it big.
 
-`mac/install.sh` builds the Mac app and puts it in Applications.
+## What happens to your copies
 
-## Test
+They go from one device to the other, encrypted, and nowhere else. The last 100 stay on your device. What
+a password manager marks is never sent, and card numbers and keys only when you say so. How that works is
+in [`PROTOCOL.md`](PROTOCOL.md), and what it does and does not protect you from in
+[`SECURITY.md`](SECURITY.md).
 
-```sh
-cd mac && swift test
-android/gradlew -p android testDebugUnitTest
-mac/build.sh debug && bun mac/test/drive.ts photo.jpg    # the real app, with its own clipboard
-```
+## Help make it better
 
-There are more, for several devices, Windows and updates: see [`NOTES.md`](NOTES.md#tests).
-
-## Format
-
-```sh
-swift format -i -r mac/Sources mac/Tests
-ktfmt --kotlinlang-style android/app/src
-clang-format -i win/*.{cpp,h} win/test/*.cpp
-bunx prettier --write .
-uvx ruff format .
-```
-
-## A new version
-
-```sh
-release/tag.sh 0.4.0-alpha.2
-```
-
-That raises `VERSION` and pushes a tag. GitHub then tests, builds and signs all the apps, keeps them as a
-[release](../../releases), and puts them online. From then on everybody's app updates.
-
-The signing keys are not in this repository and must never be. See [`NOTES.md`](NOTES.md#updates-release).
+Tell me [what is broken](https://github.com/jaymehta20/shlorp/issues/new/choose), or
+[what you miss](https://github.com/jaymehta20/shlorp/discussions). How to build it, and what to know before
+a pull request, is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Licence
 
-[MIT](LICENSE). The font and the kit in `site/kit` have their own.
+The code is [MIT](LICENSE). The name Shlorp, the husky and the icon are not part of that: if you publish
+your own version, give it your own name and face, so nobody mistakes it for this one.
 
-## Thanks to
-
-- [Google Sans Flex](https://github.com/google/fonts/tree/main/ofl/googlesansflex), SIL Open Font
-  License
-- [Phosphor](https://phosphoricons.com), the icons, MIT
-- Stageshow by Benji Taylor, the kit behind the demos on the website, MIT
+Thanks to [Google Sans Flex](https://github.com/google/fonts/tree/main/ofl/googlesansflex),
+[Phosphor](https://phosphoricons.com) and Stageshow by Benji Taylor. Their licences are in
+[`THIRD-PARTY.md`](THIRD-PARTY.md).

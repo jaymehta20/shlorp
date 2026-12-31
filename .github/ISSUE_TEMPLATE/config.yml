@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: An idea
+    url: https://github.com/jaymehta20/shlorp/discussions/categories/ideas
+    about: What would make Shlorp better for you?
+  - name: A question
+    url: https://github.com/jaymehta20/shlorp/discussions/categories/q-a
+    about: How something works, or how to set it up.
+  - name: A security problem
+    url: https://github.com/jaymehta20/shlorp/security/advisories/new
+    about: Please tell it here and not in an issue. Only the maintainer sees it.

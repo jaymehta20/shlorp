@@ -17,11 +17,11 @@ Copy here, paste there. One clipboard for your phone, Mac and Windows PC.
 Copy on one device, paste on all the others.
 
 Shlorp puts what you copy on all your devices, straight over your own Wi-Fi. Text, links, code,
-colours, pictures and any other file. For Android, Mac and Windows.
+colours, pictures and any other files. For Android, Mac and Windows.
 
 - What you copy on a computer is on your phone at once, ready to paste.
 - From your phone it takes one tap: in quick settings, the text menu, the share sheet or the app.
-- Your last copies are the same everywhere, and one tap brings one back.
+- Your last copies are the same everywhere, also after a restart, and one tap brings one back.
 - Send to all your devices, some of them, or just one.
 - A link offers to open, a number to call. One button, and only when it's clear.
 - Card numbers and keys show as dots, are not sent by themselves, and leave the list after ten minutes.
@@ -80,5 +80,5 @@ echo; echo "PLAY_PROVIDER $POOL/providers/shlorp"; echo "PLAY_ACCOUNT play-uploa
 )
 ```
 
-The last two lines are the variables GitHub needs. Then in Play Console, Users and permissions, invite
+The last two lines are secrets GitHub needs. Then in Play Console, Users and permissions, invite
 that account, for Shlorp only, with "Release apps to testing tracks".
