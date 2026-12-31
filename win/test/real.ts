@@ -41,6 +41,7 @@ await test(
     await pc.shot(shots + '/real-first.png')
     await pc.say('copy Good dog')
     await studio.until(/rows \["Good dog"/, 'which goes to the other one')
+    await sleep(1500) // the two share one clipboard here, and answer each other for a moment
     await studio.say('copy नमस्ते, 14 Hill Road')
     await pc.until(/rows \["नमस्ते, 14 Hill Road"/, 'a copy arrives')
     await pc.shot(shots + '/real-news.png')
