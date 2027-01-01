@@ -206,7 +206,9 @@ import UniformTypeIdentifiers
             guard let there = try? place(clip, clip.files) else { return }
             placed = there
         }
-        board.clearContents()
+        // What came from another device stays off Apple's Universal Clipboard. It would offer a copy
+        // back to the Mac it was made on, and pasting there would wait for this one to send it.
+        board.prepareForNewContents(with: clip.from == nil ? [] : .currentHostOnly)
         last = clip.id
         tooBig(nil)
         switch clip.body {

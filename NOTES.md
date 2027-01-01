@@ -71,7 +71,9 @@ carries things through it.
   two taps for every code, and also off until you switch it on.
 - **Passwords are never sent.** Password managers mark them, and all the apps respect the mark.
 - **What comes in through Apple's Universal Clipboard stays on that Mac,** or two Macs would answer
-  each other forever. So a copy from an iPhone does not travel on to Android.
+  each other forever. So a copy from an iPhone does not travel on to Android. And what Shlorp puts on the
+  clipboard of a Mac is only for that Mac, or Apple offers it back to where it was copied, and pasting
+  there waits up to 22 seconds for a picture that was there all along.
 - **A copy that waited while something newer was copied** goes in the history, not on the clipboard.
 - **What comes late does not surprise you.** A copy from a computer that is over five minutes old when
   it arrives goes in the history too, without a card, a notch or your clipboard.
