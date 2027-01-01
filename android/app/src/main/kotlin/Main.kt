@@ -486,8 +486,8 @@ private fun Home(m: Model, new: Boolean) {
     }
     Box(Modifier.fillMaxSize()) { Devices(sheet, { sheet = false }, m) }
     Box(Modifier.fillMaxSize()) {
-        Chooser(choose, { choose = null }, m) { clip, to ->
-            if (clip === m.shown?.clip) send(to = to) else m.sendRow(clip, to)
+        Chooser(choose, { choose = null }, m, { m.delete(it) }) { clip, to, before ->
+            if (clip === m.shown?.clip) send(to = to) else m.sendRow(clip, to, before)
         }
     }
 }

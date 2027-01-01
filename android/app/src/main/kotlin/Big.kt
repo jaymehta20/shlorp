@@ -1,4 +1,4 @@
-// What is too big to be sent by itself, and the disk work for it. The same as Big.swift on the Mac.
+// Files and folders that only go when somebody asks for them, and the disk work for it. The same as Big.swift on the Mac.
 package app.shlorp
 
 import java.io.Closeable
@@ -14,7 +14,8 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * Only its name and size go to the other device, until somebody gets it there. `held` is what this
- * phone gives, kept open: the app that shared it only lets us open it once.
+ * phone gives, kept open: the app that shared it only lets us open it once. `isSent`: somebody
+ * pressed Send on that computer, so it comes by itself.
  */
 class Big(
     name: String,
@@ -22,6 +23,7 @@ class Big(
     val count: Int = 1,
     val isFolder: Boolean = false,
     val held: List<Held> = emptyList(),
+    val isSent: Boolean = false,
 ) {
     val name = name.asFileName()
 
@@ -31,7 +33,7 @@ class Big(
                 ByteBuffer.allocate(12 + name.size)
                     .putLong(size)
                     .putShort(count.toShort())
-                    .put(if (isFolder) 1 else 0)
+                    .put(((if (isFolder) 1 else 0) + if (isSent) 2 else 0).toByte())
                     .put(name.size.toByte())
                     .put(name)
                     .array()
@@ -42,10 +44,10 @@ class Big(
             val r = Reader(bytes)
             val size = r.long()
             val count = r.short()
-            val isFolder = r.take(1)[0] == 1.toByte()
+            val flags = r.take(1)[0].toInt()
             val name = r.take(r.take(1)[0].toInt() and 255).decodeToString()
             if (size < 0 || count == 0) throw BadMessage()
-            return Big(name, size, count, isFolder)
+            return Big(name, size, count, flags and 1 != 0, isSent = flags and 2 != 0)
         }
     }
 }

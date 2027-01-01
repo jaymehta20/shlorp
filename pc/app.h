@@ -133,6 +133,7 @@ struct App {
   // app.cpp
   std::map<Bytes, Pic> thumbs;
   Bytes justCopied, justSent;
+  Bytes asked;  // something big that is coming because somebody pressed Get in this list
   void tidyUp();
   void makeThumbs(std::vector<Clip>);
   bool browsing = false;  // the arrow keys were used last, so Space does not belong to the search
@@ -151,6 +152,7 @@ struct App {
   void get(const Clip &);
   void ended(const Bytes &id, Ended, std::vector<Bytes> paths);
   void sayOn(const Bytes &id);  // Sent, for a moment
+  void closeSoon();
   void refresh(bool animated = true);
   void endNews(int id);
   void move(int by);

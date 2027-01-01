@@ -66,10 +66,10 @@ Plaintext is one kind byte and a body:
 | Kind | Body |
 |---|---|
 | 1 HELLO | kind (1), listening port (2), identity key (65), device name in UTF-8. Sent first by both sides, proves the key. |
-| 2 CLIP | clip id (16), age in milliseconds (4), type (1 = UTF-8 text, 2 = image file: PNG, JPEG, WebP, HEIC, 3 = any other file, 4 = several files, 5 = something big, only offered), bytes. Type 3 starts with its name: length (1), UTF-8. Type 4 is for each file: name length (1), name, size (4), bytes. Type 5: see below |
+| 2 CLIP | clip id (16), age in milliseconds (4), type (1 = UTF-8 text, 2 = image file: PNG, JPEG, WebP, HEIC, 3 = any other file, 4 = several files, 5 = files that are only offered), bytes. Type 3 starts with its name: length (1), UTF-8. Type 4 is for each file: name length (1), name, size (4), bytes. Type 5: see below |
 | 3 ACK | clip id |
 | 4 CONFIRM | empty, pairing only |
-| 5 PING / 6 PONG | empty. PING with one byte `1`, from a phone to a computer: "send me a PING every 4 minutes while somebody uses you". PING with one byte `2`, from everyone, right after ROSTER: "I take files", with one byte `6`: "also several at once", and with one byte `7`: "also something big". PING with byte `3` or `4`, from a phone: "somebody looks at me", or "not any more". PING with byte `5`, from a computer to a phone that said `3`: only to keep its Wi-Fi awake, every 100 ms around a copy |
+| 5 PING / 6 PONG | empty. PING with one byte `1`, from a phone to a computer: "send me a PING every 4 minutes while somebody uses you". PING with one byte `2`, from everyone, right after ROSTER: "I take files", with one byte `6`: "also several at once", and with one byte `7`: "also an offer". PING with byte `3` or `4`, from a phone: "somebody looks at me", or "not any more". PING with byte `5`, from a computer to a phone that said `3`: only to keep its Wi-Fi awake, every 100 ms around a copy |
 | 7 ROSTER | entries: `1`, id (16), kind (1), identity key (65), port (2), host length (1), host, name length (1), name; or `0`, id (16) for a removed device |
 | 8 GET | clip id (16), ticket (16), key (32), first piece that is missing (4), port (2) |
 | 9 FILES | ticket (16), port (2), and for each file or folder: path length (2), path in UTF-8, size (8), changed in milliseconds since 1970 (8). Without any: it is not there any more |
@@ -98,12 +98,20 @@ connection for a moment, to hear so, and nothing it says counts any more. A ROST
 removed ids only those of devices one knows are added. A damaged ROSTER changes nothing. A device that reads that it was removed itself
 forgets everyone and takes a new id and key.
 
-## Something big
+## Offers
 
-Over 64 MB, over 500 files, or a folder. It is not sent but offered, to a device that has said `7`, and never over
-Bluetooth. Type 5 of CLIP is: size of everything (8), how many things were copied (2), 1 if the first is a folder
-(1), name length (1), name of the first. It is acknowledged and queued like any other clip. The bytes only go when
-somebody asks for them, and what a phone offers is asked for at once, because there somebody chose to send it.
+Files that somebody copies on a computer are not sent but offered, whatever their size, to a device that has said `7`.
+So are, from any device, over 64 MB, over 500 files, or a folder. An offer never goes over Bluetooth. Type 5 of CLIP is:
+size of everything (8), how many things were copied (2), flags (1), name length (1), name of the first. Flag 1: the
+first is a folder. Flag 2: somebody pressed Send. An offer is acknowledged and queued like any other clip. The bytes
+only go when somebody asks for them. The receiver does that by itself with flag 2, and for what a phone offers, because
+there too somebody chose to send it. Older versions do not know flag 2, and show it with a Get button.
+
+The first PONG of a session comes after everything the other side said at the start. Until then files wait. A device
+that has not said `7` by then is an older one, and gets files up to 64 MB and 500 as types 3 and 4, like before.
+
+When somebody presses Send for files of up to 64 MB and 500, they go as a new clip of type 3 or 4. The receiver then
+takes away an offer from the same device with the same first name, count and size, if it has not asked for it.
 
 1. The one who wants it sends GET with a new random ticket and a new random AES-256 key.
 2. The other looks at the disk and sends FILES. Folders end with `/`, and a path has `/` between its names. Links

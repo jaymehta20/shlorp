@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// looks at a counter: all the time while ⌘ is down, otherwise four times a second, less often when
 /// nobody touches the Mac, and not at all while the screen is off.
 @MainActor final class Clipboard {
-    var copied: (Clip.Body) -> Void = { _ in }
+    /// With files, also where they are.
+    var copied: (Clip.Body, Big?) -> Void = { _, _ in }
     /// Something too big to send is on the clipboard: its name. nil: not any more.
     var tooBig: (String?) -> Void = { _ in }
     /// Somebody is at the Mac. Called many times a second.
@@ -126,7 +127,7 @@ import UniformTypeIdentifiers
             lookAtFiles()
         } else if let text = board.string(forType: .string), !text.isEmpty {
             guard text.utf8.count <= maxClip else { return tooBig("Text") }
-            if isNew(Data(text.utf8)) { copied(.text(text)) }
+            if isNew(Data(text.utf8)) { copied(.text(text), nil) }
         } else if let data = board.data(forType: .png) ?? board.data(forType: .init("public.jpeg"))
         {
             if isNew(data) { got(data) }
@@ -149,7 +150,7 @@ import UniformTypeIdentifiers
         return !isBack || lastCopied != before
     }
 
-    /// Up to 64 MB goes by itself. What is bigger, and a folder, is only offered.
+    /// Up to 64 MB is kept in the history. What is bigger, and a folder, only as long as it is there.
     private func lookAtFiles() {
         let all =
             board.readObjects(
@@ -179,7 +180,7 @@ import UniformTypeIdentifiers
                 }.value
                 guard files.count == urls.count, files.contains(where: { !$0.data.isEmpty })
                 else { return }
-                copied(.files(files))
+                copied(.files(files), place(urls, files.reduce(0) { $0 + $1.data.count }))
             }
             return
         }
@@ -187,9 +188,14 @@ import UniformTypeIdentifiers
         let isPicture = [.png, .jpeg, .heic, .webP].contains { type?.conforms(to: $0) == true }
         Task {
             if let data = await Task.detached(operation: { try? Data(contentsOf: first) }).value {
-                got(data, as: isPicture ? Clip.Body.image : { .file(first.lastPathComponent, $0) })
+                got(
+                    data, as: isPicture ? Clip.Body.image : { .file(first.lastPathComponent, $0) },
+                    at: place(urls, data.count))
             }
         }
+    }
+    private func place(_ urls: [URL], _ size: Int) -> Big {
+        Big(name: urls[0].lastPathComponent, size: size, count: urls.count, urls: urls)
     }
 
     private func offer(_ urls: [URL]) {
@@ -211,16 +217,18 @@ import UniformTypeIdentifiers
             }
             guard self.count == count else { return }  // something else was copied meanwhile
             if let big {
-                copied(.big(big))
+                copied(.big(big), nil)
             } else {
                 tooBig(urls.count > 1 ? "\(urls.count) files" : urls[0].lastPathComponent)
             }
         }
     }
 
-    private func got(_ data: Data, as body: (Data) -> Clip.Body = Clip.Body.image) {
+    private func got(
+        _ data: Data, as body: (Data) -> Clip.Body = Clip.Body.image, at place: Big? = nil
+    ) {
         guard !data.isEmpty else { return }
-        data.count <= maxClip ? copied(body(data)) : tooBig("Photo")
+        data.count <= maxClip ? copied(body(data), place) : tooBig("Photo")
     }
 
     /// Only files that can still be pasted keep their place.

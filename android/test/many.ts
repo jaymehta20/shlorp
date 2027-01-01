@@ -3,7 +3,7 @@
 // android/gradlew -p android assembleTrial && mac/build.sh debug &&
 // bun android/test/many.ts emulator-5554 emulator-5556
 import { mac, ok, sleep, test } from '../../test/kit'
-import { adb, phone } from './phone'
+import { adb, packageName, phone } from './phone'
 
 const [a, b] = process.argv.slice(2, 4).map(phone)
 const macbook = mac('MacBook')
@@ -85,7 +85,7 @@ async function toOne() {
   await a.shot('35-chooser')
   a.press('Studio')
   await studio.until(board('Only'), 'only to the one you choose')
-  await sleep(700)
+  await sleep(1800) // the sheet stays a moment, for one more
   ok('nobody else has it', !/Only/.test((await macbook.say()) + (await b.say())))
   await a.say()
   a.hold('One for all')
@@ -93,6 +93,35 @@ async function toOne() {
   await a.shot('36-long-press')
   a.press('MacBook')
   await macbook.until(board('One'), 'a long press on an old copy sends it')
+  await sleep(1800)
+}
+
+/** The share sheet of another app: tap who gets it, one or more. */
+async function shared() {
+  a.shell('input keyevent KEYCODE_HOME')
+  const share = (words: string) =>
+    a.shell(
+      `am start -a android.intent.action.SEND -n ${packageName}/app.shlorp.Send -t text/plain ` +
+        `--es android.intent.extra.TEXT '${words}'`,
+    )
+  share('Shared with two')
+  await sleep(1200)
+  await a.shot('41-share', true)
+  const both = ['Studio', 'MacBook'].map((name) => a.find(name)!) // looking takes a second or two
+  for (const { x, y } of both) a.shell(`input tap ${x} ${y}`)
+  await sleep(300)
+  await a.shot('42-share-two', true)
+  await studio.until(board('Shared'), 'who you tap has it')
+  await macbook.until(board('Shared'), 'and so has the next one')
+  await sleep(2500)
+  ok('then you are back where you were', !a.frontApp().includes(packageName), a.frontApp())
+  ok('the other phone has nothing', !/Shared/.test(await b.say()))
+  share('Changed my mind')
+  await sleep(1200)
+  a.shell('input keyevent KEYCODE_BACK')
+  await sleep(1000)
+  ok('Back sends nothing', !a.frontApp().includes(packageName), a.frontApp())
+  ok('to nobody', !/Changed/.test((await studio.say()) + (await a.say())))
 }
 
 async function switchedOff() {
@@ -135,6 +164,7 @@ await test(
     await pairing()
     await toEveryone()
     await toOne()
+    await shared()
     await switchedOff()
     await awayAndRemoved()
   },

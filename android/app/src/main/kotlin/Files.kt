@@ -66,25 +66,22 @@ class Files(private val app: App) {
             PendingIntent.getActivity(
                 app,
                 FILE,
-                if (clip.several || clip.huge != null && clip.there.isEmpty()) show
-                else go(OpenFile::class.java),
+                if (clip.several) show else go(OpenFile::class.java),
                 flags,
             )
-        val size = Formatter.formatShortFileSize(app, clip.huge?.size ?: clip.size.toLong())
+        val size = Formatter.formatShortFileSize(app, clip.size.toLong())
         all.notify(
             FILE,
             Notification.Builder(app, "files")
                 .setSmallIcon(R.drawable.ic_file)
                 .setContentTitle(clip.title)
                 .setContentText(
-                    if (clip.there.isEmpty()) "From ${clip.from}, $size" else "Saved in Downloads",
+                    if (clip.huge == null) "From ${clip.from}, $size" else "Saved in Downloads",
                 )
                 .setAutoCancel(true)
                 .setContentIntent(open)
                 .apply {
-                    if (clip.huge != null && clip.there.isEmpty())
-                        addAction(act("Get", tap(GetFile::class.java, clip)))
-                    else if (clip.huge != null || !clip.several) addAction(act("Open", open))
+                    if (clip.huge != null || !clip.several) addAction(act("Open", open))
                     if (clip.huge == null)
                         addAction(
                             act(
@@ -122,12 +119,6 @@ class OpenFile : Activity() {
 class SaveFile : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         c.fileOf(i)?.let(c.model::save)
-    }
-}
-
-class GetFile : BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) {
-        c.fileOf(i)?.let(c.model.link.carry::get)
     }
 }
 

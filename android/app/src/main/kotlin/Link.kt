@@ -546,8 +546,9 @@ class Link(
                                 d.kind != PHONE && clip.at < System.currentTimeMillis() - 300_000
                             if (clip.huge != null) carry.offered(clip, d)
                             arrived(clip)
-                            // somebody with a phone means it, so it comes by itself
-                            if (clip.huge != null && d.kind == PHONE) carry.get(clip)
+                            // somebody shared it on a phone, or pressed Send on a computer
+                            if (clip.huge != null && (d.kind == PHONE || clip.huge.isSent))
+                                carry.get(clip)
                         }
                         s.post(Kind.ACK, body)
                     }

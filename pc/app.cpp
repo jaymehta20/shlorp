@@ -41,7 +41,11 @@ App::App(Circle c, Bytes name_)
     if (lesson != Lesson::copy || link.circle.devices.empty()) return;
     lesson = Lesson::shortcut;
     auto &first = link.circle.devices[0];
-    if (!open) tell(c.title, (link.isNear(first.id) ? "Sent to " : "Waiting for ") + first.name);
+    if (!open)
+      tell(c.title, (!link.isNear(first.id) ? "Waiting for "
+                     : c.big || c.source    ? "Now get it on "
+                                            : "Sent to ") +
+                        first.name);
   };
   board.tooBig = [this](Bytes name) {  // the list says so: a copy is not always to send
     if (name == tooBig) return;
@@ -65,11 +69,11 @@ void App::arrived(const Clip &c) {
   board.read();  // something copied here a moment ago must not be lost under this one
   add(c);
   if (c.big) {
-    // somebody with a phone means it, so it comes by itself
-    if (c.byPhone) get(c);
+    // who copies a file often only moves it, so that is no news
+    if (!c.isMeant()) return;
+    get(c);
     if (!open && !c.late)
-      tell(c.title, amount(c.big->size) + " from " + c.from + (c.byPhone ? " is coming" : ""),
-           c.id);
+      tell(c.title, amount(c.big->size) + " from " + c.from + " is coming", c.id);
     return;
   }
   // it waited too long, or while something newer was copied
@@ -98,6 +102,8 @@ void App::ended(const Bytes &id, Ended how, std::vector<Bytes> paths) {
     bool isReady = c == history.clips.begin() && board.put(*c);
     Bytes title = c->title;
     refresh();
+    if (open && isReady && asked == id && selected == id && !peek)
+      return closeSoon();  // that was Enter, and now it can be pasted
     if (!open) tell(title, isReady ? "Ready to paste" : "Saved in Downloads", id);
     return;
   }
@@ -184,26 +190,38 @@ void App::copySelected(bool byKeyboard) {
   int i = at();
   if (!justCopied.empty() || i < 0) return;
   if (auto &c = rows[size_t(i)]; isFar(c)) {
-    if (offer(c) == "Get") get(Clip(c));
+    if (offer(c) == "Get") {
+      asked = c.id;
+      get(Clip(c));
+    }
     return;
   }
   if (!board.put(rows[size_t(i)])) return tell("The clipboard is busy", "Try again in a moment");
   speak("Copied");
   if (byKeyboard) return close(false);
+  closeSoon();
+}
+/// Long enough to see it happened.
+void App::closeSoon() {
   justCopied = selected;
   dirty = true;
-  after(320, [this] {  // long enough to see it happened
+  after(320, [this] {
     justCopied.clear();
     close();
   });
 }
-/// From the menu of a row: only there, and as a new copy, so it is on top on that device.
+/// Somebody wants it there: as a new copy, so it is on top on that device.
 void App::sendTo(const Clip &c, std::vector<Bytes> to) {
-  Clip n = c;
-  n.id = randomBytes(16);
-  n.date = wallMs();
+  Clip n = c.again();
+  if (c.big) {  // the row shows how far it is, and the end of that says Sent
+    for (auto &h : history.clips)
+      if (h.id == c.id) h.id = n.id;
+    if (selected == c.id) selected = n.id;
+    refresh();
+  } else {
+    sayOn(c.id);
+  }
   link.send(n, &to);
-  sayOn(c.id);
 }
 void App::sayOn(const Bytes &id) {
   justSent = id;
@@ -225,12 +243,12 @@ void App::clear() {
 }
 
 Bytes App::offer(const Clip &c) const {
-  if (c.big)
-    return link.progress(c.id) ? "Stop"
-           : isFar(c)          ? link.canGet(c.id) ? "Get" : ""
-           : c.from.empty()    ? ""
-                               : "Show";
-  if (c.look == Look::secret) return link.circle.devices.empty() ? "" : "Send";
+  if (c.big && link.progress(c.id)) return "Stop";
+  if (isFar(c)) return link.canGet(c.id) ? "Get" : "";
+  // files go nowhere by themselves, and neither does a secret
+  if (c.look == Look::secret || (c.from.empty() && (c.look == Look::file || c.source)))
+    return link.circle.devices.empty() ? "" : "Send";
+  if (c.big) return "Show";
   Bytes to = c.opens();
   return to.empty() ? "" : to.starts_with("mailto:") ? "Mail" : "Open";
 }
@@ -280,6 +298,7 @@ void App::openUp(bool tray, bool animated) {
   scroll = 0;
   refresh();
   selected = rows.empty() ? "" : rows[0].id;
+  asked.clear();
   if (link.pairing != Link::off)
     link.stopPairing();
   else

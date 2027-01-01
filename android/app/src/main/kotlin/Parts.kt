@@ -46,10 +46,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -353,7 +355,7 @@ private fun Choice(
 }
 
 @Composable
-private fun RowScope.Who(d: Device) {
+private fun RowScope.Who(d: Device, says: String = status(d)) {
     val c = Now.current
     Box(Modifier.size(40.dp).background(c.fill, CircleShape), Alignment.Center) {
         Glyph(
@@ -363,7 +365,7 @@ private fun RowScope.Who(d: Device) {
     }
     Column(Modifier.weight(1f)) {
         Say(d.name, 17, lines = 1)
-        Say(status(d), 14, color = if (d.forgotten) c.wait else c.soft)
+        Say(says, 14, color = if (d.forgotten) c.wait else c.soft)
     }
 }
 
@@ -531,43 +533,68 @@ fun BoxScope.Devices(open: Boolean, close: () -> Unit, m: Model) =
         }
     }
 
-/** This one copy: only to the device you tap, or away with it. */
+/**
+ * This one copy: it goes to every device you tap, at once, or away with it. The sheet closes by
+ * itself a moment after the last tap.
+ */
 @Composable
-fun BoxScope.Chooser(clip: Clip?, close: () -> Unit, m: Model, send: (Clip, List<Device>) -> Unit) {
+fun BoxScope.Chooser(
+    clip: Clip?,
+    close: () -> Unit,
+    m: Model,
+    delete: ((Clip) -> Unit)? = null,
+    send: (Clip, to: List<Device>, before: List<Device>) -> Unit,
+) {
+    val feel = LocalHapticFeedback.current
     var last by remember { mutableStateOf(clip) }
-    if (clip != null) last = clip
+    var sent by remember { mutableStateOf(emptyList<Device>()) }
+    // who is near comes first, and nobody moves while you aim
+    val all =
+        remember(clip != null, m.link.devices.size) { m.link.devices.sortedBy { !it.near } }
+    LaunchedEffect(clip) {
+        if (clip == null) return@LaunchedEffect
+        last = clip
+        sent = emptyList()
+    }
+    LaunchedEffect(sent) {
+        if (sent.isEmpty()) return@LaunchedEffect
+        delay(if (sent.size < all.size) 1600 else 600) // long enough to tap one more
+        close()
+    }
+    fun go(to: List<Device>) {
+        val it = last ?: return
+        val new = to - sent
+        if (clip == null || new.isEmpty()) return
+        send(it, new, sent)
+        sent = sent + new
+        feel.performHapticFeedback(HapticFeedbackType.Confirm)
+    }
     Sheet(clip != null, close) {
         val it = last ?: return@Sheet
-        val all = m.link.devices
         Title("Send to", it.title)
         if (all.size > 1)
-            Choice(
-                {
-                    close()
-                    send(it, all.toList())
-                },
-                68,
-            ) {
+            Choice({ go(all) }, 68) {
                 Box(Modifier.size(40.dp).background(Green, CircleShape), Alignment.Center) {
                     Glyph(R.drawable.ic_up, Color.White)
                 }
                 Say("All devices", 17)
             }
-        for (d in all) Choice(
-            {
+        for (d in all) Choice({ go(listOf(d)) }, 68) {
+            val has = d in sent
+            Who(d, if (!has) status(d) else if (d.near) "Sent" else "It goes when it’s back")
+            if (has)
+                Glyph(
+                    if (d.near) R.drawable.ic_check else R.drawable.ic_clock,
+                    if (d.near) Now.current.go else Now.current.wait,
+                )
+        }
+        if (delete != null)
+            Choice({
                 close()
-                send(it, listOf(d))
-            },
-            68,
-        ) {
-            Who(d)
-        }
-        Choice({
-            close()
-            m.delete(it)
-        }) {
-            Say("Delete", 17, Modifier.padding(start = 54.dp), color = Now.current.wait)
-        }
+                delete(it)
+            }) {
+                Say("Delete", 17, Modifier.padding(start = 54.dp), color = Now.current.wait)
+            }
     }
 }
 

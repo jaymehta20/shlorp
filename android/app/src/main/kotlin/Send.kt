@@ -11,7 +11,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,15 +24,26 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
  * Sending from any app: a small card goes into the camera hole, and you never leave the app you
- * were in.
+ * were in. Who shares something and has several devices says first who gets it.
  */
 open class Send : ComponentActivity() {
     protected open val fromClipboard = false
     private var clip by mutableStateOf<Clip?>(null)
+    /** The copy in the sheet that asks who gets it. */
+    private var choosing by mutableStateOf<Clip?>(null)
+    private val isShared
+        get() =
+            !fromClipboard &&
+                intent.action != Intent.ACTION_PROCESS_TEXT &&
+                !intent.hasExtra(Intent.EXTRA_SHORTCUT_ID)
+
+    private val asksWho
+        get() = isShared && model.link.devices.size > 1
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -39,10 +52,19 @@ open class Send : ComponentActivity() {
             return finish()
         }
         // only the clipboard needs the focus, and only until it is read
-        if (!fromClipboard) letGo()
+        if (!fromClipboard && !asksWho) letGo()
         enableEdgeToEdge()
         window.isNavigationBarContrastEnforced = false
-        setContent { clip?.let { Over(it) } }
+        setContent {
+            CompositionLocalProvider(Now provides if (isSystemInDarkTheme()) Dark else Light) {
+                Box(Modifier.fillMaxSize()) {
+                    Chooser(choosing, ::chosen, model) { c, to, before ->
+                        if (before.isEmpty()) model.send(c, to) else model.sendRow(c, to, before)
+                    }
+                }
+                clip?.let { Over(it) }
+            }
+        }
         begin(saved)
     }
 
@@ -66,7 +88,10 @@ open class Send : ComponentActivity() {
             fromClipboard -> window.decorView.postDelayed({ if (clip == null) finish() }, 8000)
             uris.isNotEmpty() -> {
                 model.load(uris, ::go)
-                window.decorView.postDelayed({ if (clip == null) finish() }, 8000)
+                window.decorView.postDelayed(
+                    { if (clip == null && choosing == null) finish() },
+                    8000,
+                )
             }
             !text.isNullOrBlank() -> go(Clip.of(text))
             else -> finish()
@@ -89,7 +114,30 @@ open class Send : ComponentActivity() {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
         )
 
+    /** The sheet is closed: by itself after the last tap, or without one. */
+    private fun chosen() {
+        val c = choosing ?: return
+        val to = c.sent
+        choosing = null
+        letGo()
+        lifecycleScope.launch {
+            delay(240) // it slides out first
+            if (to.isNotEmpty()) return@launch sent(c, to)
+            if (c !in model.clips) c.discard()
+            finish()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) chosen()
+    }
+
     private fun go(c: Clip) {
+        if (asksWho) {
+            choosing = c
+            return
+        }
         val id = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
         go(c, if (id == null) model.link.targets else model.link.devices.filter { it.id == id })
     }
@@ -105,6 +153,10 @@ open class Send : ComponentActivity() {
             return finish()
         }
         model.send(c, to)
+        sent(c, to)
+    }
+
+    private fun sent(c: Clip, to: List<Device>) {
         if (to.any { it.takes(c) })
             lifecycleScope.launch {
                 model.enlarge(c)

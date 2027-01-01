@@ -354,6 +354,23 @@ import XCTest
         }
     }
 
+    /// Who cannot ask for a file gets it as before: older versions, and Android 10.
+    func testFilesWithoutGet() async throws {
+        await start()
+        let p = try await paired()
+        var clip = Clip(.file("a.txt", Data("words".utf8)))
+        clip.source = Big(name: "a.txt", size: 5, urls: [URL(filePath: "/a.txt")])
+        link.send(clip)
+        p.answers = false
+        try await online(p)
+        try p.post(.ping, Data([2]))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(p.got.count, 0, "it may still say that it can")
+        try p.post(.pong)
+        await until("the file") { p.got.count == 1 }
+        XCTAssertEqual(p.got[0].1, 3)
+    }
+
     /// The same names as in WireTest.kt and win/test/peer.cpp.
     /// Versions from before this only take one at a time.
     func testSeveralFiles() async throws {
@@ -805,9 +822,9 @@ import XCTest
         XCTAssertEqual(h.clips.map(\.title), ["newest", "new", "old"])
         let late = Clip(.text("x"), date: .now - 90)
         XCTAssertEqual(
-            try! Clip(wire: late.wire, from: "a").date.timeIntervalSinceNow, -90, accuracy: 0.1)
+            try! Clip(wire: late.wire(), from: "a").date.timeIntervalSinceNow, -90, accuracy: 0.1)
         XCTAssertEqual(
-            try! Clip(wire: late.wire, from: "a", began: .now - 5).date.timeIntervalSinceNow, -95,
+            try! Clip(wire: late.wire(), from: "a", began: .now - 5).date.timeIntervalSinceNow, -95,
             accuracy: 0.1, "five seconds on its way")
         XCTAssertThrowsError(try Circle().merge2(Data([1, 2, 3])))
     }

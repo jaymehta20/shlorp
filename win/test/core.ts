@@ -81,12 +81,22 @@ async function pcAndMac() {
   const { path, sum } = someFile()
   if (onLinux) bring(path)
   await pc.say('copyfile ' + path)
+  if (onLinux) {
+    await macbook.until(/rows \["Tax return 2026.pdf"/, 'the name of a file')
+    await pc.say('take') // Send
+  }
   const state = await macbook.until(/board \S+\/Tax return 2026.pdf/, 'a file with its name')
   const there = state.match(/board (\/.*?) \|/)![1]
   ok('byte for byte', there !== path && sha256(readFileSync(there)) === sum)
   await macbook.say('copy Between')
   await pc.until(/board Between/, 'a text')
   await macbook.say('copyfile ' + path)
+  await pc.until(/rows \["Tax return 2026.pdf"/, 'the name of a file from the Mac')
+  if (!onLinux) {
+    await pc.say('get')
+    await pc.until(/ended here/, 'which it can get')
+  } // drive.ts does that with the real Linux app
+  await macbook.say('sendto PC')
   await pc.until(new RegExp('board Tax return 2026.pdf ' + sum.slice(0, 12)), 'a file from the Mac')
 }
 

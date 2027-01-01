@@ -107,6 +107,22 @@ static void bigThings() {
   check(big && big->name == "Trip" && big->isFolder && big->size == tree.size, "what it is");
   Clip there = Clip::parse(Clip::offer(*big).wire(), "Mac");
   check(there.big && there.big->size == big->size && there.title == "Trip", "the offer");
+  Clip sent = Clip::parse(Clip::offer(*big).again().wire(), "Mac");
+  check(!there.isMeant() && sent.isMeant() && sent.same(there), "somebody pressed Send");
+
+  // a picture that was a file: only its name goes out, and when it is sent it is still a file
+  Clip photo(true, "\xff\xd8 picture");
+  photo.source = Big{"IMG 1.jpg", photo.body->size, 1, false, {root + "/IMG 1.jpg"}};
+  History theirs;
+  theirs.add(Clip::parse(photo.wire(true), "Mac"));
+  check(theirs.clips[0].big && theirs.clips[0].title == "IMG 1.jpg", "its name");
+  Clip file = photo.again();
+  check(photo.same(file) && !file.source && file.id != photo.id, "the same, once more");
+  theirs.add(Clip::parse(photo.wire(true), "PC"));
+  theirs.add(Clip::parse(file.wire(), "Mac"));
+  check(theirs.clips.size() == 2 && theirs.clips[0].name == "IMG 1.jpg" &&
+            theirs.clips[1].from == "PC",
+        "it comes instead of its name");
 
   Bytes list = tree.wire(), to = root + "/to";
   std::filesystem::create_directories(to);

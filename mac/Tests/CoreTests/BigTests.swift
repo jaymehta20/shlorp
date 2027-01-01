@@ -116,6 +116,47 @@ import XCTest
         XCTAssertFalse(a.link.isCarrying || b.link.isCarrying)
     }
 
+    /// Text moves by itself. Files move when somebody says so.
+    func testSmallFiles() async throws {
+        let photo = try file("IMG 1.jpg", 200_000)
+        let data = try Data(contentsOf: photo)
+        var clip = Clip(.image(data))
+        clip.source = Big(name: "IMG 1.jpg", size: data.count, urls: [photo])
+        var (mine, theirs) = (History(), History())
+        mine.add(clip)
+        a.link.send(clip)
+        a.link.keepWaiting(mine.clips)
+        try await until("its name") { self.b.clips.count == 1 }
+        XCTAssertEqual(b.clips[0].body, .big(Big(name: "IMG 1.jpg", size: data.count)))
+        XCTAssertFalse(b.clips[0].isMeant)
+        theirs.add(b.clips[0])
+
+        b.link.get(b.clips[0], into: there)
+        try await until("it") { self.b.got != nil }
+        XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(b.got?.first)), data)
+
+        // Send, while nobody is there: the picture goes as the file it was
+        let again = clip.again
+        a.link.send(again)
+        a.link.keepWaiting(mine.clips)
+        try await until("the file") { self.b.clips.count == 2 }
+        XCTAssertEqual(b.clips[1].body, .file("IMG 1.jpg", data))
+        theirs.add(b.clips[1])
+        XCTAssertEqual(theirs.clips.map(\.id), [again.id], "instead of its name")
+        theirs.add(try Clip(wire: clip.wire(offered: true), from: "C"))
+        XCTAssertEqual(theirs.clips.count, 2, "another device, another file")
+    }
+    func testSentBig() async throws {
+        let trip = folder.appending(path: "Trip")
+        _ = try file("Trip/a", 10)
+        let clip = Clip(.big(try XCTUnwrap(Big([trip]))))
+        a.link.send(clip)
+        a.link.send(clip.again)
+        try await until("both") { self.b.clips.count == 2 }
+        XCTAssertEqual(b.clips.map(\.isMeant), [false, true])
+        XCTAssertEqual(b.clips[0].body, b.clips[1].body)
+    }
+
     func testFolder() async throws {
         var want: [String: Int] = [:]
         for i in 0..<3000 {

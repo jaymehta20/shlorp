@@ -75,7 +75,7 @@ void Board::offered(const Types &types) {
   if (auto type = firstOf(images, types))
     fetch(*type, [this](Bytes b) { copied(Clip(true, std::move(b))); });
 }
-/// Up to 64 MB goes by itself. What is bigger, and a folder, is only offered.
+/// Up to 64 MB is kept in the history. What is bigger, and a folder, only as long as it is there.
 void Board::gotFiles(const Bytes &list) {
   char **uri = g_uri_list_extract_uris(list.c_str());
   Paths all;
@@ -115,7 +115,9 @@ void Board::gotFiles(const Bytes &list) {
       files.push_back({nameOf(path), std::move(*b)});
     }
     if (!bytes) return {};
-    auto got = [this, mine](Clip c) -> Do {
+    Big source{fileName(files[0].name), bytes, uint16_t(files.size()), false, all};
+    auto got = [this, mine, source](Clip c) -> Do {
+      c.source = source;
       return [this, mine, c] {
         if (mine == turn) copied(c);
       };

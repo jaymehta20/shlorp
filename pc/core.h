@@ -69,7 +69,8 @@ enum class Look { text, link, code, image, file, color, secret };
 struct File {
   Bytes name, data;
 };
-/// Over the limit, or a folder. Only its name and size go to the others, until somebody gets it.
+/// Files and folders that stay where they are. Only their name and size go to the others, until
+/// somebody gets them.
 struct Big {
   Bytes name;  // of the first thing that was copied
   uint64_t size = 0;
@@ -97,7 +98,12 @@ struct Clip {
   Bytes name;  // only one file has one
   std::vector<Part> parts;
   std::optional<Big> big;
+  /// Where the files are that were copied here. Then only their name and size go to the others,
+  /// until somebody gets them or presses Send.
+  std::optional<Big> source;
+  bool isSent = false;   // somebody pressed Send, so something big comes by itself
   bool byPhone = false;  // it came from a phone: there somebody meant it
+  bool isMeant() const { return byPhone || isSent; }
   bool late = false;  // it waited at another computer for so long that nobody expects it any more
   Clip() = default;
   Clip(bool image, Bytes data, Bytes from = "", Bytes id = "", int64_t date = 0, Bytes name = "");
@@ -108,10 +114,12 @@ struct Clip {
   std::vector<Part> files() const;  // also when it is only one
   Bytes inside(const Part &p) const { return Bytes(body->data + p.at, p.size); }
   bool same(const Clip &o) const;
+  Clip again() const;                  // once more, for when somebody presses Send
+  bool isOffer(const Clip &of) const;  // of a file that is here now, because somebody sent it
   Bytes text() const { return Bytes(body->data, body->size); }
   Bytes opens() const;  // the page or the email this is the address of
   bool isCode() const;  // four to eight digits: from a phone that is a login code
-  Bytes wire() const;
+  Bytes wire(bool offered = false) const;  // offered: only the name and the size of the files
   /// began: when its first byte came in. A photo can take seconds, and what was copied meanwhile is
   /// newer.
   static Clip parse(const Bytes &wire, const Bytes &from, int64_t began = wallMs());

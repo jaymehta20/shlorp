@@ -1,7 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// Too big to be sent by itself. Only its name and size go there, until somebody gets it.
+/// Files and folders that stay where they are. Only their name and size go to the other devices, until
+/// somebody gets them.
 public struct Big: Equatable, Sendable {
     /// Of the first thing that was copied.
     public let name: String
@@ -34,7 +35,7 @@ public struct Big: Equatable, Sendable {
         var r = Reader(bytes)
         guard let size = Int(exactly: try r.number(8)) else { throw WireError.badMessage }
         let count = Int(try r.number(2))
-        let isFolder = try r.number(1) == 1
+        let isFolder = try r.number(1) & 1 == 1
         guard count > 0, let name = String(data: try r.take(Int(try r.number(1))), encoding: .utf8)
         else { throw WireError.badMessage }
         self.init(name: name, size: size, count: count, isFolder: isFolder)

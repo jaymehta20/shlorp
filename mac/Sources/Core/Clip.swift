@@ -24,10 +24,16 @@ public struct Clip: Identifiable, Equatable, Sendable {
     public let body: Body
     public let from: String?  // the device it came from, nil for this computer
     public var date: Date
+    /// Where the files are that were copied here. Then only their name and size go to the others, until
+    /// somebody gets them or presses Send.
+    public var source: Big?
+    /// Somebody pressed Send, so something big comes by itself.
+    public var isSent = false
     /// It waited at another computer for so long that nobody expects it on the clipboard any more.
     public internal(set) var late = false
     /// It came from a phone: there somebody meant it.
     public internal(set) var byPhone = false
+    public var isMeant: Bool { byPhone || isSent }
     /// Worked out once, so a long list never has to look at a long text.
     public let look: Look
     public let title: String
@@ -73,6 +79,27 @@ public struct Clip: Identifiable, Equatable, Sendable {
         case .files(let all): all
         }
     }
+    /// The same once more, for when somebody presses Send. A picture that was a file is still one.
+    public var again: Clip {
+        var body = body
+        if let source, case .image(let data) = body { body = .file(source.name, data) }
+        var clip = Clip(body)
+        clip.isSent = true
+        return clip
+    }
+    /// Is that this one, on its way? Also when a picture left as a file.
+    func isSame(as o: Clip) -> Bool {
+        if case .image(let data) = body, case .file(_, let sent) = o.body {
+            return source != nil && data == sent
+        }
+        return body == o.body
+    }
+    /// The offer of a file that is here now, because somebody pressed Send after copying it.
+    fileprivate func isOffer(of o: Clip) -> Bool {
+        guard case .big(let big) = body, big.urls.isEmpty, from == o.from, let first = o.files.first
+        else { return false }
+        return big.name == first.name && big.count == o.files.count && big.size == o.size
+    }
     /// What it takes in the history.
     public var size: Int {
         switch body {
@@ -100,10 +127,15 @@ public struct Clip: Identifiable, Equatable, Sendable {
     }
 
     // MARK: on the wire: id, age, type, bytes
-    var wire: Data {
+    /// `offered`: only the name and the size of the files.
+    func wire(offered: Bool = false) -> Data {
         let age = UInt32(clamping: Int(max(0, Date.now.timeIntervalSince(date)) * 1000))
-        return id + age.bytes + body.bytes
+        var bytes = (offered ? source.map(Body.big) ?? body : body).bytes
+        if isSent, bytes[0] == 5 { bytes[Self.flags] |= 2 }
+        return id + age.bytes + bytes
     }
+    /// After the type, the size and the count of something big.
+    private static let flags = 11
 
     /// `began`: when its first byte came in. A photo can take seconds, and what was copied
     /// meanwhile is newer.
@@ -113,6 +145,7 @@ public struct Clip: Identifiable, Equatable, Sendable {
         self.init(
             id: Data(wire.prefix(16)), try Body(bytes: wire.dropFirst(20)), from: from,
             date: began - age)
+        if case .big = body { isSent = wire.dropFirst(20 + Self.flags).first! & 2 != 0 }
     }
 }
 
@@ -251,7 +284,7 @@ public struct History {
     /// Newest first. Copying the same thing again moves it to the top; one that arrives late takes
     /// its place in time.
     public mutating func add(_ clip: Clip) {
-        clips.removeAll { $0.id == clip.id || $0.body == clip.body }
+        clips.removeAll { $0.id == clip.id || $0.body == clip.body || $0.isOffer(of: clip) }
         clips.insert(clip, at: clips.firstIndex { $0.date <= clip.date } ?? clips.count)
         var bytes = 0
         let keep = clips.prefix(maxCount).prefix {
@@ -268,6 +301,11 @@ public struct History {
     public mutating func replace(_ id: Data, _ body: Clip.Body) {
         guard let at = clips.firstIndex(where: { $0.id == id }) else { return }
         clips[at] = Clip(id: id, body, from: clips[at].from, date: clips[at].date)
+    }
+    /// It was sent once more, and its progress is known by the new id.
+    public mutating func rename(_ id: Data, to new: Data) {
+        guard let at = clips.firstIndex(where: { $0.id == id }) else { return }
+        clips[at] = Clip(id: new, clips[at].body, from: clips[at].from, date: clips[at].date)
     }
     public mutating func clear() { clips = [] }
     public mutating func remove(_ id: Data) { clips.removeAll { $0.id == id } }

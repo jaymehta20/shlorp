@@ -63,6 +63,7 @@ struct AppDoor : Door {
     if (word == "install") app->install();
     if (word == "shut") app->close();
     if (word == "clear") app->clear();
+    if (word == "take" && !app->rows.empty()) app->takeOffer(Clip(app->rows[0]));
     if (word == "news") app->tell(rest, "Ready to paste");
     if (word == "forget") app->forgetAfter = atoi(rest.c_str());
     if (word == "speed") {

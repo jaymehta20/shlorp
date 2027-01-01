@@ -6,7 +6,7 @@ import Vision
 enum Offer: Equatable, Sendable {
     case open(String, URL)
     case event(String, DateInterval)
-    /// A secret goes nowhere by itself.
+    /// A secret goes nowhere by itself, and neither do files.
     case send
     /// Something big that is still only on the other device, or on its way.
     case get, stop
@@ -25,7 +25,8 @@ enum Offer: Equatable, Sendable {
 
     /// Runs away from the main thread: the first look for an address takes a moment.
     static func find(in clip: Clip) -> Offer? {
-        if clip.look == .secret { return .send }
+        let isOurs = clip.from == nil && (clip.look == .file || clip.source != nil)
+        if clip.look == .secret || isOurs { return .send }
         if let link = clip.opens, let url = URL(string: link) {
             return .open(url.scheme == "mailto" ? "Mail" : "Open", url)
         }

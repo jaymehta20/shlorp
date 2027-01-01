@@ -41,7 +41,7 @@ private constructor(
     private val mark: String,
     val from: String?,
     val parts: List<Part> = if (text.isEmpty()) emptyList() else listOf(Part(text, 0, size)),
-    /** Too big to be here: only its name and size are. */
+    /** Still on the other device: only its name and size are here. */
     val huge: Big? = null,
 ) {
     enum class Look {
@@ -119,6 +119,16 @@ private constructor(
     }
 
     fun same(o: Clip) = text == o.text && mark == o.mark
+
+    /** The offer of a file that is here now, because somebody pressed Send after copying it. */
+    fun isOffer(of: Clip) =
+        huge != null &&
+            there.isEmpty() &&
+            moving == null &&
+            from == of.from &&
+            huge.count == of.parts.size &&
+            huge.name == of.parts[0].name &&
+            huge.size == of.size.toLong()
 
     /**
      * The whole message, ready to seal. Reads the file, so not on the main thread. Sending again is

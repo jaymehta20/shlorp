@@ -52,10 +52,11 @@ carries things through it.
 - **A copy goes to all your devices.** Each device has a switch for that, and a single copy can go
   to a single device. Add a new device to any one of yours and all the others know it. Removing
   works the same way, and a removed device starts clean.
-- **From a computer everything is automatic. From a phone it takes one tap,** because Android does
-  not let apps read the clipboard in the background: the text menu, the share sheet, the quick
-  settings button, or opening the app. An Accessibility service could do it without the tap, but
-  some banking apps refuse to run next to one.
+- **Text moves by itself, files move when you say so.** People copy files all day to move them on the
+  same computer. Text, links and pictures from a computer go by themselves, also a screenshot.
+- **From a phone everything takes one tap,** because Android does not let apps read the clipboard in
+  the background: the text menu, the share sheet, the quick settings button, or opening the app. An
+  Accessibility service could do it without the tap, but some banking apps refuse to run next to one.
 - **A phone is woken before the copy is there.** Its Wi-Fi naps between messages, and a copy then
   waits a tenth of a second for it. So a computer sends it a few bytes every 0.1 s: for a second when
   ⌘ goes down on a Mac, and for five seconds after a copy. Only a phone whose screen is on asks for
@@ -83,19 +84,23 @@ carries things through it.
 - **A copy that waited while something newer was copied** goes in the history, not on the clipboard.
 - **What comes late does not surprise you.** A copy from a computer that is over five minutes old when
   it arrives goes in the history too, without a card, a notch or your clipboard.
-- **Any file, or up to 500 at once, goes by itself up to 64 MB together.** A file that was cut on
-  Windows or Linux stays. A computer puts what it gets in a temporary folder, marked as downloaded,
-  and on the clipboard, and deletes it when something else is copied. A phone shows it with Open and
-  Save, or Save all, and leaves its clipboard alone. When Shlorp is closed, a notification does. It
-  makes no sound, because every file you copy on the computer comes. Text comes without one.
-- **What is bigger, and a folder, is only offered,** because you copy many big things that you never
-  want on another device. The other one shows its name with a Get button, and nothing moves before
-  that. Only what you share from a phone comes at once: there you chose it. There is no limit but
-  the disk. It lands in Downloads, and on the clipboard unless you copied something meanwhile.
+- **Files have two buttons, the same everywhere.** Copying them on a computer only shows their name on
+  the other devices, without any news. **Get** is there: on a computer Enter gets them, puts them in
+  Downloads and on the clipboard, and closes the list. **Send** is where they were copied, with ⌘ or
+  Ctrl Enter, and to one device in the menu of the row. Then they come by themselves, and a phone that
+  is closed says so, without a sound. There is no limit but the disk. What is cut on Windows or Linux stays.
+- **Up to 64 MB and 500 files, Send takes the short way,** in one message. A computer puts them in a
+  temporary folder, marked as downloaded, and on the clipboard, and deletes them when something else
+  is copied. A phone shows them with Open and Save, and leaves its clipboard alone.
+- **Sharing from a phone asks for which device** when you have more than one. A tap sends at once, and
+  the sheet stays a moment for a second tap. The fast ways do not ask: the text menu, quick settings,
+  and a device that Android shows in the share sheet itself.
+- **A device with an older version,** before 0.8, gets files by itself, up to 64 MB, as it always did.
 - **It goes on where it was** after the Wi-Fi was gone or a laptop slept, and never starts over unless
   the file changed. It takes four connections of its own, so a text never waits behind a film.
 - **An offer is not kept after a restart,** because the files may be gone by then. Android 10 cannot
-  write to Downloads the way this needs, so there the old limit stays and a copy that is too big waits.
+  write to Downloads the way this needs, so files go there by themselves, up to 64 MB,
+  and a copy that is too big waits.
 - **Only one place shows how far it is:** the row in the list, and a small ring next to the notch on a
   Mac. Windows and Linux have no ring: it would cover the title bar of a window for minutes.
 - **A copy that is good for one more thing gets one button:** Open, Mail, Call, Maps or Calendar. It
@@ -153,8 +158,8 @@ carries things through it.
 - `Wire.kt` is keys and messages, `Device.kt` who is yours, `Link.kt` the connections, `Model.kt`
   the history and the clipboard, `Shelf.kt` the history on the disk, `Big.kt` something big on the
   disk and `Carry.kt` how it gets there, `Hole.kt` the camera hole, `Look.kt` colours and cards,
-  `Main.kt` and `Parts.kt` the screens, `Send.kt` and `Tile.kt` sending from other apps, `App.kt`
-  the service that keeps it alive, and `Trial.kt` what the tests say to the trial build.
+  `Main.kt` and `Parts.kt` the screens, `Send.kt` and `Tile.kt` sending from other apps
+  and choosing the device, `App.kt` the service that keeps it alive, and `Trial.kt` what the tests say to the trial build.
 - `Smart.kt` is what a text is and what to offer for it. Addresses and dates come from Android itself,
   and not every phone knows them.
 - `Guide.kt` is what a new user sees, and the hints after that. `Files.kt` is the notification.

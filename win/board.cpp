@@ -186,7 +186,7 @@ void Board::read(int tries) {
     });
   }
 }
-/// Up to 64 MB goes by itself. What is bigger, and a folder, is only offered.
+/// Up to 64 MB is kept in the history. What is bigger, and a folder, only as long as it is there.
 void Board::readFiles() {
   Bytes how = data(effect());
   if (how.size() >= 4 && *(const DWORD *)how.data() == DROPEFFECT_MOVE) return;  // it was cut
@@ -208,15 +208,13 @@ void Board::readFiles() {
     size += uint64_t(a.nFileSizeHigh) << 32 | a.nFileSizeLow;
     if (count > 1) size += all.back().second.size() + 5;
   }
-  if (isBig || size > maxClip) {
-    std::vector<Bytes> paths;
-    for (auto &[path, name] : all) {
-      paths.push_back(narrow(path.c_str()));
-      std::replace(paths.back().begin(), paths.back().end(), '\\', '/');
-    }
-    return offer(paths);
+  std::vector<Bytes> paths;
+  for (auto &[path, name] : all) {
+    paths.push_back(narrow(path.c_str()));
+    std::replace(paths.back().begin(), paths.back().end(), '\\', '/');
   }
-  background([this, all]() -> Do {
+  if (isBig || size > maxClip) return offer(paths);
+  background([this, all, paths]() -> Do {
     std::vector<File> files;
     size_t bytes = 0;
     for (auto &[path, name] : all) {
@@ -226,12 +224,18 @@ void Board::readFiles() {
       files.push_back({name, std::move(*b)});
     }
     if (!bytes) return {};
-    if (files.size() > 1) return [this, c = Clip::several(Clip::pack(files))] { got(c); };
+    Big source{fileName(files[0].name), bytes, uint16_t(files.size()), false, paths};
+    if (files.size() > 1) {
+      Clip c = Clip::several(Clip::pack(files));
+      c.source = source;
+      return [this, c] { got(c); };
+    }
     Wide ext = all[0].first.substr(std::min(all[0].first.size(), all[0].first.rfind(L'.')));
     bool picture = false;
     for (auto e : {L".png", L".jpg", L".jpeg", L".heic", L".webp"})
       picture |= !lstrcmpiW(ext.c_str(), e);
     Clip c(picture, std::move(files[0].data), "", "", 0, picture ? "" : files[0].name);
+    c.source = source;
     return [this, c] { got(c); };
   });
 }

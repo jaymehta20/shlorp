@@ -48,7 +48,9 @@ async function onDisk() {
   const big = '/tmp/big.bin'
   shell(`head -c 5000000 /dev/urandom > ${big}`)
   await desk.say('copyfile ' + big)
-  await laptop.until(/board big.bin/, 'a file of 5 MB')
+  await laptop.until(/rows \["big.bin"/, 'the name of a file')
+  await desk.say('take')
+  await laptop.until(/board big.bin/, 'and all 5 MB of it')
   await sleep(500)
   const told = shell(
     `cd ${folderOf('Laptop')}; ls history; ls -A; grep -r big.bin . || echo sealed`,

@@ -226,9 +226,32 @@ Clip::Clip(bool image, Bytes data, Bytes from, Bytes id, int64_t date, Bytes nam
 }
 bool Clip::same(const Clip &o) const {
   if (big || o.big) return big == o.big;
-  return image == o.image && name == o.name && parts.empty() == o.parts.empty() &&
+  // a picture that was a file leaves as one
+  bool left = image && !o.image && source && o.name == source->name;
+  return (left || (image == o.image && name == o.name)) && parts.empty() == o.parts.empty() &&
          (body == o.body ||
           (body->size == o.body->size && !memcmp(body->data, o.body->data, body->size)));
+}
+Clip Clip::again() const {
+  Clip c = *this;
+  if (image && source) {
+    c.image = false;
+    c.look = Look::file;
+    c.name = c.title = source->name;
+  }
+  c.source.reset();
+  c.id = randomBytes(16);
+  c.date = wallMs();
+  c.isSent = true;
+  return c;
+}
+bool Clip::isOffer(const Clip &of) const {
+  if (!big || !big->paths.empty() || from != of.from || of.big) return false;
+  auto all = of.files();
+  size_t size = 0;
+  for (auto &f : all)
+    size += f.size;
+  return !all.empty() && big->name == all[0].name && big->count == all.size() && big->size == size;
 }
 Bytes Clip::pack(const std::vector<File> &files) {
   Bytes all;
@@ -284,7 +307,8 @@ std::vector<Clip::Part> Clip::files() const {
 }
 Bytes Clip::bytes() const {
   if (big)
-    return "\5" + be(big->size, 8) + be(big->count, 2) + char(big->isFolder) + shortText(big->name);
+    return "\5" + be(big->size, 8) + be(big->count, 2) + char(big->isFolder | isSent << 1) +
+           shortText(big->name);
   return (!parts.empty()  ? Bytes("\4")
           : !name.empty() ? "\3" + shortText(name)
                           : Bytes(1, char(image ? 2 : 1))) +
@@ -299,10 +323,13 @@ Clip Clip::read(Bytes b, const Bytes &from, const Bytes &id, int64_t date) {
     Big big;
     big.size = num(r.take(8));
     big.count = uint16_t(num(r.take(2)));
-    big.isFolder = r.byte() == 1;
+    int flags = r.byte();
+    big.isFolder = flags & 1;
     big.name = r.take(r.byte());
     if (!big.count || big.size > INT64_MAX || !isText(big.name)) throw Bad("offer");
-    return offer(std::move(big), from, id, date);
+    Clip c = offer(std::move(big), from, id, date);
+    c.isSent = flags & 2;
+    return c;
   }
   Bytes name;
   if (type == 3) {
@@ -315,8 +342,9 @@ Clip Clip::read(Bytes b, const Bytes &from, const Bytes &id, int64_t date) {
   if (type == 4) return several(std::move(b), from, id, date);
   return Clip(type == 2, std::move(b), from, id, date, std::move(name));
 }
-Bytes Clip::wire() const {
-  return id + be(uint64_t(std::clamp<int64_t>(wallMs() - date, 0, UINT32_MAX)), 4) + bytes();
+Bytes Clip::wire(bool offered) const {
+  return id + be(uint64_t(std::clamp<int64_t>(wallMs() - date, 0, UINT32_MAX)), 4) +
+         (offered && source ? offer(*source).bytes() : bytes());
 }
 Clip Clip::parse(const Bytes &w, const Bytes &from, int64_t began) {
   if (w.size() <= 21) throw Bad("clip");
@@ -337,7 +365,7 @@ Clip Clip::unseal(const Bytes &sealed, const Bytes &key) {
 }
 /// Copying the same thing again moves it to the top; one that arrives late takes its place in time.
 void History::add(const Clip &c) {
-  std::erase_if(clips, [&](auto &o) { return o.id == c.id || o.same(c); });
+  std::erase_if(clips, [&](auto &o) { return o.id == c.id || o.same(c) || o.isOffer(c); });
   clips.insert(std::find_if(clips.begin(), clips.end(), [&](auto &o) { return o.date <= c.date; }),
                c);
   size_t bytes = 0, n = 0;
@@ -986,6 +1014,9 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
             flush(id);
           }
           break;
+        case Pong:
+          if (!std::exchange(s->hasSaid, true)) flush(id);
+          break;
         case Get:
           asked(id, body);
           break;
@@ -1009,7 +1040,7 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
   };
 }
 static bool fits(const Clip &c, const Session &s) {
-  if (c.big) return s.takesBig;
+  if (c.big || (c.source && (s.takesBig || !s.hasSaid))) return s.takesBig;
   return c.look != Look::file || (c.parts.empty() ? s.takesFiles : s.takesSeveral);
 }
 /// Waiting because a device is away, not because it is on its way right now.
@@ -1017,7 +1048,7 @@ bool Link::isWaiting(const Clip &c) const {
   for (auto &[id, all] : waiting) {
     auto s = sessions.find(id);
     for (auto &w : all)
-      if (w.same(c) && (s == sessions.end() || !fits(w, *s->second))) return true;
+      if (c.same(w) && (s == sessions.end() || !fits(w, *s->second))) return true;
   }
   return false;
 }
@@ -1025,7 +1056,7 @@ bool Link::isWaiting(const Clip &c) const {
 /// it has it.
 void Link::send(const Clip &c, const std::vector<Bytes> *to) {
   if (!c.body->size && !c.big) return;  // nobody takes an empty one
-  if (c.big) mine[c.id] = *c.big;
+  if (auto &files = c.big ? c.big : c.source) mine[c.id] = *files;
   std::vector<Bytes> ids;
   if (to)
     ids = *to;
@@ -1051,7 +1082,8 @@ void Link::keepWaiting(const std::vector<Clip> &kept) {
     });
   }
   std::erase_if(mine, [&](auto &m) {
-    return std::none_of(kept.begin(), kept.end(), [&](auto &k) { return k.big == m.second; });
+    return std::none_of(kept.begin(), kept.end(),
+                        [&](auto &k) { return k.big == m.second || k.source == m.second; });
   });
   std::erase_if(offered, [&](auto &o) {
     return std::none_of(kept.begin(), kept.end(), [&](auto &k) { return k.id == o.first; });
@@ -1066,13 +1098,14 @@ void Link::flush(const Bytes &id) {
   if (next == line.end()) return;
   Clip c = *next;
   s->sending = c.id;
-  s->post(ClipMsg, c.wire());
+  Bytes wire = c.wire(s->takesBig);
+  s->post(ClipMsg, wire);
   std::weak_ptr<Session> w = s;
   auto done = [w, id = c.id] {
     auto s = w.lock();
     return !s || s->sending != id;
   };
-  s->pipe->closeAfter(5000 + 4000 * int64_t(c.body->size >> 20), done, 3000);
+  s->pipe->closeAfter(5000 + 4000 * int64_t(wire.size() >> 20), done, 3000);
 }
 static void smallTalk(std::shared_ptr<Session> s) {
   s->talks = s->isUsed && !s->pipe->closed && steadyMs() < s->talksUntil;

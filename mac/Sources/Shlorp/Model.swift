@@ -85,6 +85,8 @@ struct News: Equatable {
     @ObservationIgnored private var reader: Task<Void, Never>?
     @ObservationIgnored var forgetAfter = Duration.seconds(600)
     @ObservationIgnored private var carrySince = ContinuousClock.now
+    /// Something big that is coming because somebody pressed Get in this list.
+    @ObservationIgnored private var asked: Data?
     @ObservationIgnored var open: @MainActor (Offer) -> Void = { $0.open() }
     /// The mouse is on the news: then it stays.
     @ObservationIgnored var reading = false
@@ -108,7 +110,7 @@ struct News: Equatable {
                     detail: n == 1 ? "Copy here, paste there" : "Copy on one, paste on all \(n + 1)"
                 ))
         }
-        clipboard.copied = { [unowned self] in copied($0) }
+        clipboard.copied = { [unowned self] in copied($0, from: $1) }
         clipboard.tooBig = { [unowned self] in  // the list says so: a copy is not always to send
             guard tooBig != $0 else { return }
             tooBig = $0
@@ -156,18 +158,21 @@ struct News: Equatable {
 
     // MARK: copies
 
-    private func copied(_ body: Clip.Body) {
-        let clip = Clip(body.clean)
+    private func copied(_ body: Clip.Body, from source: Big? = nil) {
+        var clip = Clip(body.clean)
+        clip.source = source
         add(clip)
         guard clip.look != .secret else { return }
         link.send(clip)
         if lesson == .copy, let first = link.devices.first {
             lesson = .shortcut
             guard !isOpen else { return }
+            let isOffered = isBig(clip) || clip.source != nil
             tell(
                 News(
                     title: clip.title,
-                    detail: (link.isNear(first) ? "Sent to " : "Waiting for ") + first.name
+                    detail: (!link.isNear(first)
+                        ? "Waiting for " : isOffered ? "Now get it on " : "Sent to ") + first.name
                 ))
         }
     }
@@ -190,15 +195,14 @@ struct News: Equatable {
         arrivedID = clip.id
         add(clip)
         if case .big(let big) = clip.body {
-            // somebody with a phone means it, so it comes by itself
-            let comes = clip.byPhone
-            if comes { link.get(clip, into: Saved.downloads) }
+            // who copies a file often only moves it, so that is no news
+            guard clip.isMeant else { return }
+            link.get(clip, into: Saved.downloads)
             guard !isOpen, !clip.late else { return }
             let size = big.size.formatted(.byteCount(style: .file))
             return tell(
                 News(
-                    title: clip.title,
-                    detail: "\(size) from \(clip.from ?? "")" + (comes ? " is coming" : ""),
+                    title: clip.title, detail: "\(size) from \(clip.from ?? "") is coming",
                     clip: clip))
         }
         // it waited too long, or while something newer was copied
@@ -215,6 +219,7 @@ struct News: Equatable {
 
     private func get(_ clip: Clip) {
         troubles[clip.id] = nil
+        asked = clip.id
         link.get(clip, into: Saved.downloads)
     }
     private func moved() {
@@ -237,7 +242,9 @@ struct News: Equatable {
             // unless something was copied while it came
             let isNewest = history.clips.first?.id == id
             if isNewest { clipboard.put(now) }
-            if !isOpen {
+            if isOpen, isNewest, asked == id, selected == id, peek == nil {
+                closeSoon(id)  // that was Enter, and now it can be pasted
+            } else if !isOpen {
                 tell(
                     News(
                         title: now.title,
@@ -343,18 +350,31 @@ struct News: Equatable {
         }
         clipboard.put(clip)
         if byKeyboard { return close(animated: false) }
-        justCopied = clip.id
-        Task {  // long enough to see it happened
+        closeSoon(clip.id)
+    }
+    /// Long enough to see it happened.
+    private func closeSoon(_ id: Data) {
+        justCopied = id
+        Task {
             try? await Task.sleep(for: .milliseconds(320))
             justCopied = nil
             close()
         }
     }
 
-    /// From the menu of a row: only there, and as a new copy, so it is on top on that device.
+    /// Somebody wants it there: as a new copy, so it is on top on that device.
     func send(_ clip: Clip, to devices: [Device]) {
-        link.send(Clip(clip.body), to: devices)
-        say("Sent", on: clip.id)
+        let again = clip.again
+        guard isBig(clip) else {
+            link.send(again, to: devices)
+            return say("Sent", on: clip.id)
+        }
+        // the row shows how far it is, and the end of that says Sent
+        history.rename(clip.id, to: again.id)
+        offers[again.id] = offers[clip.id]
+        if selected == clip.id { selected = again.id }
+        refresh()
+        link.send(again, to: devices)
     }
     private func say(_ what: String, on id: Data) {
         note = (id, what)
@@ -364,6 +384,7 @@ struct News: Equatable {
         }
     }
 
+    private func isBig(_ clip: Clip) -> Bool { if case .big = clip.body { true } else { false } }
     /// Big, and not on this Mac.
     func isFar(_ clip: Clip) -> Bool {
         if case .big(let big) = clip.body { big.urls.isEmpty } else { false }
@@ -372,7 +393,7 @@ struct News: Equatable {
         if let clip = history.clips.first(where: { $0.id == id }), case .big(let big) = clip.body {
             if progress[id] != nil { return .stop }
             if big.urls.isEmpty { return link.canGet(id) ? .get : nil }
-            return clip.from == nil ? nil : .show(big.urls)
+            if clip.from != nil { return .show(big.urls) }
         }
         let offer = offers[id]
         return offer == .send && devices.isEmpty ? nil : offer
@@ -504,7 +525,7 @@ struct News: Equatable {
         link.check()
         allowed = clipboard.allowed
         (isOpen, query, arrivedID, scrollTo) = (true, "", nil, nil)
-        (peek, browsing) = (nil, false)
+        (peek, browsing, asked) = (nil, false, nil)
         refresh()
         selected = rows.first?.id
         // opening the list always wins over a setup message that is still up

@@ -229,6 +229,7 @@ struct Session {
   bool dozes = false;  // it waits for login codes, and sleeps too deeply unless it hears from us
   bool takesFiles = false, takesSeveral = false;  // older versions hang up when they get a file
   bool takesBig = false;
+  bool hasSaid = false;  // it has answered, so it has also said what it takes
   bool weCalled = false;
   bool isUsed = false;  // somebody looks at that phone
   bool talks = false;

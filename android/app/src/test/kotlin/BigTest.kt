@@ -27,6 +27,9 @@ class BigTest {
         assertEquals("Goa 2026.mov", there.name)
         assertEquals(5L shl 30, there.size)
         assertEquals(3, there.count)
+        assertFalse(there.isSent)
+        val sent = Big.from(Big("Trip", 1, 1, true, isSent = true).bytes)
+        assertTrue(sent.isSent && sent.isFolder)
         refused("nothing at all") { Big.from(Big("x", 1, 0).bytes) }
         refused("less than nothing") { Big.from(Big("x", -1).bytes) }
     }

@@ -103,7 +103,7 @@ class Model(private val app: App) {
                 forget()
             }
         }
-        drop { it !== clip && it.same(clip) && it.left.isEmpty() }
+        drop { it !== clip && it.left.isEmpty() && (it.same(clip) || it.isOffer(clip)) }
         clips.remove(clip)
         clips.add(
             clips.indexOfFirst { it.at <= clip.at }.let { if (it < 0) clips.size else it },
@@ -186,7 +186,9 @@ class Model(private val app: App) {
                 write(clip)
                 show(clip, fell = link.visible)
                 if (guide.lesson == Lesson.Copy) guide.lesson = Lesson.Got
-                if (clip.look == Clip.Look.File && !link.visible) files.tell(clip)
+                // who copies a file often only moves it, so its name alone is no news
+                if (clip.look == Clip.Look.File && clip.huge == null && !link.visible)
+                    files.tell(clip)
             }
             if (clip.file != null && !link.visible)
                 rest() // a photo passes through memory several times
@@ -238,10 +240,14 @@ class Model(private val app: App) {
         link.carry.keep(clips)
     }
 
-    /** From a row: it goes there, and the phone's own clipboard stays as it is. */
-    fun sendRow(clip: Clip, to: List<Device>) {
+    /**
+     * From a row: it goes there, and the phone's own clipboard stays as it is. `before`: who got it
+     * a moment ago, from the same sheet.
+     */
+    fun sendRow(clip: Clip, to: List<Device>, before: List<Device> = emptyList()) {
         if (clip === shown?.clip) return send(clip, to)
         link.send(clip, to)
+        clip.sent = before + to
         clip.flash = true
         app.scope.launch {
             delay(1500)

@@ -79,6 +79,8 @@ public struct Found: Identifiable, Equatable, Sendable {
         var dozes = false
         /// Older versions hang up when they get a file.
         var takesFiles = false, takesSeveral = false, takesBig = false
+        /// It has answered, so it has also said what it takes.
+        var hasSaid = false
         /// And it did not call us.
         var weCalled = false
         /// Somebody looks at that phone.
@@ -650,6 +652,9 @@ public struct Found: Identifiable, Equatable, Sendable {
                     changed()
                     flush(id)
                 }
+            case .pong where !s.hasSaid:
+                s.hasSaid = true
+                flush(id)
             case .roster: try heard(body)
             case .get: try asked(body, by: id, s)
             case .files, .end: try heardAbout(kind, body)
@@ -664,7 +669,9 @@ public struct Found: Identifiable, Equatable, Sendable {
     public func isWaiting(_ clip: Clip) -> Bool {
         waiting.contains { id, clips in
             clips.contains {
-                $0.body == clip.body && !(sessions[id].map { s in fits(clip, s) } ?? false)
+                let sent = $0
+                return clip.isSame(as: sent)
+                    && !(sessions[id].map { s in fits(sent, s) } ?? false)
             }
         }
     }
@@ -673,7 +680,11 @@ public struct Found: Identifiable, Equatable, Sendable {
     /// says it has it.
     public func send(_ clip: Clip, to chosen: [Device]? = nil) {
         guard clip.size > 0 else { return }  // nobody takes an empty one
-        if case .big(let big) = clip.body { mine[clip.id] = big }
+        if case .big(let big) = clip.body {
+            mine[clip.id] = big
+        } else {
+            mine[clip.id] = clip.source
+        }
         for d in chosen ?? devices.filter({ !$0.muted })
         where waiting[d.id]?.contains(where: { $0.id == clip.id }) != true {
             waiting[d.id, default: []].append(clip)
@@ -687,10 +698,12 @@ public struct Found: Identifiable, Equatable, Sendable {
     public func keepWaiting(_ kept: [Clip]) {
         for (id, clips) in waiting {
             waiting[id] = clips.filter { c in
-                c.id == sessions[id]?.sending || kept.contains { $0.body == c.body }
+                c.id == sessions[id]?.sending || kept.contains { $0.isSame(as: c) }
             }
         }
-        mine = mine.filter { mine in kept.contains { $0.body == .big(mine.value) } }
+        mine = mine.filter { mine in
+            kept.contains { $0.source == mine.value || $0.body == .big(mine.value) }
+        }
         offered = offered.filter { offer in kept.contains { $0.id == offer.key } }
     }
 
@@ -699,12 +712,14 @@ public struct Found: Identifiable, Equatable, Sendable {
             let clip = waiting[id]?.first(where: { fits($0, s) })
         else { return }
         s.sending = clip.id
-        s.post(.clip, clip.wire)
-        let wait = Duration.seconds(5 + (s.pipe.slow ? clip.size / 5000 : 4 * (clip.size >> 20)))
+        let wire = clip.wire(offered: s.takesBig)
+        s.post(.clip, wire)
+        let wait = Duration.seconds(5 + (s.pipe.slow ? wire.count / 5000 : 4 * (wire.count >> 20)))
         s.pipe.close(after: wait, quiet: .seconds(3)) { s.sending != clip.id }
     }
 
     private func fits(_ clip: Clip, _ s: Session) -> Bool {
+        if clip.source != nil, !s.hasSaid || s.pipe.slow { return s.takesBig && !s.pipe.slow }
         if s.pipe.slow, clip.size > maxAir { return false }
         return switch clip.body {
         case .text, .image: true

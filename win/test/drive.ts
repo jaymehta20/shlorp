@@ -71,15 +71,33 @@ async function copies() {
   await sleep(500)
   await shot('6-photo')
   writeFileSync(shots + '/Tax return.pdf', 'a tax return')
+  await pc.until(/\| idle/, 'the news goes away')
   await studio.say('copyfile ' + inWine('Tax return.pdf'))
   const sum = sha256(Buffer.from('a tax return')).slice(0, 12)
   const pasted = new RegExp(`board (?!Z:)\\S+\\\\Tax return.pdf ${sum}`)
-  await pc.until(pasted, 'a file arrives and can be pasted')
+  const quiet = await pc.until(/rows \["Tax return.pdf"/, 'a file only says that it is there')
+  ok('without a word', /\| idle/.test(quiet) && !/board \S*Tax/.test(quiet), quiet)
+  await pc.say('open')
+  await pc.say('key 13')
+  await pc.until(
+    new RegExp(`\\| idle.*board \\S+Downloads\\\\Tax return.pdf ${sum}`),
+    'Enter gets it, and the list closes',
+  )
+  shell("rm '/tmp/shl-PC/Downloads/Tax return.pdf'")
+  const send = async () => {
+    await studio.say('open')
+    await studio.say('control 13')
+    await studio.say('close')
+  }
+  await send()
+  await pc.until(pasted, 'Send brings it by itself, and it can be pasted')
   await sleep(500)
   await shot('6-file')
   writeFileSync(shots + '/Notes.txt', 'Bring the charger, the blue folder and\nthe tickets.')
   const [pdf, notes] = [inWine('Tax return.pdf'), inWine('Notes.txt')]
   await studio.say(`copyfile ${pdf}|${notes}|${pdf}`)
+  await pc.until(/rows \["3 files: Tax return.pdf, …"/, 'several only say so too')
+  await send()
   await pc.until(
     /rows \["3 files: Tax return.pdf, Notes.txt, Tax return 2.pdf" .*board (?!Z:)\S+Tax return.pdf \w+ of 3/,
     'several at once, and all of them can be pasted',
@@ -88,6 +106,8 @@ async function copies() {
   writeFileSync(shots + '/É.txt', 'one')
   writeFileSync(shots + '/other/é.txt', 'two')
   await studio.say(`copyfile ${inWine('É.txt')}|${inWine('other/é.txt')}`)
+  await studio.until(/rows \["2 files: É/, 'two with the same name')
+  await send()
   await pc.until(/rows \["2 files: É.txt, é 2.txt"/, 'for Windows É and é are the same name')
   await pc.say('secret hunter2')
   await sleep(200)
@@ -176,7 +196,11 @@ async function again() {
   await studio.say('copy Still here tomorrow')
   await pc.until(/rows \["Still here/, 'a copy')
   await studio.say(`copyfile ${inWine('Tax return.pdf')}|${inWine('Notes.txt')}`)
-  await pc.until(/rows \["2 files/, 'and two files')
+  await studio.until(/rows \["2 files/, 'two files')
+  await studio.say('open')
+  await studio.say('control 13')
+  await studio.say('close')
+  await pc.until(/rows \["2 files: Tax return.pdf, Notes/, 'and two files')
   await pc.say('copy 4242 4242 4242 4242')
   await pc.until(/rows \["•••• 4242"/, 'and a secret')
   await sleep(300)
@@ -239,9 +263,7 @@ async function somethingBig() {
   ok('and here it says nothing', /\| idle/.test(await pc.say()))
 
   await studio.say(`copyfile Z:${inBox}/Goa 2026.mov`)
-  await pc.until(/news.*rows \["Goa 2026.mov"/, 'something big is offered here')
-  await sleep(500)
-  await pc.shot(inWine('20-big-offer.png'), 15)
+  await pc.until(/\| idle.*rows \["Goa 2026.mov"/, 'something big is offered here')
   await pc.say('open')
   await pc.until(/offer Get/, 'it can be fetched')
   await sleep(500)
@@ -258,6 +280,8 @@ async function somethingBig() {
   await shot('23-big-here')
   const size = shell("stat -c %s '/tmp/shl-PC/Downloads/Goa 2026.mov'")
   ok('as big as it was', size === String(2 ** 30), size)
+  await pc.until(/\| idle/, 'and the list closes')
+  await pc.say('open')
   await pc.say('control ' + enter)
   await pc.until(/\| idle/, 'Ctrl Enter shows it')
   ok(
