@@ -46,6 +46,9 @@ carries things through it.
   Wi-Fi. When one is away, copies wait for it.
 - **Pairing is comparing six digits** on two screens, not a QR code, because two computers have no
   camera to scan it with. The code in the first window only opens the website.
+- **A firewall on one side is no problem.** It lets a computer be found but not called, as `ufw` does on
+  Ubuntu. Normally the phone calls. When it does not get through within three seconds, the computer calls
+  the phone. Only the first pairing has to start on the computer then, and the phone says so.
 - **A copy goes to all your devices.** Each device has a switch for that, and a single copy can go
   to a single device. Add a new device to any one of yours and all the others know it. Removing
   works the same way, and a removed device starts clean.

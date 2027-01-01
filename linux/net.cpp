@@ -26,6 +26,7 @@ static bool off() {  // for a test that says itself who is where
 static AvahiThreadedPoll *thread;
 static AvahiClient *client;
 static AvahiEntryGroup *shown;
+static AvahiServiceBrowser *looking;
 static std::function<void(std::map<Bytes, Found>)> tell;
 using Place = std::tuple<int, Bytes, Bytes>;  // network card, name, domain
 struct Seen {
@@ -113,11 +114,15 @@ static void show() {
 static void connectToAvahi();
 static void changedState(AvahiClient *c, AvahiClientState state, void *) {
   client = c;
-  if (state == AVAHI_CLIENT_S_RUNNING) {
+  if (state == AVAHI_CLIENT_S_RUNNING) {  // it refuses both before that
     show();
+    if (!looking)
+      looking = avahi_service_browser_new(c, AVAHI_IF_UNSPEC, AVAHI_PROTO_INET, service(), nullptr,
+                                          AvahiLookupFlags(0), browsed, nullptr);
   } else if (state == AVAHI_CLIENT_FAILURE) {  // Avahi stopped: wait for it to come back
     seen.clear();
     shown = nullptr;
+    looking = nullptr;
     client = nullptr;
     avahi_client_free(c);  // and with it everything that was asked
     report();
@@ -128,9 +133,6 @@ static void connectToAvahi() {
   int error;
   client = avahi_client_new(avahi_threaded_poll_get(thread), AVAHI_CLIENT_NO_FAIL, changedState,
                             nullptr, &error);
-  if (client)
-    avahi_service_browser_new(client, AVAHI_IF_UNSPEC, AVAHI_PROTO_INET, service(), nullptr,
-                              AvahiLookupFlags(0), browsed, nullptr);
 }
 
 void browse(std::function<void(std::map<Bytes, Found>)> to) {

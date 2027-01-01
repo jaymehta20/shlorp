@@ -14,6 +14,8 @@ Keys are P-256 (65-byte uncompressed points). HKDF and hashes use SHA-256. Ids a
 
 A phone calls a computer. Between two of the same sort, the lower id calls. The one that is called can ask for a
 call by connecting, sending `13 | id` (hex 13) and hanging up. That proves nothing and only makes the other try now.
+When no call comes within 3 seconds and the other is still on the network, the called one calls itself, with `12` below:
+a firewall keeps calls out, but lets them leave. It stops as soon as the other gets through.
 If the other still has a session with that id, it sends PING, and closes the session after 3 seconds without a sound.
 
 ## Over Bluetooth

@@ -55,7 +55,9 @@ struct NotchView: View {
                                 ? model.devices.isEmpty
                                     ? "Point its camera here, on the same Wi-Fi."
                                     : "It shows up here on the same Wi-Fi."
-                                : "Found on your Wi-Fi"
+                                : model.link.unanswered
+                                    ? "No answer. Try from that device."
+                                    : "Found on your Wi-Fi"
                     ) {
                         Choice(asking == nil ? "Not now" : "Cancel") { model.close() }
                     } middle: {

@@ -781,6 +781,7 @@ void Link::stopPairing() {
   askTurn++;
   askingId.clear();
   agree = nullptr;
+  unanswered = false;
   pairing = off;
   if (auto p = std::move(pairingPipe)) {
     pairingPipe = nullptr;
@@ -795,17 +796,19 @@ void Link::pair(const Bytes &id) {
   if (auto p = std::exchange(pairingPipe, nullptr)) p->close();
   askingId = id;
   askingName = f->second.name;
+  unanswered = false;
   set(asking);
   ask(f->second, ++askTurn);
 }
 void Link::ask(Found f, int turn) {
   if (turn != askTurn) return;
-  auto refused = std::make_shared<bool>(false);
-  auto over = [this, f, turn, refused] {
+  auto refused = std::make_shared<bool>(false), answered = std::make_shared<bool>(false);
+  auto over = [this, f, turn, refused, answered] {
     if (turn != askTurn) return;
     if (*refused)
       return after(1000, [this, f, turn] { ask(f, turn); });  // until it is adding devices too
     askingId.clear();
+    unanswered = !*answered;
     if (pairing != off) set(looking);
   };
   auto p = Pipe::call(f.host, f.port);
@@ -822,8 +825,9 @@ void Link::ask(Found f, int turn) {
   auto key = std::make_shared<Key>(newKey());
   Bytes mine = key->pub + randomBytes(16);
   p->write('\x11' + circle.id);
-  p->got = [this, w, key, mine, f, refused, turn](const Bytes &commit) {
+  p->got = [this, w, key, mine, f, refused, answered, turn](const Bytes &commit) {
     auto p = w.lock();
+    *answered = true;
     if (commit.size() != 32) {
       *refused = true;
       return p->close();
@@ -1016,6 +1020,11 @@ void Link::keep(const Bytes &id) {
 void Link::nap(const Bytes &id) {
   auto i = callers.find(id);
   if (i == callers.end()) return;
+  // it can be in our place only while that device is around
+  if (auto d = circle.find(id); !d || (!weCall(*d) && !nearby.count(id))) {
+    callers.erase(i);
+    return;
+  }
   auto &c = i->second;
   c.busy = false;
   c.pipe = nullptr;
@@ -1048,6 +1057,7 @@ void Link::call(const Bytes &idRef) {
   Bytes key = d->key;
   p->got = [this, w, mine, id, key](const Bytes &theirs) {
     if (theirs.size() != 65) throw Bad("refused");
+    if (!callers.count(id)) throw Bad("it got through by itself");
     Bytes secret = hkdf(ecdh(circle.key, key), circle.id + id, "shlorp2 pair");
     run(std::make_shared<Session>(w.lock(), ecdh(*mine, theirs), secret,
                                   sha256(circle.id + mine->pub + id + theirs), false),
@@ -1065,13 +1075,22 @@ void Link::wake(const Bytes &idRef) {
   Bytes id = idRef;
   auto d = circle.find(id);
   if (sessions.count(id) || !d) return;
-  if (weCall(*d)) return call(id);
+  if (weCall(*d) || callers.count(id)) return call(id);
+  after(3000, [this, id] { callBack(id); });
   auto to = where(id);
   if (!to) return;
   if (auto p = Pipe::call(to->first, to->second)) {
     p->closeAfter(5000, [] { return false; });
     p->sayLast('\x13' + circle.id);
   }
+}
+/// It should have called by now. A firewall on this computer keeps calls out, but lets ours
+/// through.
+void Link::callBack(const Bytes &id) {
+  auto d = circle.find(id);
+  if (!d || weCall(*d) || sessions.count(id) || callers.count(id) || !nearby.count(id)) return;
+  callers[id];
+  call(id);
 }
 void Link::answerSession(P p, Bytes id, Bytes theirs) {
   auto d = circle.find(id);
@@ -1082,7 +1101,9 @@ void Link::answerSession(P p, Bytes id, Bytes theirs) {
   p->write(mine.pub);
   run(std::make_shared<Session>(p, shared, secret, sha256(id + theirs + circle.id + mine.pub),
                                 true),
-      id, d->key);
+      id, d->key, [this, id] {
+        if (auto d = circle.find(id); d && !weCall(*d)) callers.erase(id);
+      });
 }
 void Link::run(S s, Bytes id, Bytes key, Do known) {
   s->post(Hello, hello());

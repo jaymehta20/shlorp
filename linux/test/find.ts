@@ -32,11 +32,12 @@ async function leaves() {
   await desk.until(/devices \["Laptop" \]/, 'and comes back')
 }
 
-/** Its name is also gone from the network, so a new computer has to see it again. */
+/** Their names are gone from the network, and they have to look for others again. */
 async function avahiRestarts() {
   shell('avahi-daemon -k; sleep 1; avahi-daemon -D')
   const tablet = linuxApp('Tablet', service)
   await tablet.until(/found \["Desk" "Laptop" \]/, 'after a restart of Avahi both are back', 15000)
+  await desk.until(/found \["Tablet" \]/, 'and they find a new one')
   await tablet.quit()
 }
 

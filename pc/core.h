@@ -161,6 +161,7 @@ struct Link {
   Circle circle;
   Pairing pairing = off;
   Bytes askingName, code;
+  bool unanswered = false;  // the last one we asked: a firewall there may be in the way
   bool agreed = false;
 
   std::function<void()> changed = [] {};
@@ -224,6 +225,7 @@ struct Link {
   void call(const Bytes &id);
   void nap(const Bytes &id);
   void wake(const Bytes &id);
+  void callBack(const Bytes &id);
   bool weCall(const Device &) const;
   std::optional<std::pair<Bytes, uint16_t>> where(const Bytes &id) const;
   void answerSession(P, Bytes id, Bytes key);

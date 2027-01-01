@@ -759,6 +759,30 @@ import XCTest
         await until("arrives", 3) { phone.texts == ["while away"] }
     }
 
+    /// A firewall on a computer keeps out whoever calls it, and lets its own calls leave.
+    func testBehindAFirewall() async {
+        let (mac, phone) = (await node("Mac A"), await node("Pixel", .phone))
+        let blocked = Found(
+            id: mac.found.id, name: "Mac A", kind: .mac,
+            endpoint: .hostPort(host: "127.0.0.1", port: 1))
+        phone.link.see([blocked.id: blocked])
+        mac.link.see([phone.found.id: phone.found])
+        phone.link.startPairing()
+        phone.link.pair(with: blocked)
+        await until("the phone says that nobody answered") {
+            phone.link.unanswered && phone.link.pairing == .looking
+        }
+        await pair(mac, phone)
+        await until("the Mac calls the phone") { mac.near == 1 && phone.near == 1 }
+        mac.link.send(Clip(.text("there")))
+        phone.link.send(Clip(.text("back")))
+        await until("both ways") { phone.texts == ["there"] && mac.texts == ["back"] }
+        mac.link.stop()
+        let again = await node("Mac A", .mac, mac.saved)
+        again.link.see([phone.found.id: phone.found])
+        await until("after a restart too") { again.near == 1 && phone.near == 1 }
+    }
+
     /// What a computer sent by itself is not wanted on the clipboard ten minutes later. What
     /// somebody sent with a phone is.
     func testLate() async {

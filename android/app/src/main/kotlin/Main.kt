@@ -170,6 +170,7 @@ class Main : ComponentActivity() {
             listOf(
                     word,
                     m.link.pairing,
+                    if (m.link.unanswered != null) "unanswered" else "",
                     "id ${m.link.me} port ${m.link.port}",
                     "devices " +
                         m.link.devices.map {

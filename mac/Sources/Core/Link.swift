@@ -52,6 +52,8 @@ public struct Found: Identifiable, Equatable, Sendable {
     private var agree: (() -> Void)?
     private var pairingPipe: Wire?, asking: (id: Data, task: Task<Void, Never>)?
     private var guesses = 0
+    /// The last one we asked: a firewall there may be in the way.
+    public private(set) var unanswered = false
     private var air: Air?
 
     public init(
@@ -136,6 +138,13 @@ public struct Found: Identifiable, Equatable, Sendable {
         }
     }
 
+    func see(_ all: [Data: Found]) {
+        let news = all.filter { around[$0.key] == nil }.keys
+        around = all
+        news.forEach(wake)
+        changed()
+    }
+
     private func browse() {
         guard let service else { return }
         let b = NWBrowser(
@@ -154,10 +163,7 @@ public struct Found: Identifiable, Equatable, Sendable {
                     else { continue }
                     all[id] = Found(id: id, name: name.tidy, kind: kind, endpoint: r.endpoint)
                 }
-                let news = all.filter { self.around[$0.key] == nil }.keys
-                self.around = all
-                news.forEach(self.wake)
-                self.changed()
+                self.see(all)
             }
         }
         b.stateUpdateHandler = { [weak self, weak b] state in
@@ -229,6 +235,7 @@ public struct Found: Identifiable, Equatable, Sendable {
         pairingPipe?.close()
         pairingPipe = nil
         agree = nil
+        unanswered = false
         pairing = .off
     }
     /// The person here says the numbers match.
@@ -238,15 +245,17 @@ public struct Found: Identifiable, Equatable, Sendable {
         guard pairing == .looking else { return }
         pairingPipe?.close()  // somebody who asked us, and has no number yet
         pairingPipe = nil
+        unanswered = false
         pairing = .asking(f.name)
         asking = (
             f.id,
             Task { [weak self] in
+                var answered = false
                 while !Task.isCancelled, let self {
                     let pipe = Wire(NWConnection(to: f.endpoint, using: Wire.calling))
                     pipe.close(after: .seconds(5)) { pipe.greeted }
                     do {
-                        try await self.askPair(pipe, f.id)
+                        try await self.askPair(pipe, f.id) { answered = true }
                         break
                     } catch WireError.refused {
                         try? await Task.sleep(for: .seconds(1))  // until it is adding devices too
@@ -254,12 +263,13 @@ public struct Found: Identifiable, Equatable, Sendable {
                 }
                 guard !Task.isCancelled, let self else { return }
                 self.asking = nil
+                self.unanswered = !answered
                 if self.pairing != .off { self.pairing = .looking }
             }
         )
     }
 
-    private func askPair(_ pipe: Wire, _ id: Data) async throws {
+    private func askPair(_ pipe: Wire, _ id: Data, answered: () -> Void) async throws {
         defer {
             pipe.close()
             if pairingPipe === pipe {
@@ -271,6 +281,7 @@ public struct Found: Identifiable, Equatable, Sendable {
         let mine = key.publicKey.x963Representation + randomBytes(16)
         pipe.write([0x11] + circle.me.id)
         let commit = try await pipe.read()
+        answered()
         guard commit.count == 32 else { throw WireError.refused }
         pipe.write(mine)
         let theirs = try await pipe.read()
@@ -455,10 +466,25 @@ public struct Found: Identifiable, Equatable, Sendable {
         guard let d = devices.first(where: { $0.id == id }), weCall(d), callers[id] == nil else {
             return wake(id)
         }
+        startCalling(id)
+    }
+    /// It should have called by now. A firewall on this Mac keeps calls out, but lets ours through.
+    private func callBack(_ id: Data) {
+        guard let d = devices.first(where: { $0.id == id }), !weCall(d), sessions[id] == nil,
+            callers[id] == nil, around[id] != nil
+        else { return }
+        startCalling(id)
+    }
+    private func startCalling(_ id: Data) {
         callers[id] = Task { [weak self] in
             var tries = 0
             while !Task.isCancelled {
                 guard let self, let d = self.devices.first(where: { $0.id == id }) else { return }
+                // it can be in our place only while that device is around
+                if !self.weCall(d), self.around[id] == nil {
+                    self.callers[id] = nil
+                    return
+                }
                 if let to = self.around[id]?.endpoint ?? d.endpoint {
                     let pipe = Wire(NWConnection(to: to, using: Wire.calling))
                     pipe.close(after: .seconds(5)) { pipe.greeted }
@@ -485,9 +511,13 @@ public struct Found: Identifiable, Equatable, Sendable {
     /// Try now instead of later. If it is the other side that calls, ask it to.
     private func wake(_ id: Data) {
         guard sessions[id] == nil, let d = devices.first(where: { $0.id == id }) else { return }
-        if weCall(d) {
+        if weCall(d) || callers[id] != nil {
             naps[id]?.cancel()
             return
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            self?.callBack(id)
         }
         guard let to = around[id]?.endpoint ?? d.endpoint else { return }
         let pipe = Wire(NWConnection(to: to, using: Wire.calling))
@@ -501,7 +531,8 @@ public struct Found: Identifiable, Equatable, Sendable {
         let pub = key.publicKey.x963Representation
         pipe.write([0x12] + circle.me.id + pub)
         let theirs = try await pipe.read()
-        guard theirs.count == 65 else { throw WireError.refused }
+        guard theirs.count == 65, callers[d.id] != nil  // or it got through by itself
+        else { throw WireError.refused }
         let secret = hkdf(
             try ecdh(circle.me.key, d.key), salt: circle.me.id + d.id, info: "shlorp2 pair")
         let channel = Channel(
@@ -525,7 +556,8 @@ public struct Found: Identifiable, Equatable, Sendable {
                 pipe,
                 Channel(
                     shared: shared, pairSecret: secret,
-                    transcript: sha256(id + theirs + circle.me.id + pub), called: true)), d)
+                    transcript: sha256(id + theirs + circle.me.id + pub), called: true)), d
+        ) { if !weCall(d) { callers.removeValue(forKey: id)?.cancel() } }
     }
 
     private func run(_ s: Session, _ device: Device, _ known: () -> Void = {}) async throws {

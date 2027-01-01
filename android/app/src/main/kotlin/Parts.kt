@@ -572,7 +572,10 @@ fun Setup(link: Link) {
                         (if (first && waited) "Open this there, on the same Wi-Fi"
                         else if (first) "On your Wi-Fi"
                         else "Choose Add a device there too")
-                    else "Found on your Wi-Fi",
+                    else
+                        link.unanswered?.let {
+                            "$it didn’t answer. Choose this phone there instead."
+                        } ?: "Found on your Wi-Fi",
                     16,
                     color = c.soft,
                     center = true,

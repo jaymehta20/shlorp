@@ -108,7 +108,10 @@ struct Door {
   void answer(const Bytes &word) {
     printf("%s | port %d | id %s | pairing %d %s%s | found [", word.c_str(), link.circle.port,
            hex(link.circle.id).c_str(), link.pairing,
-           link.pairing == Link::comparing ? link.code.c_str() : "", link.agreed ? " agreed" : "");
+           link.pairing == Link::comparing ? link.code.c_str() : "",
+           link.agreed       ? " agreed"
+           : link.unanswered ? " unanswered"
+                             : "");
     for (auto &f : link.found())
       printf("\"%s\" ", f.name.c_str());
     printf("] | devices [");

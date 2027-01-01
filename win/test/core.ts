@@ -136,6 +136,8 @@ async function onlySome() {
 /** Two PCs of their own, with a network between them that the test can spoil. */
 const left = computer('Left')
 const right = computer('Right')
+const front = computer('Front')
+const behind = computer('Behind')
 let networks: Awaited<ReturnType<typeof network>>[] = []
 async function introduce() {
   const [toLeft, toRight] = networks
@@ -191,6 +193,30 @@ async function bothRemoved() {
   await left.until(connected('Right'), 'and then they can pair again')
 }
 
+/** A firewall keeps out whoever calls, and lets its own calls leave. */
+async function firewall() {
+  const ids = [(await front.about()).id, (await behind.about()).id]
+  // the lower id calls, and here it cannot get through
+  const [caller, blocked] = ids[0] < ids[1] ? [front, behind] : [behind, front]
+  const nowhere = `${[...ids].sort()[1]} ${host} 1 ${aPc} ${blocked.name}`
+  await caller.say('meet ' + nowhere)
+  await caller.say('pair')
+  await caller.say('tap ' + blocked.name)
+  await caller.until(/pairing 1 +unanswered/, 'it says that nobody answers')
+  await meet(blocked, caller, aPc)
+  await blocked.say('pair')
+  await pair(blocked, caller)
+  await caller.until(connected(blocked.name), 'the one behind the firewall calls instead')
+  await caller.say('copy In')
+  await blocked.until(/board In/, 'a copy gets in')
+  await blocked.say('copy Out')
+  await caller.until(/board Out/, 'and out')
+  await blocked.kill(9)
+  blocked.start()
+  await meet(blocked, caller, aPc)
+  await blocked.until(connected(caller.name), 'and after a restart', 9000)
+}
+
 async function strangers() {
   const { port } = await left.about()
   const stop = idlers(port)
@@ -217,10 +243,10 @@ await test(
       await bothRemoved()
       await strangers()
     }
-    await Promise.all([friendly(), unfriendly()])
+    await Promise.all([friendly(), unfriendly(), firewall()])
   },
   () => {
-    for (const app of [macbook, pc, studio, left, right]) app.kill()
+    for (const app of [macbook, pc, studio, left, right, front, behind]) app.kill()
     for (const service of announced) service.kill()
     for (const n of networks) n.stop()
     if (onLinux) removeScreens()

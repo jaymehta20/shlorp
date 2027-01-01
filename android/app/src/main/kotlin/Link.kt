@@ -88,12 +88,16 @@ class Link(
     // shortcut: secrets are only protected by Android's private storage, wrap them with a Keystore
     // key if they ever leave it
     private val store = app.getSharedPreferences("link", Context.MODE_PRIVATE)
-    private var circle = load()
+    private var circle by mutableStateOf(load()) // the screen has to see it when we start clean
     val devices
         get() = circle.devices
 
     val found = mutableStateListOf<Found>()
     var pairing by mutableStateOf<Pairing>(Pairing.Off)
+        private set
+
+    /** The last one we asked: a firewall there may be in the way. */
+    var unanswered by mutableStateOf<String?>(null)
         private set
 
     var wifi by mutableStateOf<Network?>(null)
@@ -346,7 +350,8 @@ class Link(
             var tries = 0
             while (d in devices) {
                 val host = d.tip ?: d.host
-                if (wifi == null || host.isEmpty()) {
+                // a computer behind a firewall calls us instead
+                if (wifi == null || host.isEmpty() || d.near && !d.air) {
                     d.nudge.receive()
                     continue
                 }
@@ -451,7 +456,11 @@ class Link(
                     called = true,
                 )
             }
-        talk(d, Session(wire, channel))
+        try {
+            talk(d, Session(wire, channel))
+        } finally {
+            d.nudge.trySend(Unit)
+        }
     }
 
     /** The same for both sides, for as long as it lasts. */
@@ -769,6 +778,7 @@ class Link(
         pairWire?.close()
         pairWire = null
         agree = {}
+        unanswered = null
         pairing = Pairing.Off
     }
 
@@ -779,13 +789,18 @@ class Link(
         if (pairing != Pairing.Looking) return
         pairWire?.close() // somebody who asked us, and has no number yet
         pairWire = null
+        unanswered = null
         pairing = Pairing.Asking(f.name)
+        var answered = false
         asking =
             f.id to
                 scope.launch {
                     try {
                         while (true) try {
-                            connect(f.host, f.port) { askPair(f, it) }
+                            connect(f.host, f.port) {
+                                answered = true
+                                askPair(f, it)
+                            }
                             break
                         } catch (_: Refused) {
                             delay(1000)
@@ -794,6 +809,7 @@ class Link(
                         throw e
                     } catch (e: Exception) {
                         log(e)
+                        if (!answered) unanswered = f.name
                         found.clear()
                         lookAgain()
                     }

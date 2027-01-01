@@ -1,7 +1,7 @@
 // The trial app on a bad network and among strangers, with the real Mac app. About a minute.
 // Run: android/gradlew -p android assembleTrial && mac/build.sh debug &&
 // SERIAL=emulator-5554 bun android/test/network.ts photo.jpg (a small one: the Mac makes a PNG of it, and it has to take about 8 s)
-import { mac, ok, sleep, test } from '../../test/kit'
+import { mac, ok, service, sleep, test } from '../../test/kit'
 import { guesses, idlers, network, slowStranger } from '../../test/network'
 import { adb, anyDevice, packageName, phone } from './phone'
 
@@ -39,6 +39,42 @@ async function pair(stranger?: () => Promise<boolean>) {
   }
   await device.say('confirm')
   await macbook.say('yes')
+}
+
+/** The phone cannot reach the Mac, as with a firewall there, but the Mac can reach the phone. */
+async function firewall() {
+  await device.say('forget MacBook')
+  await macbook.until(/devices \[\]/, 'the phone removes the Mac')
+  await device.until(/Looking/, 'and looks for a new one')
+  const { id } = await macbook.about()
+  await device.say(`pair ${id} ${device.thisMac()} 1`)
+  await device.until(/unanswered/, 'the phone says that nobody answered')
+  const { id: phoneId, port } = await device.about() // the port is forwarded already
+  between?.stop()
+  between = await network(port) // adb only listens on 127.0.0.1, and Bonjour tells the other address
+  const txt = ['v=2', 'id=' + phoneId, 'k=3']
+  const shown = Bun.spawn(['dns-sd', '-R', 'Phone', service, 'local', between.port, ...txt], {
+    stdout: 'ignore',
+  })
+  try {
+    await macbook.say('pair')
+    await macbook.until(/found \["Phone"\]/, 'the Mac finds the phone')
+    await macbook.say('tap Phone')
+    await device.until(/Code\(/, 'and asks it')
+    await device.say('confirm')
+    await macbook.say('yes')
+    // what the phone knows is this end of the cable, where nobody listens
+    await macbook.until(together, 'then the Mac calls', 9000)
+    await macbook.say('copy Out')
+    await device.until(/clips \[Out/, 'a copy gets out')
+    await device.say('copy In')
+    await macbook.until(/board In/, 'and in')
+    await macbook.quit()
+    macbook.start()
+    await macbook.until(together, 'and after a restart', 12000)
+  } finally {
+    shown.kill()
+  }
 }
 
 async function slowAndDead() {
@@ -108,6 +144,7 @@ await test(
     await slowAndDead()
     await bothRemoved()
     await oddCopies()
+    await firewall()
   },
   () => {
     between?.stop()

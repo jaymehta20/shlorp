@@ -259,9 +259,10 @@ void App::paintLooking(Box b) {
   Bytes title = found.empty()       ? "Open Shlorp on your other device"
                 : found.size() == 1 ? "Is this yours?"
                                     : "Which one is yours?";
-  Bytes detail = asks            ? "Now open Add a device there"
-                 : found.empty() ? networkHint
-                                 : "Found on your Wi-Fi";
+  Bytes detail = asks              ? "Now open Add a device there"
+                 : found.empty()   ? networkHint
+                 : link.unanswered ? "No answer. Try from that device."
+                                   : "Found on your Wi-Fi";
   canvas.text(title, {b.x + 10, y, b.w - 20, 24}, 18, 600, Color::white(), center, false, -.2f);
   canvas.text(detail, {b.x + 22, y + 29, b.w - 44, 60}, 14, 400, soft, center, true);
   y += 64;
