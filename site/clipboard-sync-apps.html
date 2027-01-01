@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Clipboard sync apps compared: Shlorp, KDE Connect and others</title>
+    <meta
+      name="description"
+      content="Which app shares a clipboard between Android, Mac, Windows and Linux? Shlorp, KDE Connect, LocalSend, Phone Link, CrossPaste and others, side by side."
+    />
+    <link rel="canonical" href="https://getshlorp.vercel.app/clipboard-sync-apps" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Shlorp" />
+    <meta property="og:url" content="https://getshlorp.vercel.app/clipboard-sync-apps" />
+    <meta property="og:title" content="Which clipboard sync app is right for you?" />
+    <meta
+      property="og:description"
+      content="Which app shares a clipboard between Android, Mac, Windows and Linux? Shlorp, KDE Connect, LocalSend, Phone Link, CrossPaste and others, side by side."
+    />
+    <meta property="og:image" content="https://getshlorp.vercel.app/share.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/icon.svg" />
+    <link rel="preload" href="/google-sans-flex.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/src/page.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28" />Shlorp</a>
+      <button class="theme" type="button" aria-label="Dark" aria-pressed="false"></button>
+    </header>
+    <main class="words">
+      <h1>Which clipboard sync app is right for you?</h1>
+      <p>
+        For one clipboard on a Mac, a Windows PC, a Linux computer and an Android phone, with no
+        account and no server, use Shlorp. It’s free and open source, each app is 1 to 2 MB, and the
+        clipboard is all it does. We make it, so here are the others too, and when they are the
+        better choice.
+      </p>
+      <h2>Side by side</h2>
+      <div class="table" tabindex="0" role="region" aria-label="The apps side by side">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">App</th>
+              <th scope="col">Works on</th>
+              <th scope="col">What goes across</th>
+              <th scope="col">Over</th>
+              <th scope="col">Open source</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Shlorp</th>
+              <td>Mac, Windows, Linux, Android</td>
+              <td>Text, pictures and files, up to 64 MB</td>
+              <td>Your Wi-Fi</td>
+              <td>Yes</td>
+            </tr>
+            <tr>
+              <th scope="row"><a href="https://kdeconnect.kde.org">KDE Connect</a></th>
+              <td>Linux, Windows, Mac, Android, iPhone</td>
+              <td>Text. Files are sent separately</td>
+              <td>Your network</td>
+              <td>Yes</td>
+            </tr>
+            <tr>
+              <th scope="row"><a href="https://localsend.org">LocalSend</a></th>
+              <td>Windows, Mac, Linux, Android, iPhone</td>
+              <td>Files and text you choose and send. It doesn’t sync a clipboard</td>
+              <td>Your Wi-Fi</td>
+              <td>Yes</td>
+            </tr>
+            <tr>
+              <th scope="row">
+                <a href="https://support.microsoft.com/en-us/phone-link">Phone Link</a>
+              </th>
+              <td>Windows with some Android phones</td>
+              <td>Text and pictures</td>
+              <td>Wi-Fi or mobile data</td>
+              <td>No</td>
+            </tr>
+            <tr>
+              <th scope="row"><a href="https://crosspaste.com">CrossPaste</a></th>
+              <td>Mac, Windows, Linux, Android, iPhone</td>
+              <td>Text, pictures and files</td>
+              <td>Your network</td>
+              <td>On computers</td>
+            </tr>
+            <tr>
+              <th scope="row">
+                <a href="https://github.com/UniClipboard/UniClipboard">UniClipboard</a>
+              </th>
+              <td>Mac, Windows, Linux, Android, iPhone</td>
+              <td>Text, pictures, files and folders</td>
+              <td>Straight across, or through a relay</td>
+              <td>Yes</td>
+            </tr>
+            <tr>
+              <th scope="row">
+                <a href="https://github.com/Sathvik-Rao/ClipCascade">ClipCascade</a>
+              </th>
+              <td>Windows, Mac, Linux, Android</td>
+              <td>Text, pictures and files</td>
+              <td>A server, yours or a public one</td>
+              <td>Yes</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <h2>Take Shlorp if</h2>
+      <ul>
+        <li>
+          you copy on one device and want to paste on another, without sending anything by hand
+          between computers.
+        </li>
+        <li>you have an Android phone and a Mac, or a Mac and a PC, or all of them.</li>
+        <li>photos and files should go the same way as text.</li>
+        <li>nobody should be in between, and you want to search everything you copied.</li>
+      </ul>
+      <h2>Take another one if</h2>
+      <ul>
+        <li>
+          <strong>you have an iPhone and a Mac.</strong> Apple’s Universal Clipboard is built in.
+          Shlorp has no iPhone app.
+        </li>
+        <li>
+          <strong>your devices are rarely on one network.</strong> UniClipboard has a relay, and
+          ClipCascade a server. With Shlorp copies wait until the devices meet again.
+        </li>
+        <li>
+          <strong>you want more than a clipboard.</strong> KDE Connect also shows your phone’s
+          notifications and controls your music.
+        </li>
+        <li>
+          <strong>you only send a big file now and then.</strong> That is what LocalSend is for.
+        </li>
+        <li>
+          <strong>you need something that has been around for years.</strong> Shlorp is young and
+          still an alpha. On a Mac it needs Apple silicon, and on GNOME it doesn’t see every copy
+          yet.
+        </li>
+      </ul>
+      <h2>Why does a phone need a tap?</h2>
+      <p>
+        Since Android 10, an app can’t read the clipboard while you use another one. So with Shlorp
+        you tap once: in quick settings, in the text menu or under Share. KDE Connect has a button
+        for it too. ClipCascade can do without, after you give it extra rights from a computer with
+        ADB. Phone Link does it by itself on the phones it supports. From a computer to the phone,
+        Shlorp needs no tap.
+      </p>
+      <h2>Set it up</h2>
+      <p>
+        <a href="/android-mac">Android and Mac</a>,
+        <a href="/android-windows">Android and Windows</a>,
+        <a href="/android-linux">Android and Linux</a>, or
+        <a href="/mac-windows">Mac and Windows</a>.
+      </p>
+      <p>
+        What the others do comes from their own pages, read on 1 January 2027. Something wrong or
+        out of date? <a href="https://github.com/jaymehta20/shlorp/issues">Tell us</a>, and we’ll
+        fix it.
+      </p>
+    </main>
+  </body>
+</html>

@@ -20,6 +20,8 @@
 Shlorp syncs your clipboard between Mac, Windows, Linux and Android, straight over your own Wi-Fi. Text,
 links, pictures and files. No account, no server, no ads, and each app is 1 to 2 MB.
 
+Not sure it is the right one? [Shlorp next to KDE Connect, LocalSend, Phone Link and others](https://getshlorp.vercel.app/clipboard-sync-apps).
+
 > **Alpha.** It works, but expect a rough edge now and then.
 
 ## Install

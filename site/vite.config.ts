@@ -13,7 +13,7 @@ const theme = {
 
 const pages = [
   ...['index', 'new', 'privacy'],
-  ...['android-mac', 'android-windows', 'android-linux', 'mac-windows'],
+  ...['android-mac', 'android-windows', 'android-linux', 'mac-windows', 'clipboard-sync-apps'],
 ]
 
 export default defineConfig({

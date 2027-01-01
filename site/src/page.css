@@ -731,6 +731,39 @@ details[open]::details-content {
   text-decoration-color: color-mix(in srgb, var(--ink) 35%, transparent);
   text-underline-offset: 3px;
 }
+.words strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+.table {
+  margin: 16px -24px 0;
+  padding: 0 24px;
+  overflow-x: auto;
+}
+table {
+  min-width: 612px;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.4;
+}
+th,
+td {
+  padding: 12px 16px 12px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--soft);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+tbody th {
+  color: var(--ink);
+  font-weight: 500;
+}
+th a {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ink) 35%, transparent);
+  text-underline-offset: 3px;
+}
 .words time {
   display: block;
   margin-top: 56px;

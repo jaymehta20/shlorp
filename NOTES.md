@@ -208,6 +208,8 @@ carries things through it.
 - `android-mac.html` and the three like it are for people who search for exactly that. Each is written by
   hand and says something of its own, because search engines ignore pages that only swap a name. A new
   page goes in `vite.config.ts` and `public/sitemap.xml`, and `check.mjs` looks at all of them.
+- `clipboard-sync-apps.html` puts Shlorp next to other apps. What it says about them comes from their own
+  pages, and the day we read them is at the end. Look again now and then, and say where they are better.
 - `public/google*.html` tells Google Search Console that the website is ours. It has to stay.
 - `new.html` is What's new, written by hand: a version gets a few lines when people would notice it.
 - `art/land.py` draws the landscapes. `release/window.py` uses the same one for the window of the
