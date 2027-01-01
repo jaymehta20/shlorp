@@ -95,7 +95,7 @@ async function slowAndDead() {
   await sleep(1000)
   await device.say('copy Meanwhile')
   await macbook.until(/board Meanwhile/, 'a copy arrives behind a slow photo', 25000)
-  await device.until(/clips \[Meanwhile, Photo\] \| waiting 0/, 'and the photo too', 25000)
+  await device.until(/clips \[Meanwhile, Photo\].*waiting 0/, 'and the photo too', 25000)
   ok('without connecting again', between.connections() === before)
 
   between.slow(Infinity)

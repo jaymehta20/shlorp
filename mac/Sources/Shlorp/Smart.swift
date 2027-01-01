@@ -8,12 +8,18 @@ enum Offer: Equatable, Sendable {
     case event(String, DateInterval)
     /// A secret goes nowhere by itself.
     case send
+    /// Something big that is still only on the other device, or on its way.
+    case get, stop
+    case show([URL])
 
     var name: String {
         switch self {
         case .open(let name, _): name
         case .event: "Calendar"
         case .send: "Send"
+        case .get: "Get"
+        case .stop: "Stop"
+        case .show: "Show"
         }
     }
 
@@ -75,7 +81,8 @@ enum Offer: Equatable, Sendable {
                 try? await Task.sleep(for: .seconds(30))
                 try? FileManager.default.removeItem(at: file)
             }
-        case .send: break
+        case .show(let urls): NSWorkspace.shared.activateFileViewerSelecting(urls)
+        case .send, .get, .stop: break
         }
     }
 }

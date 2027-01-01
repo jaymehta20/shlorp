@@ -71,7 +71,7 @@ void App::keepHistory(bool now) {
   static int turn = 0;
   auto work = [clips = history.clips, key = link.circle.historyKey(), brief = brief,
                turn = ++turn]() mutable -> Do {
-    std::erase_if(clips, [&](auto &c) { return brief.count(c.id); });
+    std::erase_if(clips, [&](auto &c) { return c.big || brief.count(c.id); });
     writeAll(clips, key, turn);
     return {};
   };

@@ -22,6 +22,10 @@ App::App(Circle c, Bytes name_)
     refreshFace();
   };
   link.arrived = [this](const Clip &c) { arrived(c); };
+  link.moved = [this] { dirty |= face == Face::list || face == Face::news; };
+  link.ended = [this](const Bytes &id, Ended how, std::vector<Bytes> paths) {
+    ended(id, how, std::move(paths));
+  };
   link.joined = [this](const Device &d) {
     size_t n = link.circle.devices.size();
     if (n == 1) {
@@ -60,6 +64,16 @@ void App::skipLesson() {
 void App::arrived(const Clip &c) {
   board.read();  // something copied here a moment ago must not be lost under this one
   add(c);
+  if (c.big) {
+    // somebody with a phone means it, so it comes by itself
+    bool comes = false;
+    for (auto &d : link.circle.devices)
+      comes |= d.name == c.from && d.kind == phone;
+    if (comes) get(c);
+    if (!open && !c.late)
+      tell(c.title, amount(c.big->size) + " from " + c.from + (comes ? " is coming" : ""), c.id);
+    return;
+  }
   // it waited too long, or while something newer was copied
   if (history.clips[0].id != c.id || c.late) return;
   bool put = board.put(c);
@@ -67,6 +81,32 @@ void App::arrived(const Clip &c) {
   if (!put) return tell(c.title, "It is in the list, the clipboard is busy", c.id);
   bool several = link.circle.devices.size() > 1;
   tell(c.title, several ? "Ready to paste, from " + c.from : "Ready to paste", c.id);
+}
+void App::get(const Clip &c) {
+  troubles.erase(c.id);
+  link.get(c, downloads());
+  dirty = true;
+}
+void App::ended(const Bytes &id, Ended how, std::vector<Bytes> paths) {
+  dirty = true;
+  auto c =
+      std::find_if(history.clips.begin(), history.clips.end(), [&](auto &c) { return c.id == id; });
+  if (c == history.clips.end() || !c->big) return;
+  if (how == Ended::sent) return sayOn(id);
+  if (how == Ended::stopped) return;
+  if (how == Ended::here) {
+    c->big->paths = std::move(paths);
+    // unless something was copied while it came
+    bool isReady = c == history.clips.begin() && board.put(*c);
+    Bytes title = c->title;
+    refresh();
+    if (!open) tell(title, isReady ? "Ready to paste" : "Saved in Downloads", id);
+    return;
+  }
+  troubles[id] = how == Ended::gone     ? "Not there any more"
+                 : how == Ended::noRoom ? "Not enough room"
+                                        : "Could not be saved";
+  if (!open) tell(c->title, troubles[id]);
 }
 void App::add(const Clip &c) {
   history.add(c);
@@ -105,6 +145,7 @@ void App::tidyUp() {
   };
   std::erase_if(thumbs, [&](auto &t) { return gone(t.first); });
   std::erase_if(brief, gone);
+  std::erase_if(troubles, [&](auto &t) { return gone(t.first); });
   keepHistory();
   link.keepWaiting(history.clips);
   board.tidy(history.clips);
@@ -113,6 +154,7 @@ void App::tidyUp() {
 void App::remove(const Bytes &id) {
   Bytes was = selected;
   int i = at();
+  link.stopCarrying(id);
   history.remove(id);
   refresh();
   if (was == id) {
@@ -146,6 +188,10 @@ int App::at() const {
 void App::copySelected(bool byKeyboard) {
   int i = at();
   if (!justCopied.empty() || i < 0) return;
+  if (auto &c = rows[size_t(i)]; isFar(c)) {
+    if (offer(c) == "Get") get(Clip(c));
+    return;
+  }
   if (!board.put(rows[size_t(i)])) return tell("The clipboard is busy", "Try again in a moment");
   speak("Copied");
   if (byKeyboard) return close(false);
@@ -162,9 +208,12 @@ void App::sendTo(const Clip &c, std::vector<Bytes> to) {
   n.id = randomBytes(16);
   n.date = wallMs();
   link.send(n, &to);
-  justSent = c.id;
+  sayOn(c.id);
+}
+void App::sayOn(const Bytes &id) {
+  justSent = id;
   dirty = true;
-  after(1200, [this, id = c.id] {
+  after(1200, [this, id] {
     if (justSent == id) {
       justSent.clear();
       dirty = true;
@@ -172,6 +221,8 @@ void App::sendTo(const Clip &c, std::vector<Bytes> to) {
   });
 }
 void App::clear() {
+  for (auto &c : std::vector(history.clips))
+    if (c.big) link.stopCarrying(c.id);
   history.clips.clear();
   peek.reset();
   refresh();
@@ -179,6 +230,11 @@ void App::clear() {
 }
 
 Bytes App::offer(const Clip &c) const {
+  if (c.big)
+    return link.progress(c.id) ? "Stop"
+           : isFar(c)          ? link.canGet(c.id) ? "Get" : ""
+           : c.from.empty()    ? ""
+                               : "Show";
   if (c.look == Look::secret) return link.circle.devices.empty() ? "" : "Send";
   Bytes to = c.opens();
   return to.empty() ? "" : to.starts_with("mailto:") ? "Mail" : "Open";
@@ -191,6 +247,13 @@ void App::takeOffer(const Clip &c) {
       if (!d.muted) to.push_back(d.id);
     speak("Sent");
     sendTo(c, to);
+  } else if (what == "Get") {
+    get(c);
+  } else if (what == "Stop") {
+    link.stopCarrying(c.id);
+  } else if (what == "Show") {
+    close(false);
+    showFiles(c.big->paths);
   } else if (!what.empty()) {
     Bytes to = c.opens();  // closing may forget the copy
     close(false);

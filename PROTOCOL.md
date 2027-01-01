@@ -66,11 +66,14 @@ Plaintext is one kind byte and a body:
 | Kind | Body |
 |---|---|
 | 1 HELLO | kind (1), listening port (2), identity key (65), device name in UTF-8. Sent first by both sides, proves the key. |
-| 2 CLIP | clip id (16), age in milliseconds (4), type (1 = UTF-8 text, 2 = image file: PNG, JPEG, WebP, HEIC, 3 = any other file, 4 = several files), bytes. Type 3 starts with its name: length (1), UTF-8. Type 4 is for each file: name length (1), name, size (4), bytes |
+| 2 CLIP | clip id (16), age in milliseconds (4), type (1 = UTF-8 text, 2 = image file: PNG, JPEG, WebP, HEIC, 3 = any other file, 4 = several files, 5 = something big, only offered), bytes. Type 3 starts with its name: length (1), UTF-8. Type 4 is for each file: name length (1), name, size (4), bytes. Type 5: see below |
 | 3 ACK | clip id |
 | 4 CONFIRM | empty, pairing only |
-| 5 PING / 6 PONG | empty. PING with one byte `1`, from a phone to a computer: "send me a PING every 4 minutes while somebody uses you". PING with one byte `2`, from everyone, right after ROSTER: "I take files", and with one byte `6`: "also several at once". PING with byte `3` or `4`, from a phone: "somebody looks at me", or "not any more". PING with byte `5`, from a computer to a phone that said `3`: only to keep its Wi-Fi awake, every 100 ms around a copy |
+| 5 PING / 6 PONG | empty. PING with one byte `1`, from a phone to a computer: "send me a PING every 4 minutes while somebody uses you". PING with one byte `2`, from everyone, right after ROSTER: "I take files", with one byte `6`: "also several at once", and with one byte `7`: "also something big". PING with byte `3` or `4`, from a phone: "somebody looks at me", or "not any more". PING with byte `5`, from a computer to a phone that said `3`: only to keep its Wi-Fi awake, every 100 ms around a copy |
 | 7 ROSTER | entries: `1`, id (16), kind (1), identity key (65), port (2), host length (1), host, name length (1), name; or `0`, id (16) for a removed device |
+| 8 GET | clip id (16), ticket (16), key (32), first piece that is missing (4), port (2) |
+| 9 FILES | ticket (16), port (2), and for each file or folder: path length (2), path in UTF-8, size (8), changed in milliseconds since 1970 (8). Without any: it is not there any more |
+| 10 END | ticket (16), why (1): 0 all of it is here, 1 somebody stopped it |
 
 A clip goes from the device it was copied on straight to each other device; nobody passes it on. It stays queued
 per device until that device's ACK arrives, one at a time and in order. The same id can arrive twice after a lost ACK:
@@ -94,3 +97,33 @@ changes its key, and removed wins for good: a removed id never comes back. A dev
 connection for a moment, to hear so, and nothing it says counts any more. A ROSTER over 64 KB is refused, and after 1000
 removed ids only those of devices one knows are added. A damaged ROSTER changes nothing. A device that reads that it was removed itself
 forgets everyone and takes a new id and key.
+
+## Something big
+
+Over 64 MB, over 500 files, or a folder. It is not sent but offered, to a device that has said `7`, and never over
+Bluetooth. Type 5 of CLIP is: size of everything (8), how many things were copied (2), 1 if the first is a folder
+(1), name length (1), name of the first. It is acknowledged and queued like any other clip. The bytes only go when
+somebody asks for them, and what a phone offers is asked for at once, because there somebody chose to send it.
+
+1. The one who wants it sends GET with a new random ticket and a new random AES-256 key.
+2. The other looks at the disk and sends FILES. Folders end with `/`, and a path has `/` between its names. Links
+   are left out.
+3. The side that called for the session opens four TCP connections to the other, called lanes. So they get through
+   the same firewalls. The port is the one in GET or FILES, from the side that is called, and 0 from the side that
+   calls. The first and only message on a lane in the clear is `14 | ticket` (hex 14), with its length in front.
+4. All the files, one after the other, are one long line of bytes, cut in pieces of 512 KB. Only the last one is shorter.
+   Each lane takes the next piece that has not gone: number (4), then AES-256-GCM of it with its tag. The nonce is
+   4 zero bytes and the number in 8 bytes, and a piece goes once at most with a key.
+5. The receiver hangs up when it has everything, and sends END. The sender never hangs up first, or the last bytes could
+   get lost.
+
+When a lane breaks, or nothing came for 8 seconds, the receiver starts again at 1 with the first piece that is
+missing, as often as it takes, also when the session itself was gone in between. If the list is not the same any
+more, something changed there, and it starts from the beginning, twice at most. The sender looks at the size and the
+date of a file after reading from it, and hangs up when they changed. A ticket is good for one try, and for 16 lanes
+at most.
+
+The receiver trusts no path. Each name in it goes through the same rules as the name of a file above, so none leads
+out of the folder, and two that are the same get a number. It checks that there is room, writes everything in a
+hidden folder next to where it will be, and gives it its real name when all of it is there. Nothing that is there
+already is ever replaced.

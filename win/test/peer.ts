@@ -6,7 +6,9 @@ import { newFolder } from '../../test/kit'
 export async function buildPeer() {
   const here = import.meta.dir
   const ssl = '/opt/homebrew/opt/openssl@3'
+  const core = ['core', 'smart', 'big', 'carry'].map((name) => `${here}/../../pc/${name}.cpp`)
+  const linux = ['crypto', 'disk'].map((name) => `${here}/../../linux/${name}.cpp`)
   const peer = newFolder() + '/peer'
-  await $`clang++ -std=c++20 -g -fsanitize=address,undefined -Wall -Wextra ${here}/peer.cpp -I${here}/../../pc ${here}/../../pc/core.cpp ${here}/../../pc/smart.cpp ${here}/../../linux/crypto.cpp -I${ssl}/include -L${ssl}/lib -lcrypto -o ${peer}`
+  await $`clang++ -std=c++20 -g -fsanitize=address,undefined -Wall -Wextra ${here}/peer.cpp -I${here}/../../pc ${core} ${linux} -I${ssl}/include -L${ssl}/lib -lcrypto -o ${peer}`
   return peer
 }

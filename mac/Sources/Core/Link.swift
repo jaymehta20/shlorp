@@ -39,9 +39,18 @@ public struct Found: Identifiable, Equatable, Sendable {
     /// Paired here, or introduced by another device of yours.
     public var joined: (Device) -> Void = { _ in }
 
+    /// Something big is further on its way, or came to an end.
+    public var moved: () -> Void = {}
+    public var ended: (_ clip: Data, _ how: Ended) -> Void = { _, _ in }
+
+    // Carry.swift, by the id of the copy, and `giving` by ticket
+    var offered: [Data: Data] = [:], mine: [Data: Big] = [:]
+    var getting: [Data: Getting] = [:], giving: [Data: Giving] = [:]
+    var watcher: Task<Void, Never>?, hasTidied = false, door: Door?
+
     private let name: String, kind: DeviceKind, service: String?
     private var listener: NWListener?, browser: NWBrowser?
-    private var sessions: [Data: Session] = [:]
+    private(set) var sessions: [Data: Session] = [:]
     private var waiting: [Data: [Clip]] = [:]
     private var callers: [Data: Task<Void, Never>] = [:]
     private var naps: [Data: Task<Void, Never>] = [:]
@@ -62,14 +71,16 @@ public struct Found: Identifiable, Equatable, Sendable {
         (self.circle, self.name, self.kind, self.service) = (circle, name, kind, service)
     }
 
-    private final class Session {
+    final class Session {
         let pipe: Wire
         var channel: Channel
         var sending: Data?
         /// It waits for login codes, and sleeps too deeply for that unless it hears from us.
         var dozes = false
         /// Older versions hang up when they get a file.
-        var takesFiles = false, takesSeveral = false
+        var takesFiles = false, takesSeveral = false, takesBig = false
+        /// And it did not call us.
+        var weCalled = false
         /// Somebody looks at that phone.
         var isUsed = false
         var talksUntil = ContinuousClock.now, talks = false
@@ -538,7 +549,9 @@ public struct Found: Identifiable, Equatable, Sendable {
         let channel = Channel(
             shared: try ecdh(key, theirs), pairSecret: secret,
             transcript: sha256(circle.me.id + pub + d.id + theirs), called: false)
-        try await run(Session(pipe, channel), d, known)
+        let s = Session(pipe, channel)
+        s.weCalled = true
+        try await run(s, d, known)
     }
 
     private func answerSession(_ pipe: Wire, _ id: Data, key theirs: Data) async throws {
@@ -593,6 +606,7 @@ public struct Found: Identifiable, Equatable, Sendable {
         s.post(.roster, circle.roster)
         s.post(.ping, Data([2]))  // files are welcome
         s.post(.ping, Data([6]))  // also several at once
+        s.post(.ping, Data([7]))  // and what is too big for that
         tuneAir()
         changed()
         flush(id)
@@ -610,6 +624,7 @@ public struct Found: Identifiable, Equatable, Sendable {
                 s.post(.ack, clip.id)
                 if !seen.contains(clip.id) {
                     seen = seen.suffix(200) + [clip.id]
+                    if case .big = clip.body { offered[clip.id] = id }
                     arrived(clip)
                 }
             case .ack:
@@ -622,13 +637,20 @@ public struct Found: Identifiable, Equatable, Sendable {
                 s.dozes = body.first == 1 || s.dozes
                 s.post(.pong)
                 if body.first == 3 || body.first == 4 { s.isUsed = body.first == 3 }
-                if body.first == 2 && !s.takesFiles || body.first == 6 && !s.takesSeveral {
-                    s.takesFiles = true
-                    s.takesSeveral = body.first == 6
+                let could = (s.takesFiles, s.takesSeveral, s.takesBig)
+                switch body.first {
+                case 2: s.takesFiles = true
+                case 6: (s.takesFiles, s.takesSeveral) = (true, true)
+                case 7: s.takesBig = true
+                default: break
+                }
+                if could != (s.takesFiles, s.takesSeveral, s.takesBig) {
                     changed()
                     flush(id)
                 }
             case .roster: try heard(body)
+            case .get: try asked(body, by: id, s)
+            case .files, .end: try heardAbout(kind, body)
             default: break
             }
         }
@@ -649,6 +671,7 @@ public struct Found: Identifiable, Equatable, Sendable {
     /// says it has it.
     public func send(_ clip: Clip, to chosen: [Device]? = nil) {
         guard clip.size > 0 else { return }  // nobody takes an empty one
+        if case .big(let big) = clip.body { mine[clip.id] = big }
         for d in chosen ?? devices.filter({ !$0.muted })
         where waiting[d.id]?.contains(where: { $0.id == clip.id }) != true {
             waiting[d.id, default: []].append(clip)
@@ -665,6 +688,8 @@ public struct Found: Identifiable, Equatable, Sendable {
                 c.id == sessions[id]?.sending || kept.contains { $0.body == c.body }
             }
         }
+        mine = mine.filter { mine in kept.contains { $0.body == .big(mine.value) } }
+        offered = offered.filter { offer in kept.contains { $0.id == offer.key } }
     }
 
     private func flush(_ id: Data) {
@@ -683,6 +708,7 @@ public struct Found: Identifiable, Equatable, Sendable {
         case .text, .image: true
         case .file: s.takesFiles
         case .files: s.takesSeveral
+        case .big: s.takesBig && !s.pipe.slow
         }
     }
 

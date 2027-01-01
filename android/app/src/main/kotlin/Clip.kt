@@ -1,6 +1,7 @@
 package app.shlorp
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,6 +41,8 @@ private constructor(
     private val mark: String,
     val from: String?,
     val parts: List<Part> = if (text.isEmpty()) emptyList() else listOf(Part(text, 0, size)),
+    /** Too big to be here: only its name and size are. */
+    val huge: Big? = null,
 ) {
     enum class Look {
         Text,
@@ -63,16 +66,27 @@ private constructor(
     var sent by mutableStateOf(emptyList<Device>())
     var left by mutableStateOf(emptyList<Device>())
     var flash by mutableStateOf(false) // just sent by hand
+    /** How far something huge is, while it is on its way. */
+    var moving by mutableStateOf<Progress?>(null)
+    /** Where something huge is now that it is here. */
+    var there by mutableStateOf(emptyList<File>())
+    /** The other device has all of it. */
+    var delivered by mutableStateOf(false)
+    /** For the app that opens it. */
+    var address: Uri? = null
+    /** Why it is not. */
+    var trouble by mutableStateOf<String?>(null)
     /** Secrets and login codes only stay for a while. */
     var brief = false
     var forgetAt = Long.MAX_VALUE
 
     init {
         val start = text.take(400).trim()
-        val dots = if (file == null) hidden(text) else null
+        val dots = if (file == null && huge == null) hidden(text) else null
         brief = dots != null
         look =
             when {
+                huge != null -> Look.File
                 file != null -> if (text.isEmpty()) Look.Image else Look.File
                 dots != null -> Look.Secret
                 COLOR.matches(start) -> Look.Color
@@ -93,7 +107,7 @@ private constructor(
         get() = Color(0xFF000000 or title.drop(1).toLong(16))
 
     val several
-        get() = parts.size > 1
+        get() = parts.size > 1 || huge != null && huge.count > 1
 
     val lost
         get() = file?.exists() == false
@@ -106,10 +120,11 @@ private constructor(
      */
     fun message(id: String = this.id, at: Long = this.at): ByteArray {
         val age = (System.currentTimeMillis() - at).coerceIn(0, UInt.MAX_VALUE.toLong()).toInt()
+        val start =
+            byteArrayOf(Kind.CLIP) + id.unhex() + ByteBuffer.allocate(4).putInt(age).array()
+        if (huge != null) return start + BIG + huge.bytes
         val head =
-            byteArrayOf(Kind.CLIP) +
-                id.unhex() +
-                ByteBuffer.allocate(4).putInt(age).array() +
+            start +
                 when (look) {
                     Look.Image -> byteArrayOf(IMAGE)
                     Look.File ->
@@ -160,6 +175,7 @@ private constructor(
         private const val IMAGE: Byte = 2
         private const val FILE: Byte = 3
         private const val FILES: Byte = 4
+        private const val BIG: Byte = 5
         private val COLOR = Regex("#[0-9a-fA-F]{6}")
         private val LINK = Regex("""https?://\S+|([a-z0-9-]+\.)+[a-z]{2,}/\S*""")
         private val CODE =
@@ -172,6 +188,17 @@ private constructor(
         /** Something from this phone. */
         fun of(text: String) =
             clean(text).let { Clip(randomBytes(16).hex(), it, null, it.length, "", null) }
+
+        fun of(big: Big, id: String = randomBytes(16).hex(), device: String? = null) =
+            Clip(
+                id,
+                if (big.count == 1) big.name else "${big.count} files: ${big.name}, …",
+                null,
+                1, // it is not in the history itself
+                "${big.size}",
+                device,
+                huge = big,
+            )
 
         /** Saves a picture, or a file when it has a name. Null when it is over the limit. */
         fun save(
@@ -336,11 +363,12 @@ private constructor(
             device: String,
             began: Long = System.currentTimeMillis(),
         ): Clip {
-            if (m.size < 23 || m[21] !in TEXT..FILES) throw BadMessage()
+            if (m.size < 23 || m[21] !in TEXT..BIG) throw BadMessage()
             val id = m.copyOfRange(1, 17).hex()
             val at = began - ByteBuffer.wrap(m, 17, 4).int.toUInt().toLong()
             val clip =
-                if (m[21] == FILES) {
+                if (m[21] == BIG) of(Big.from(m.copyOfRange(22, m.size)), id, device)
+                else if (m[21] == FILES) {
                     if (m.size - 22 > MAX_CLIP) throw BadMessage()
                     folder.mkdirs()
                     val file = File(folder, id)

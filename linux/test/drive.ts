@@ -122,7 +122,6 @@ async function arrives() {
   ok('it has a place of its own', path.startsWith(folderOf('PC')) && path !== pdf, uri)
   ok('byte for byte', shell(`cat '${path}'`) === 'a tax return')
 
-  await studio.say(`copyfile ${pdf}|${notes}|${inBox}`)
   await studio.say(`copyfile ${pdf}|${notes}|${pdf}`)
   await pc.until(/rows \["3 files: Tax return.pdf, Notes for Maya.txt, Tax/, 'several at once')
   const all = pasted('text/uri-list').split(/\s+/).filter(Boolean)
@@ -279,16 +278,63 @@ async function smart() {
   await pc.until(/shows \["•••• 4444"/, 'another secret')
   await pc.until(/shows \["maya/, 'is forgotten after a while', 4000)
   await pc.say('forget 600')
+}
 
-  shell(`truncate -s 65M '${inBox}/Holiday film.mov'`)
-  await pc.say(`copyfile ${inBox}/Holiday film.mov`)
-  await pc.until(/face idle.*big Holiday film.mov/, 'too big: says nothing')
+/** Over 64 MB, and folders: only offered, until somebody gets it. */
+async function somethingBig() {
+  const downloads = folderOf('PC') + '/Downloads'
+  shell(`cd ${inBox}; truncate -s 2G 'Goa 2026.mov'; truncate -s 3G Long.mov; truncate -s 900G Huge.mov
+    mkdir -p Trip/Day; for i in $(seq 300); do echo $i >Trip/Day/$i.txt; done`)
+  await pc.say(`copyfile ${inBox}/Trip`)
+  await studio.until(/rows \["Trip"/, 'a folder is offered')
+  ok('and here it says nothing', /face idle/.test(await pc.say()))
+
+  await studio.say(`copyfile ${inBox}/Goa 2026.mov`)
+  await pc.until(/rows \["Goa 2026.mov".*face news/, 'something big is offered here')
+  await shot('20-big-offer')
   await pc.say('toggle')
-  await shot('14-too-big')
-  await pc.say('copy small')
-  await pc.until(/big  \|/, 'until something else is copied')
+  await pc.until(/face list.*offer Get/, 'it can be fetched')
+  await shot('21-big-get')
+  press('Return')
+  await pc.until(/offer Stop.*progress [\d.]+ of/, 'Enter gets it')
+  await shot('22-big-moving')
   press('Escape')
-  await pc.until(/face idle/, 'closed')
+  await pc.until(/face news/, 'here', 60000)
+  await shot('23-big-here')
+  const file = downloads + '/Goa 2026.mov'
+  ok('all of it', shell(`stat -c %s '${file}'`) === String(2 * 2 ** 30))
+  const uri = 'file://' + encodeURI(file)
+  ok('and it can be pasted', pasted('text/uri-list').trim() === uri, pasted('text/uri-list'))
+  await pc.say('toggle')
+  await pc.until(/offer Show/, 'it knows where it is')
+  await shot('24-big-show')
+  press('ctrl+Return')
+  await pc.until(/face idle/, 'Ctrl Enter shows it')
+  ok('the right one', pc.lines.includes('shows ' + file))
+  shell(`rm '${file}'`)
+
+  await studio.say(`copyfile ${inBox}/Long.mov`)
+  await pc.until(/rows \["Long.mov"/, 'another one')
+  await pc.say('toggle')
+  await pc.until(/face list/, 'the list opens')
+  press('Return')
+  await pc.until(/offer Stop.*progress [1-9]/, 'on its way')
+  press('ctrl+Return')
+  await pc.until(/offer Get.*progress -/, 'Ctrl Enter stops it')
+  await sleep(500)
+  ok('nothing is left of it', shell(`ls -A ${downloads}`) === '', shell(`ls -A ${downloads}`))
+  shell(`rm ${inBox}/Long.mov`)
+  press('Return')
+  await pc.until(/offer  \|/, 'it is not there any more')
+  await shot('25-big-gone')
+
+  await studio.say(`copyfile ${inBox}/Huge.mov`)
+  await pc.until(/rows \["Huge.mov"/, 'more than fits here')
+  press('Return')
+  await sleep(500)
+  ok('does not start', /offer Get.*progress -/.test(await pc.say()))
+  await shot('26-big-no-room')
+  press('Escape')
 }
 
 async function menus() {
@@ -354,6 +400,7 @@ await test(
     await staysHere()
     await list()
     await smart()
+    await somethingBig()
     await menus()
     await icon()
     await again()

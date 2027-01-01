@@ -155,6 +155,8 @@ class Main : ComponentActivity() {
             // a picture or any other file, or several: a|b
             "load" ->
                 m.load(rest.split('|').map { android.net.Uri.fromFile(java.io.File(it)) }, ::sent)
+            "get" -> m.clips.first { it.huge != null }.let(m.link.carry::get)
+            "stop" -> m.clips.first { it.moving != null }.let(m.link.carry::stop)
             "light" -> Model.trialLight = rest == "on"
             "update" -> rest.split(' ').let { (url, key) -> m.updater.check(url, key, true) }
             "install" -> m.updater.install()
@@ -181,6 +183,13 @@ class Main : ComponentActivity() {
                     "shown ${m.shown?.clip?.title}",
                     "gone ${m.gone?.title} sent ${m.gone?.sent?.size} left ${m.gone?.left?.size}",
                     "clips ${m.clips.map { it.title }}",
+                    "huge " +
+                        m.clips
+                            .filter { it.huge != null }
+                            .map { c ->
+                                "${c.moving?.done} of ${c.huge!!.size} ${c.moving?.perSecond} " +
+                                    "waits ${c.moving?.waits} there ${c.there} ${c.trouble}"
+                            },
                     "waiting ${m.clips.count { it.left.isNotEmpty() }}",
                     "files ${java.io.File(filesDir, "copies").list()?.size}",
                     "kept ${java.io.File(filesDir, "history").list()?.size}",
@@ -232,7 +241,7 @@ private fun Home(m: Model, new: Boolean) {
     val leaving = remember { mutableStateListOf<Flight>() }
     if (flight != null && rest.width > 0)
         flight.card =
-            remember(flight, rest.size, c, flight.clip.big, flight.clip.thumb) {
+            remember(flight, rest.size, c, flight.clip.big, flight.clip.thumb, flight.clip.there) {
                 paint(
                     here,
                     flight.clip,
@@ -399,7 +408,8 @@ private fun Home(m: Model, new: Boolean) {
                                     Glyph(R.drawable.ic_down, c.ink)
                                 }
                         }
-                    } else if (file)
+                    } else if (flight.clip.huge != null) Carrying(m, flight.clip)
+                    else if (file)
                         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                             val acts =
                                 if (flight.clip.several) listOf("Save all" to m::save)
@@ -475,6 +485,16 @@ private fun Home(m: Model, new: Boolean) {
                                 else "Then open Shlorp to send it to " +
                                     if (all.size == 1) all[0].name else "your devices",
                             )
+                        g.huge != null && g.moving != null ->
+                            Column {
+                                Box(Modifier.weight(1f)) { Calm("On its way", g.title) }
+                                Carrying(m, g)
+                            }
+                        g.huge != null && g.trouble != null ->
+                            Calm("It did not get there", g.trouble!!)
+                        g.huge != null && g.delivered ->
+                            Calm("On " + names(g.sent), "It is in Downloads there")
+                        g.left.isEmpty() && g.huge != null -> Calm("On its way", "Almost there")
                         g.left.isEmpty() ->
                             Calm(
                                 if (g.sent.size > 1 && g.sent.size == all.size)

@@ -1,5 +1,6 @@
 // The Windows clipboard. Windows says when something was copied, so nothing here ever polls.
 #include "win.h"
+#include "../pc/disk.h"
 #include <algorithm>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -46,14 +47,15 @@ static Wide filesFolder() {
 static bool isThere(const Wide &path) {
   return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
-/// Windows means a device by these.
-static bool isDevice(const Wide &name) {
-  Wide stem = name.substr(0, name.find(L'.')), three = stem.substr(0, 3);
-  auto is = [&](const Wide &s, const wchar_t *what) { return !lstrcmpiW(s.c_str(), what); };
-  return is(stem, L"CON") || is(stem, L"PRN") || is(stem, L"AUX") || is(stem, L"NUL") ||
-         (stem.size() == 4 && iswdigit(stem[3]) && (is(three, L"COM") || is(three, L"LPT")));
-}
 Board::Paths Board::place(const Clip &c) {
+  if (c.big) {
+    Paths all;
+    for (auto &path : c.big->paths) {
+      all.push_back(wide(path));
+      std::replace(all.back().begin(), all.back().end(), L'/', L'\\');
+    }
+    return all;
+  }
   if (auto i = files.find(c.id);
       i != files.end() && std::all_of(i->second.begin(), i->second.end(), isThere))
     return i->second;
@@ -63,21 +65,13 @@ Board::Paths Board::place(const Clip &c) {
   CreateDirectoryW(own.c_str(), nullptr);
   Paths all;
   for (auto &file : c.files()) {
-    Wide name = wide(file.name), path = own + (isDevice(name) ? L"_" : L"") + name;
+    Wide path = own + wide(allowed(file.name));
     if (!writeFile(path, c.inside(file))) {
       wipe(own);
       return {};
     }
     all.push_back(path);
-    if (c.from.empty()) continue;
-    // the same care as with a download, when somebody opens a program
-    HANDLE h = CreateFileW((path + L":Zone.Identifier").c_str(), GENERIC_WRITE, 0, nullptr,
-                           CREATE_ALWAYS, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) continue;
-    static const char zone[] = "[ZoneTransfer]\r\nZoneId=3\r\n";
-    DWORD n;
-    WriteFile(h, zone, sizeof zone - 1, &n, nullptr);
-    CloseHandle(h);
+    if (!c.from.empty()) markAsDownload(path);
   }
   return files[c.id] = all;
 }
@@ -192,28 +186,36 @@ void Board::read(int tries) {
     });
   }
 }
-/// Folders stay here, and so does what comes with one.
+/// Up to 64 MB goes by itself. What is bigger, and a folder, is only offered.
 void Board::readFiles() {
   Bytes how = data(effect());
   if (how.size() >= 4 && *(const DWORD *)how.data() == DROPEFFECT_MOVE) return;  // it was cut
   auto drop = (HDROP)GetClipboardData(CF_HDROP);
   UINT count = drop ? DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0) : 0;
-  if (!count || count > maxFiles) return;
+  if (!count) return;
+  bool isBig = count > maxFiles;
   std::vector<std::pair<Wide, Bytes>> all;  // where it is, and its name
   uint64_t size = 0;
   for (UINT i = 0; i < count; i++) {
     wchar_t path[1024];
     WIN32_FILE_ATTRIBUTE_DATA a{};
     if (!DragQueryFileW(drop, i, path, 1024) ||
-        !GetFileAttributesExW(path, GetFileExInfoStandard, &a) ||
-        a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        !GetFileAttributesExW(path, GetFileExInfoStandard, &a))
       return;
+    isBig |= (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     Wide p = path;
     all.emplace_back(p, narrow(p.substr(p.find_last_of(L"\\/") + 1).c_str()));
     size += uint64_t(a.nFileSizeHigh) << 32 | a.nFileSizeLow;
     if (count > 1) size += all.back().second.size() + 5;
   }
-  if (size > maxClip) return tooBig(count > 1 ? std::to_string(count) + " files" : all[0].second);
+  if (isBig || size > maxClip) {
+    std::vector<Bytes> paths;
+    for (auto &[path, name] : all) {
+      paths.push_back(narrow(path.c_str()));
+      std::replace(paths.back().begin(), paths.back().end(), '\\', '/');
+    }
+    return offer(paths);
+  }
   background([this, all]() -> Do {
     std::vector<File> files;
     size_t bytes = 0;
@@ -233,8 +235,22 @@ void Board::readFiles() {
     return [this, c] { got(c); };
   });
 }
+void Board::offer(const std::vector<Bytes> &paths) {
+  Bytes home = narrow(known(FOLDERID_Profile).c_str()) + "/";
+  std::replace(home.begin(), home.end(), '\\', '/');
+  for (auto &path : paths)  // nobody means everything there is
+    if (home.starts_with(path + "/")) return;
+  background([this, paths, mine = turn]() -> Do {
+    return [this, mine, paths, big = Big::of(paths)] {
+      if (mine != turn) return;
+      if (big) return got(Clip::offer(*big));
+      tooBig(paths.size() > 1 ? std::to_string(paths.size()) + " files"
+                              : paths[0].substr(paths[0].rfind('/') + 1));
+    };
+  });
+}
 void Board::got(const Clip &c) {
-  Bytes sum = sha256(c.text() + c.name);
+  Bytes sum = sha256(c.text() + c.name + c.title);
   int64_t now = steadyMs();
   if (sum == lastSum && now - lastAt < 1000)
     return;  // Excel and others announce one copy several times

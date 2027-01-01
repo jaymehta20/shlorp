@@ -288,10 +288,14 @@ fun paint(c: Context, clip: Clip, w: Int, h: Int, pad: Int, dp: Float, colors: C
             }
         Clip.Look.File -> {
             bottom(lay(clip.title, type(28f), 3), 28 * dp)
-            val kind = clip.file!!.extension.uppercase()
-            val size = Formatter.formatShortFileSize(c, clip.size.toLong())
-            val more = if (clip.several || kind == "BIN" || kind.length > 5) size else "$kind, $size"
-            bottom(lay(more, type(16f, 400, .78f), 1))
+            val name = clip.huge?.name ?: clip.file!!.name
+            val kind = name.substringAfterLast('.', "bin").uppercase()
+            val size = Formatter.formatShortFileSize(c, clip.huge?.size ?: clip.size.toLong())
+            val more =
+                if (clip.huge?.isFolder == true && !clip.several) "Folder, $size"
+                else if (clip.several || kind == "BIN" || kind.length > 5) size else "$kind, $size"
+            val where = if (clip.there.isEmpty()) more else "$more, in Downloads"
+            bottom(lay(where, type(16f, 400, .78f), 1))
         }
         Clip.Look.Color -> {
             val n = back.toArgb()

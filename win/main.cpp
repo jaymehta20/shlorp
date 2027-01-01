@@ -40,6 +40,8 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     }
     case WM_NET:
       ready(Sock(wp));
+      // with many calls at once the next one sometimes went unsaid, and then all after it
+      if (WSAGETSELECTEVENT(lp) == FD_ACCEPT) watch(Sock(wp));
       return 0;
     case WM_TIMER:
       runTimers();

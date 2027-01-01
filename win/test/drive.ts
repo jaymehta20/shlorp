@@ -2,7 +2,7 @@
 // Run: win/test/wine.sh once, then: win/build.sh debug && mac/build.sh debug &&
 // bun win/test/drive.ts photo.jpg (a small one). Pictures go to shots/.
 // Wine cannot show Bonjour, the real taskbar, soft shadows or Hindi letters: those need a real PC.
-import { copyFileSync, rmSync, truncateSync, writeFileSync } from 'fs'
+import { copyFileSync, rmSync, writeFileSync } from 'fs'
 import { type App, mac, ok, sha256, shotsIn, sleep, test } from '../../test/kit'
 import { shell, thisMac, windowsApp } from './wine'
 
@@ -221,16 +221,53 @@ async function smart() {
   await pc.until(/rows \["•••• 4444"/, 'another secret')
   await pc.until(/rows \["maya/, 'is forgotten after a while', 4000)
   await pc.say('forget 600')
-  writeFileSync(shots + '/Holiday film.mov', '')
-  truncateSync(shots + '/Holiday film.mov', 65 << 20)
-  await pc.say('copyfile ' + inWine('Holiday film.mov'))
-  await pc.until(/idle.*big Holiday film.mov/, 'too big: says nothing')
-  await pc.say('open')
+}
+
+/** Over 64 MB, and folders: only offered, until somebody gets it. */
+async function somethingBig() {
+  const [arrowDown, enter] = [40, 13]
+  const inBox = '/tmp/shl-Studio'
+  shell(`cd ${inBox}; truncate -s 1G 'Goa 2026.mov'
+    mkdir -p Trip/Day; for i in $(seq 100); do echo $i >Trip/Day/$i.txt; done`)
+  await pc.say(`copyfile Z:${inBox}/Trip`)
+  await studio.until(/rows \["Trip"/, 'a folder is offered')
+  ok('and here it says nothing', /\| idle/.test(await pc.say()))
+
+  await studio.say(`copyfile Z:${inBox}/Goa 2026.mov`)
+  await pc.until(/news.*rows \["Goa 2026.mov"/, 'something big is offered here')
   await sleep(500)
-  await shot('13-too-big')
-  await pc.say('copy small')
-  await pc.until(/big  \|/, 'until something else is copied')
-  await pc.say('close')
+  await pc.shot(inWine('20-big-offer.png'), 15)
+  await pc.say('open')
+  await pc.until(/offer Get/, 'it can be fetched')
+  await sleep(500)
+  await shot('21-big-get')
+  await pc.say('key ' + enter)
+  await pc.until(/offer Stop.*progress [1-9]/, 'Enter gets it')
+  await shot('22-big-moving')
+  await pc.say('control ' + enter)
+  await pc.until(/offer Get.*progress -/, 'Ctrl Enter stops it')
+  await sleep(500)
+  ok('nothing is left of it', shell('ls -A /tmp/shl-PC/Downloads') === '')
+  await pc.say('key ' + enter)
+  await pc.until(/offer Show.*board \S+Downloads\\Goa 2026.mov/, 'and again, all of it', 60000)
+  await shot('23-big-here')
+  const size = shell("stat -c %s '/tmp/shl-PC/Downloads/Goa 2026.mov'")
+  ok('as big as it was', size === String(2 ** 30), size)
+  await pc.say('control ' + enter)
+  await pc.until(/\| idle/, 'Ctrl Enter shows it')
+  ok(
+    'the right one',
+    pc.lines.some((l) => /^shows \S+Downloads\/Goa 2026.mov/.test(l)),
+  )
+  await studio.say('open')
+  await studio.say('key ' + arrowDown)
+  await studio.say('key ' + enter)
+  await studio.until(/at 1 .*offer Show/, 'the folder gets there too', 20000)
+  ok('under something newer', /board \S+Goa 2026.mov/.test(await studio.say()))
+  const count = shell('ls /tmp/shl-Studio/Downloads/Trip/Day/*.txt | wc -l')
+  ok('every file', count === '100', count)
+  await studio.say('close')
+  shell(`rm '${inBox}/Goa 2026.mov' '/tmp/shl-PC/Downloads/Goa 2026.mov'`)
 }
 
 /** The keys that Windows makes have to work with the ones of the Mac. */
@@ -273,6 +310,7 @@ await test(
     await list()
     await lookCloser()
     await smart()
+    await somethingBig()
     await withTheMac()
     await awayAndBack()
     await again()

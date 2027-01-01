@@ -42,6 +42,7 @@ struct Item {   // in a menu
 };
 
 void openLink(const Bytes &);  // given by the system: in the browser, or the mail app
+void showFiles(const std::vector<Bytes> &paths);  // and this: in the folder they are in
 
 struct App {
   App(Circle, Bytes name);
@@ -65,6 +66,9 @@ struct App {
   Bytes offer(const Clip &) const;  // what it is good for besides pasting: a word, or nothing
   void takeOffer(const Clip &);
   std::function<void(const Bytes &)> openLink = ::openLink;  // tests only look
+  std::function<void(const std::vector<Bytes> &)> showFiles = ::showFiles;
+  std::map<Bytes, Bytes> troubles;  // why something big did not get here
+  static bool isFar(const Clip &c) { return c.big && c.big->paths.empty(); }
   Bytes tooBig;           // the name of what is on the clipboard and too big to send
   int forgetAfter = 600;  // seconds, for secrets and login codes
   void copyExample();     // for who cannot think of anything to copy
@@ -144,6 +148,9 @@ struct App {
   bool checking = false, askedForUpdate = false;
   int64_t checkedAt = 0;
   void arrived(const Clip &);
+  void get(const Clip &);
+  void ended(const Bytes &id, Ended, std::vector<Bytes> paths);
+  void sayOn(const Bytes &id);  // Sent, for a moment
   void refresh(bool animated = true);
   void endNews(int id);
   void move(int by);
@@ -189,9 +196,10 @@ extern App *app;
 inline constexpr const char *example = "Who’s a good dog?";
 constexpr float rowHeight = 44;
 Bytes age(int64_t date);
+Bytes amount(uint64_t bytes);
+Bytes words(const Progress &);  // 1.2 of 4.2 GB · 12 s left
 
 // ---- given by the system
-void post(Do);                         // runs on the main thread, from any thread
 void background(std::function<Do()>);  // elsewhere; what it returns runs on the main thread
 Bytes resource(int id);     // 1 the husky, 2 blinking, 3 for the menu bar, 4 the code for a phone's
                             // camera, 400 to 600 the font
@@ -207,6 +215,7 @@ void announce(const Bytes &name, uint16_t port, const Bytes &id);
 void goodbye();
 void speak(const Bytes &);  // for people who listen instead of look
 bool wantsNoMotion();       // someone turned animations off
+Bytes downloads();          // the folder for what comes from elsewhere
 bool opensAtLogin();
 void setOpensAtLogin(bool);
 void popUp(std::vector<Item>);  // a menu at the mouse

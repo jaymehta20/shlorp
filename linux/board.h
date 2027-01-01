@@ -31,6 +31,7 @@ struct Board {
   std::map<Bytes, Paths> files;  // the pasted ones: a file needs a place and its name
   Paths place(const Clip &);     // nothing: no room on the disk
   void gotFiles(const Bytes &list);
+  void offer(const Paths &);
 };
 std::unique_ptr<Clipboard> x11(Board &);
 std::unique_ptr<Clipboard> wayland(Board &);  // null when this desktop does not let us look

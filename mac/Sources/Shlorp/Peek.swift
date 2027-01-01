@@ -7,10 +7,11 @@ struct Peek: Equatable {
     enum What: Equatable {
         case text(String)
         case color(UInt32)
-        case files([Clip.File])
+        case files([Item])
         /// Its shape is known at once, and the picture itself a moment later.
         case picture(CGImage?)
     }
+    struct Item: Equatable { let name: String, size: Int }
     let clip: Clip
     var what: What
     let detail: String
@@ -54,11 +55,17 @@ struct Peek: Equatable {
                 (what, _, tall) = text(words)
                 detail = "\(name), \(size(data.count))"
             } else {
-                (what, detail, tall) = (.files(clip.files), size(data.count), 60)
+                (what, detail, tall) = (
+                    .files([Item(name: clip.title, size: data.count)]), size(data.count), 60
+                )
             }
         case (.files(let all), _):
-            (what, tall) = (.files(all), CGFloat(all.count) * 44 + 16)
+            what = .files(all.map { Item(name: $0.name, size: $0.data.count) })
+            tall = CGFloat(all.count) * 44 + 16
             detail = "\(all.count) files, \(size(clip.size))"
+        case (.big(let big), _):
+            what = .files([Item(name: clip.title, size: big.size)])
+            (detail, tall) = (size(big.size), 60)
         }
         height = min(Self.tallest, max(44, tall.rounded(.up))) + Self.foot
     }
@@ -97,7 +104,7 @@ struct PeekView: View {
                                     Text(file.name).font(.shlorp(14)).lineLimit(1)
                                         .truncationMode(.middle)
                                     Spacer(minLength: 0)
-                                    Text(file.data.count.formatted(.byteCount(style: .file)))
+                                    Text(file.size.formatted(.byteCount(style: .file)))
                                         .font(.shlorp(12)).foregroundStyle(Color.soft)
                                 }.padding(.horizontal, 14).frame(height: 44)
                             }

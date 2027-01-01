@@ -16,6 +16,7 @@ struct AppDoor : Door {
       put(history.clips[0]);
     };
     app->openLink = [](const Bytes &to) { printf("opens %s\n", to.c_str()); };
+    app->showFiles = [](auto &paths) { printf("shows %s\n", paths[0].c_str()); };
   }
 
  private:
@@ -35,24 +36,26 @@ struct AppDoor : Door {
     command += " >/dev/null 2>&1 &";
     if (system(command.c_str())) printf("cannot copy\n");
   }
-  void copy(const Clip &c) override {
-    if (c.image)
-      offer({{c.text().starts_with("\x89PNG") ? "image/png" : "image/jpeg", c.text()}});
-    else if (c.look != Look::file)
-      offer({{"text/plain;charset=utf-8", c.text()}});
-  }
-  void other(const Bytes &word, const Bytes &rest) override {
-    if (word == "copyfile" || word == "cutfile") {
-      Bytes list, gnome = word == "cutfile" ? "cut" : "copy";
-      std::stringstream paths(rest);
-      for (Bytes path; std::getline(paths, path, '|');) {
-        char *uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
-        list += Bytes(uri) + "\r\n";
-        gnome += "\n" + Bytes(uri);
-        g_free(uri);
-      }
-      offer({{"text/uri-list", list}, {"x-special/gnome-copied-files", gnome}});
+  void offerFiles(const Bytes &how, const Bytes &all) {
+    Bytes list, gnome = how;
+    std::stringstream paths(all);
+    for (Bytes path; std::getline(paths, path, '|');) {
+      char *uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+      list += Bytes(uri) + "\r\n";
+      gnome += "\n" + Bytes(uri);
+      g_free(uri);
     }
+    offer({{"text/uri-list", list}, {"x-special/gnome-copied-files", gnome}});
+  }
+  void copy(const Clip &c) override {
+    offer({{!c.image                          ? "text/plain;charset=utf-8"
+            : c.text().starts_with("\x89PNG") ? "image/png"
+                                              : "image/jpeg",
+            c.text()}});
+  }
+  void copyFiles(const Bytes &all) override { offerFiles("copy", all); }
+  void other(const Bytes &word, const Bytes &rest) override {
+    if (word == "cutfile") offerFiles("cut", rest);
     if (word == "secret") offer({{"UTF8_STRING", rest}, {"x-kde-passwordManagerHint", "secret"}});
     if (word == "open") app->openUp(false);
     if (word == "toggle") app->toggle();
@@ -75,13 +78,19 @@ struct AppDoor : Door {
       printf("speed open: middle %d us, worst %d us\n", int(all[20]), int(all[39]));
     }
   }
+  static Bytes progress() {
+    for (auto &c : app->rows)
+      if (auto p = app->link.progress(c.id)) return words(*p);
+    return "-";
+  }
   Bytes more() override {
     static const char *faces[] = {"idle", "news", "list", "looking", "code", "first"};
     Bytes s = Bytes(" | face ") + faces[int(app->face)] + " | at " + std::to_string(app->at()) +
               " | offer " + (app->at() < 0 ? "" : app->offer(app->rows[size_t(app->at())])) +
-              " | big " + app->tooBig + " | tall " + std::to_string(int(app->listHeight())) +
-              " | peek " + (app->peek ? app->peek->detail : "-") + " | search [" + app->query +
-              "] | update " + (app->update ? app->update->version : "-") + " | shows [";
+              " | big " + app->tooBig + " | progress " + progress() + " | tall " +
+              std::to_string(int(app->listHeight())) + " | peek " +
+              (app->peek ? app->peek->detail : "-") + " | search [" + app->query + "] | update " +
+              (app->update ? app->update->version : "-") + " | shows [";
     for (auto &c : app->rows)
       s += "\"" + c.title + "\" ";
     // where a test can click, from the middle of the top edge

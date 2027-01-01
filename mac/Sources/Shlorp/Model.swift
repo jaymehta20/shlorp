@@ -5,6 +5,8 @@ import Observation
 /// What the notch is showing.
 enum Face: Equatable {
     case idle, list, allow
+    /// Something big is on its way, and the list is closed.
+    case carrying
     case looking([Found], asking: String?)
     case code(String, agreed: Bool)
     case news(News)
@@ -29,6 +31,9 @@ struct News: Equatable {
     /// A word on one row for a moment, such as Sent.
     private(set) var note: (id: Data, says: String)?
     private(set) var offers: [Data: Offer] = [:]
+    /// How far something big is, and why one did not get here.
+    private(set) var progress: [Data: Carried] = [:]
+    private(set) var troubles: [Data: String] = [:]
     /// The name of what is on the clipboard and too big to send.
     private(set) var tooBig: String?
     private(set) var isReading = false
@@ -79,6 +84,7 @@ struct News: Equatable {
     @ObservationIgnored private var words: [Data: String] = [:]
     @ObservationIgnored private var reader: Task<Void, Never>?
     @ObservationIgnored var forgetAfter = Duration.seconds(600)
+    @ObservationIgnored private var carrySince = ContinuousClock.now
     @ObservationIgnored var open: @MainActor (Offer) -> Void = { $0.open() }
     /// The mouse is on the news: then it stays.
     @ObservationIgnored var reading = false
@@ -87,6 +93,8 @@ struct News: Equatable {
         (self.link, self.clipboard, self.shelf) = (link, clipboard, shelf)
         link.changed = { [unowned self] in linkChanged() }
         link.arrived = { [unowned self] in arrived($0) }
+        link.moved = { [unowned self] in moved() }
+        link.ended = { [unowned self] in ended($0, $1) }
         link.joined = { [unowned self] device in
             askAllow = !clipboard.allowed
             let n = link.devices.count
@@ -181,6 +189,18 @@ struct News: Equatable {
         clipboard.look()  // something copied here a moment ago must not be lost under this one
         arrivedID = clip.id
         add(clip)
+        if case .big(let big) = clip.body {
+            // somebody with a phone means it, so it comes by itself
+            let comes = link.devices.contains { $0.name == clip.from && $0.kind.isPhone }
+            if comes { link.get(clip, into: Saved.downloads) }
+            guard !isOpen, !clip.late else { return }
+            let size = big.size.formatted(.byteCount(style: .file))
+            return tell(
+                News(
+                    title: clip.title,
+                    detail: "\(size) from \(clip.from ?? "")" + (comes ? " is coming" : ""),
+                    clip: clip))
+        }
         // it waited too long, or while something newer was copied
         guard history.clips.first?.id == clip.id, !clip.late else { return }
         clipboard.put(clip)
@@ -190,6 +210,47 @@ struct News: Equatable {
                     title: clip.title,
                     detail: devices.count > 1
                         ? "Ready to paste, from \(clip.from ?? "")" : "Ready to paste", clip: clip))
+        }
+    }
+
+    private func get(_ clip: Clip) {
+        troubles[clip.id] = nil
+        link.get(clip, into: Saved.downloads)
+    }
+    private func moved() {
+        if progress.isEmpty { carrySince = .now }
+        progress = history.clips.reduce(into: [:]) { $0[$1.id] = link.progress(of: $1.id) }
+        update()
+    }
+    private func ended(_ id: Data, _ how: Ended) {
+        progress[id] = nil
+        defer { update() }
+        guard let clip = history.clips.first(where: { $0.id == id }),
+            case .big(var big) = clip.body
+        else { return }
+        switch how {
+        case .here(let urls):
+            big.urls = urls
+            history.replace(id, .big(big))
+            refresh()
+            guard let now = history.clips.first(where: { $0.id == id }) else { return }
+            // unless something was copied while it came
+            let isNewest = history.clips.first?.id == id
+            if isNewest { clipboard.put(now) }
+            if !isOpen {
+                tell(
+                    News(
+                        title: now.title,
+                        detail: isNewest ? "Ready to paste" : "Saved in Downloads", clip: now))
+            }
+        case .sent: say("Sent", on: id)
+        case .stopped: break
+        case .gone: troubles[id] = "Not there any more"
+        case .noRoom: troubles[id] = "Not enough room"
+        case .failed: troubles[id] = "Could not be saved"
+        }
+        if let trouble = troubles[id], !isOpen {
+            tell(News(title: clip.title, detail: trouble))
         }
     }
 
@@ -227,17 +288,22 @@ struct News: Equatable {
         let ids = Set(history.clips.map(\.id))
         brief.formIntersection(ids)
         if isLoaded {
-            shelf.keep(history.clips.filter { !brief.contains($0.id) }, link.circle.me)
+            shelf.keep(
+                history.clips.filter {
+                    if case .big = $0.body { false } else { !brief.contains($0.id) }
+                }, link.circle.me)
         }
         thumbs = thumbs.filter { ids.contains($0.key) }
         offers = offers.filter { ids.contains($0.key) }
         words = words.filter { ids.contains($0.key) }
+        troubles = troubles.filter { ids.contains($0.key) }
         clipboard.tidy(keeping: ids)
         link.keepWaiting(history.clips)
     }
     /// Only from this list. What the clipboard has stays there.
     func remove(_ id: Data) {
         let at = rows.firstIndex { $0.id == id }
+        link.stop(id)
         history.remove(id)
         refresh()
         if selected == id { selected = rows.isEmpty ? nil : rows[min(at ?? 0, rows.count - 1)].id }
@@ -272,6 +338,10 @@ struct News: Equatable {
     /// in.
     func copySelected(byKeyboard: Bool = false) {
         guard justCopied == nil, let clip = rows.first(where: { $0.id == selected }) else { return }
+        if isFar(clip) {
+            if offer(for: clip.id) == .get { get(clip) }
+            return
+        }
         clipboard.put(clip)
         if byKeyboard { return close(animated: false) }
         justCopied = clip.id
@@ -295,7 +365,16 @@ struct News: Equatable {
         }
     }
 
+    /// Big, and not on this Mac.
+    func isFar(_ clip: Clip) -> Bool {
+        if case .big(let big) = clip.body { big.urls.isEmpty } else { false }
+    }
     func offer(for id: Data) -> Offer? {
+        if let clip = history.clips.first(where: { $0.id == id }), case .big(let big) = clip.body {
+            if progress[id] != nil { return .stop }
+            if big.urls.isEmpty { return link.canGet(id) ? .get : nil }
+            return clip.from == nil ? nil : .show(big.urls)
+        }
         let offer = offers[id]
         return offer == .send && devices.isEmpty ? nil : offer
     }
@@ -304,12 +383,15 @@ struct News: Equatable {
         guard let clip = clip ?? rows.first(where: { $0.id == selected }),
             let offer = offer(for: clip.id)
         else { return }
+        if offer == .get { return get(clip) }
+        if offer == .stop { return link.stop(clip.id) }
         if offer == .send { return send(clip, to: link.devices.filter { !$0.muted }) }
         close(animated: false)
         open(offer)
     }
 
     func clear() {
+        progress.keys.forEach(link.stop)
         history.clear()
         refresh()
         stopLooking()
@@ -506,6 +588,8 @@ struct News: Equatable {
                     .list
                 } else if lesson == .copy, let device = link.devices.first {
                     .first(phone: device.kind.isPhone)
+                } else if !progress.isEmpty, carrySince < .now - .seconds(1.5) {
+                    .carrying
                 } else {
                     .idle
                 }

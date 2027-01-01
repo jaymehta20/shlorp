@@ -12,6 +12,10 @@ enum Saved {
     static let folder =
         ProcessInfo.processInfo.environment["SHLORP_TEST"].map { URL(fileURLWithPath: $0) }
         ?? URL.applicationSupportDirectory.appending(path: "Shlorp")
+    /// Where big things go.
+    static let downloads =
+        ProcessInfo.processInfo.environment["SHLORP_TEST"] == nil
+        ? URL.downloadsDirectory : folder.appending(path: "Downloads")
     private static let file = folder.appending(path: "devices.json")
     static func load() -> Circle {
         if let data = try? Data(contentsOf: file) {

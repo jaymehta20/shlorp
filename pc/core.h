@@ -40,6 +40,8 @@ Bytes pairingCode(const Bytes &shared, const Bytes &transcript);
 
 // ---- given by the app
 void watch(Sock);  // from now on call ready(s) when something can be read or written
+void unwatch(Sock);
+void post(Do);  // runs on the main thread, from any thread
 bool containsText(const Bytes &text, const Bytes &words);  // both UTF-8, capitals do not matter
 struct Blob {
   const char *data = nullptr;
@@ -66,6 +68,17 @@ enum class Look { text, link, code, image, file, color, secret };
 struct File {
   Bytes name, data;
 };
+/// Over the limit, or a folder. Only its name and size go to the others, until somebody gets it.
+struct Big {
+  Bytes name;  // of the first thing that was copied
+  uint64_t size = 0;
+  uint16_t count = 1;  // files and folders that were copied together
+  bool isFolder = false;
+  std::vector<Bytes> paths;  // where it is here. Nothing: only on the other device
+  bool operator==(const Big &) const = default;
+  /// Looks through the folders, so not on the main thread. Nothing: too many files, or none.
+  static std::optional<Big> of(const std::vector<Bytes> &paths);
+};
 struct Clip {
   /// One of several files that were copied at once: a part of the body.
   struct Part {
@@ -82,12 +95,14 @@ struct Clip {
   Bytes title;
   Bytes name;  // only one file has one
   std::vector<Part> parts;
+  std::optional<Big> big;
   bool late = false;  // it waited at another computer for so long that nobody expects it any more
   Clip() = default;
   Clip(bool image, Bytes data, Bytes from = "", Bytes id = "", int64_t date = 0, Bytes name = "");
   /// Two files or more. Throws when there is something wrong with them.
   static Clip several(Bytes packed, Bytes from = "", Bytes id = "", int64_t date = 0);
   static Bytes pack(const std::vector<File> &);
+  static Clip offer(Big, Bytes from = "", Bytes id = "", int64_t date = 0);
   std::vector<Part> files() const;  // also when it is only one
   Bytes inside(const Part &p) const { return Bytes(body->data + p.at, p.size); }
   bool same(const Clip &o) const;
@@ -152,8 +167,20 @@ struct Found {
   bool operator==(const Found &) const = default;
 };
 
+/// How far something big is.
+struct Progress {
+  uint64_t done = 0, total = 0;
+  double perSecond = 0;
+  bool waits = false;    // the other device is away right now
+  bool leaving = false;  // from here to there
+  float part() const { return total ? float(double(done) / double(total)) : 0; }
+};
+/// gone: it was moved or changed there, or that one started again. failed: cannot be saved here.
+enum class Ended { here, sent, stopped, gone, noRoom, failed };
+
 struct Pipe;
 struct Session;
+struct Lane;
 /// Finds your devices, pairs with new ones, stays connected to all of them, and makes sure every
 /// copy arrives.
 struct Link {
@@ -193,6 +220,15 @@ struct Link {
   void check();
   void wakePhones();
   void keepAwake(int64_t ms);
+
+  // carry.cpp: something big
+  Do moved = [] {};  // it is further on its way
+  std::function<void(const Bytes &clip, Ended, std::vector<Bytes> paths)> ended = [](auto &, Ended,
+                                                                                     auto) {};
+  std::optional<Progress> progress(const Bytes &clip) const;
+  bool canGet(const Bytes &clip) const { return offered.count(clip); }
+  void get(const Clip &, const Bytes &folder);
+  void stopCarrying(const Bytes &clip);  // on either side
 
  private:
   using P = std::shared_ptr<Pipe>;
@@ -235,6 +271,33 @@ struct Link {
   void drop(Bytes id);
   void rosterChanged();
   void flush(const Bytes &id);
+
+  // carry.cpp
+  struct Getting;
+  struct Giving;
+  using G = std::shared_ptr<Getting>;
+  std::map<Bytes, Bytes> offered;  // by the id of the copy: who has it
+  std::map<Bytes, Big> mine;
+  std::map<Bytes, G> getting;
+  std::map<Bytes, std::shared_ptr<Giving>> giving;  // by ticket
+  bool ticking = false, hasTidied = false;
+  void ask(G);
+  void files(G, uint16_t port, Bytes list);
+  void fill(G, std::shared_ptr<Lane>);
+  void again(G);
+  void allHere(G);
+  void finish(G, Ended, std::vector<Bytes> paths = {});
+  bool isOn(const G &, const Bytes &ticket) const;
+  void asked(const Bytes &id, const Bytes &body);
+  void give(const Bytes &ticket, std::shared_ptr<Lane>);
+  void letGo(const Bytes &ticket);
+  void heardAbout(int kind, const Bytes &body);
+  void open(const Bytes &to, uint16_t port, const Bytes &ticket,
+            std::function<void(std::shared_ptr<Lane>)>);
+  bool knows(const Bytes &ticket) const;
+  void came(const Bytes &ticket, std::pair<Sock, Bytes>);
+  void tick();
+  void stopAll();
 };
 Bytes tidy(Bytes name);
 Bytes fileName(const Bytes &);  // safe on every system: it can come from another device

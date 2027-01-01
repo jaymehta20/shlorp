@@ -10,7 +10,7 @@ public let maxFrame = maxClip + 1024
 
 public enum Kind: UInt8 {
     case hello = 1
-    case clip, ack, confirm, ping, pong, roster
+    case clip, ack, confirm, ping, pong, roster, get, files, end
 }
 
 public enum WireError: Error { case badMessage, closed, refused }

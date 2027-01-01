@@ -112,7 +112,8 @@ import SwiftUI
             notch = CGSize(width: 150, height: max(24, s.frame.maxY - s.visibleFrame.maxY))
         }
         black.subviews.forEach { $0.removeFromSuperview() }
-        let host = Host(rootView: NotchView(model: model, notch: notch, menu: menu))
+        let host = Host(
+            rootView: NotchView(model: model, notch: notch, isReal: hasNotch, menu: menu))
         host.sizingOptions = []
         host.frame = black.bounds.offsetBy(dx: 0, dy: -inset)
         black.addSubview(host)
@@ -144,6 +145,7 @@ import SwiftUI
     }
 
     private func settle() {
+        if face == .carrying { return resize(NotchView.size(model, face, notch: notch)) }
         guard face == .idle else { return }
         under = false
         stage.layer?.removeAnimation(forKey: "drop")
@@ -157,7 +159,13 @@ import SwiftUI
         let calm = !animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let wasUnder = under
         if next != .idle {
-            if case .news = next { under = false } else { under = underIcon && icon() != nil }
+            if next == .carrying {
+                under = false
+            } else if case .news = next {
+                under = false
+            } else {
+                under = underIcon && icon() != nil
+            }
         }
         let appears = next != .idle && (face == .idle || under != wasUnder)
         if appears {
@@ -182,7 +190,8 @@ import SwiftUI
         }
 
         if under, appears || next == .idle { return drop(next, animated: !calm) }
-        let to = path(NotchView.size(model, next, notch: notch), open: next != .idle)
+        let to = path(
+            NotchView.size(model, next, notch: notch), open: next != .idle && next != .carrying)
         let from = mask.presentation()?.path ?? mask.path
         let growing = to.boundingBox.height > (from?.boundingBox.height ?? 0)
         CATransaction.begin()
@@ -191,7 +200,7 @@ import SwiftUI
         CATransaction.setCompletionBlock { [weak self] in
             MainActor.assumeIsolated { if let self, self.turn == mine { self.settle() } }
         }
-        let lift: Float = next == .idle ? 0 : 0.45
+        let lift: Float = next == .idle || next == .carrying ? 0 : 0.45
         let was = shadow.presentation()?.shadowOpacity ?? shadow.shadowOpacity
         (mask.path, shadow.shadowPath, shadow.shadowOpacity) = (to, to, lift)
         if !calm {
@@ -215,7 +224,7 @@ import SwiftUI
     private func focus(_ next: Face) {
         if next == .list {
             panel.makeKeyAndOrderFront(nil)
-        } else if next != .idle {
+        } else if next != .idle, next != .carrying || !panel.isKeyWindow {
             panel.orderFrontRegardless()
         } else if panel.isKeyWindow {  // hands the keyboard straight back to the app you were in
             panel.orderOut(nil)

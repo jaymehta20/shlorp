@@ -23,6 +23,7 @@ import UniformTypeIdentifiers
     private let folder = FileManager.default.temporaryDirectory.appending(
         path: Saved.folder.lastPathComponent + "-files")
     private var files: [Data: [URL]] = [:]
+    private var counting: Task<Void, Never>?
     /// Ours, and still on the clipboard.
     private var last: Data?
     /// On everything we put there, with the id of the copy.
@@ -148,26 +149,25 @@ import UniformTypeIdentifiers
         return !isBack || lastCopied != before
     }
 
-    /// Folders stay here, and so does what comes with one.
+    /// Up to 64 MB goes by itself. What is bigger, and a folder, is only offered.
     private func lookAtFiles() {
         let all =
             board.readObjects(
                 forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL]
         let urls = (all ?? []).compactMap(\.filePathURL)
-        guard let first = urls.first, urls.count <= maxFiles else { return }
+        guard let first = urls.first else { return }
         var size = 0
-        for url in urls {
+        var isBig = urls.count > maxFiles
+        for url in urls.prefix(maxFiles) {
             guard
-                let v = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
-                v.isRegularFile == true
+                let v = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
             else { return }
+            if v.isRegularFile != true { isBig = true }
             size += v.fileSize ?? 0
             if urls.count > 1 { size += url.lastPathComponent.utf8.count + 5 }
         }
-        guard size <= maxClip else {
-            return tooBig(urls.count > 1 ? "\(urls.count) files" : first.lastPathComponent)
-        }
         guard isNew(Data(urls.map(\.absoluteString).joined().utf8)) else { return }
+        if isBig || size > maxClip { return offer(urls) }
         if urls.count > 1 {
             Task {
                 let files = await Task.detached {
@@ -188,6 +188,32 @@ import UniformTypeIdentifiers
         Task {
             if let data = await Task.detached(operation: { try? Data(contentsOf: first) }).value {
                 got(data, as: isPicture ? Clip.Body.image : { .file(first.lastPathComponent, $0) })
+            }
+        }
+    }
+
+    private func offer(_ urls: [URL]) {
+        // looking through all of a home folder would make macOS ask about photos, contacts and more
+        let home = NSHomeDirectory() + "/"
+        guard
+            !urls.contains(where: {
+                home.hasPrefix($0.path == "/" ? "/" : $0.path + "/") || $0.path == home + "Library"
+            })
+        else { return }
+        counting?.cancel()
+        let count = count
+        counting = Task {
+            let look = Task.detached(priority: .utility) { Big(urls) }
+            let big = await withTaskCancellationHandler {
+                await look.value
+            } onCancel: {
+                look.cancel()
+            }
+            guard self.count == count else { return }  // something else was copied meanwhile
+            if let big {
+                copied(.big(big))
+            } else {
+                tooBig(urls.count > 1 ? "\(urls.count) files" : urls[0].lastPathComponent)
             }
         }
     }
@@ -234,6 +260,11 @@ import UniformTypeIdentifiers
             // no room on the disk: leave what is on the clipboard
             guard let there = try? place(clip, clip.files) else { return }
             placed = there
+        } else if case .big(let big) = clip.body {
+            guard !big.urls.isEmpty,
+                big.urls.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) })
+            else { return }
+            placed = big.urls
         }
         // What came from another device stays off Apple's Universal Clipboard. It would offer a copy
         // back to the Mac it was made on, and pasting there would wait for this one to send it.
@@ -246,7 +277,7 @@ import UniformTypeIdentifiers
             if clip.look == .secret {  // other clipboard apps should not keep it either
                 board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
             }
-        case .file, .files: board.writeObjects(placed as [NSURL])
+        case .file, .files, .big: board.writeObjects(placed as [NSURL])
         case .image(let data):
             let item = NSPasteboardItem()
             let source = CGImageSourceCreateWithData(data as CFData, nil)

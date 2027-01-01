@@ -3,6 +3,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wincrypt.h>
+#include <algorithm>
 
 Wide wide(const Bytes &s) {
   int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
@@ -96,6 +97,9 @@ void wipe(const Wide &folder) {
 void watch(Sock s) {
   WSAAsyncSelect(s, window, WM_NET, FD_READ | FD_WRITE | FD_ACCEPT | FD_CONNECT | FD_CLOSE);
 }
+void unwatch(Sock s) {
+  WSAAsyncSelect(s, window, 0, 0);
+}
 bool containsText(const Bytes &text, const Bytes &words) {
   Wide t = wide(text), w = wide(words);
   return FindNLSStringEx(LOCALE_NAME_USER_DEFAULT, FIND_FROMSTART | LINGUISTIC_IGNORECASE,
@@ -171,6 +175,32 @@ void removeKept(const Bytes &name) {
 
 void openLink(const Bytes &to) {
   ShellExecuteW(nullptr, L"open", wide(to).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+void showFiles(const std::vector<Bytes> &paths) {
+  auto find = [](Bytes path) {
+    Wide w = wide(path);
+    for (auto &c : w)
+      if (c == L'/') c = L'\\';
+    return ILCreateFromPathW(w.c_str());
+  };
+  std::vector<PIDLIST_ABSOLUTE> all;
+  for (auto &path : paths)
+    if (auto one = find(path)) all.push_back(one);
+  if (auto folder = find(paths[0].substr(0, paths[0].rfind('/')))) {
+    SHOpenFolderAndSelectItems(folder, UINT(all.size()), (PCUITEMID_CHILD_ARRAY)all.data(), 0);
+    ILFree(folder);
+  }
+  for (auto one : all)
+    ILFree(one);
+}
+Bytes downloads() {
+  Wide w = known(FOLDERID_Downloads);
+#ifdef DEBUG
+  if (GetEnvironmentVariableW(L"SHLORP_TEST", nullptr, 0)) w = folder() + L"\\Downloads";
+#endif
+  Bytes path = narrow(w.c_str());
+  std::replace(path.begin(), path.end(), '\\', '/');
+  return path;
 }
 Circle load() {
   if (auto b = readFile(devicesFile())) {

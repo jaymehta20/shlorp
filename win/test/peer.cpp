@@ -1,6 +1,7 @@
 // The Windows connection code, running on the Mac without a window, driven through stdin. Tests
 // only.
-#include "core.h"
+#include "big.h"
+#include "pipe.h"
 #include "../../test/door.h"
 #include "update.h"
 #include <cstdio>
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <poll.h>
 #include <sstream>
 #include <unistd.h>
@@ -16,6 +18,28 @@
 static std::set<Sock> socks;
 void watch(Sock s) {
   socks.insert(s);
+}
+void unwatch(Sock s) {
+  socks.erase(s);
+}
+static std::mutex lock;
+static std::vector<Do> posted;
+static int bell[2];
+void post(Do act) {
+  std::lock_guard guard(lock);
+  posted.push_back(std::move(act));
+  if (write(bell[1], "!", 1) < 0) abort();
+}
+static void doPosted() {
+  char all[64];
+  if (read(bell[0], all, sizeof all) < 0) abort();
+  std::vector<Do> now;
+  {
+    std::lock_guard guard(lock);
+    now.swap(posted);
+  }
+  for (auto &act : now)
+    if (act) act();
 }
 bool containsText(const Bytes &t, const Bytes &w) {
   return strcasestr(t.c_str(), w.c_str());
@@ -63,6 +87,68 @@ static void copies() {
     Clip(false, clean(text));
     check(steadyMs() - began < 200, "a long text is quick");
   }
+}
+/// The same as in BigTests.swift.
+static void bigThings() {
+  Bytes root = (std::filesystem::temp_directory_path() / ("big-" + hex(randomBytes(4)))).string();
+  std::filesystem::create_directories(root + "/Trip/empty");
+  auto write = [&](const Bytes &name, const Bytes &what) {
+    std::ofstream(root + "/" + name) << what;
+  };
+  write("Trip/a.txt", "one");
+  write("Trip/nothing", "");
+  Bytes long_ = randomBytes(1'300'000);
+  write("Trip/b.bin", long_);
+  write("Trip/c.txt", "three");
+  std::filesystem::create_symlink("/etc/hosts", root + "/Trip/link");
+  Tree tree({root + "/Trip"});
+  check(tree.entries.size() == 6 && tree.size == 1'300'008 && tree.pieces() == 3, "a folder");
+  auto big = Big::of({root + "/Trip"});
+  check(big && big->name == "Trip" && big->isFolder && big->size == tree.size, "what it is");
+  Clip there = Clip::parse(Clip::offer(*big).wire(), "Mac");
+  check(there.big && there.big->size == big->size && there.title == "Trip", "the offer");
+
+  Bytes list = tree.wire(), to = root + "/to";
+  std::filesystem::create_directories(to);
+  write("to/Trip", "in the way");
+  Source source(tree, 0);
+  {
+    Sink sink(Tree::parse(list), list, to);
+    while (auto n = source.take()) {
+      check(sink.firstMissing() == *n, "the first that is missing");
+      sink.write(*n, source.read(*n));
+    }
+    check(sink.isFull() && sink.finish() == std::vector<Bytes>{to + "/Trip 2"}, "its own name");
+  }
+  std::ifstream f(to + "/Trip 2/b.bin", std::ios::binary);
+  std::stringstream s;
+  s << f.rdbuf();
+  check(s.str() == long_, "what is in it");
+  check(Tree({to + "/Trip 2"}).size == tree.size, "all of it");
+  for (auto &e : Tree({to + "/Trip 2"}).entries)
+    if (e.path.ends_with("a.txt")) check(e.changed == tree.entries[1].changed, "its date");
+  write("Trip/b.bin", "changed");
+  try {
+    Source(tree, 0).read(1);
+    check(false, "changed meanwhile");
+  } catch (Bad &) {}
+  { Sink(Tree::parse(list), list, to).write(0, Bytes(Tree::piece, 'x')); }
+  check(namesIn(to).size() == 2, "nothing is left of half a folder");
+
+  auto line = [](const Bytes &path, int size) {
+    return be(path.size(), 2) + path + be(uint64_t(size), 8) + be(0, 8);
+  };
+  Tree odd = Tree::parse(line("../../x", 1) + line("a/b", 1) + line("A/B", 1) + line("/c", 1));
+  check(odd.entries[0].path == "File/File/x" && odd.entries[1].path == "a/b" &&
+            odd.entries[2].path == "a/B 2" && odd.entries[3].path == "c",
+        "no name leads out");
+  for (Bytes bad : {Bytes(), line("a", 1).substr(0, 9), line("a/", 1), line("", 1), line("\xff", 1),
+                    be(1, 2) + "a" + Bytes(16, '\xff')})
+    try {
+      Tree::parse(bad);
+      check(false, "a bad list");
+    } catch (Bad &) {}
+  std::filesystem::remove_all(root);
 }
 static int selfTest() {
   auto look = [](const char *s) { return Clip(false, s).look; };
@@ -188,10 +274,41 @@ static int selfTest() {
   check(!newer(list, newKey().pub, "mac", 1), "another key");
   for (size_t n : {0, 1, 40, 128, 129, 140})
     check(!newer(list.substr(0, n), key, "mac", 1), "cut off");
+  bigThings();
   puts("self test ok");
   return 0;
 }
 
+/// What the apps do with something big, without a window.
+struct PeerDoor : Door {
+  Bytes folder;
+  std::vector<Bytes> here;
+  const char *how = "-";
+  PeerDoor(Link &link, History &history, Bytes f) : Door(link, history), folder(f) {
+    link.ended = [this](const Bytes &, Ended e, std::vector<Bytes> paths) {
+      static const char *all[] = {"here", "sent", "stopped", "gone", "noRoom", "failed"};
+      how = all[int(e)];
+      if (e == Ended::here) here = paths;
+    };
+  }
+  void other(const Bytes &word, const Bytes &rest) override {
+    if (word == "offer")
+      if (auto big = Big::of({rest})) copy(Clip::offer(*big));
+    if (word == "get") {
+      how = "-";
+      link.get(history.clips[0], folder + "/Downloads");
+    }
+    if (word == "stop") link.stopCarrying(history.clips[0].id);
+    if (word == "cut")  // the lines for the bytes: they are the only ones that wait
+      for (int s = 3; s < 256; s++)
+        if (int how = fcntl(s, F_GETFL); how >= 0 && !(how & O_NONBLOCK)) shutdown(s, SHUT_RDWR);
+  }
+  Bytes more() override {
+    auto p = history.clips.empty() ? std::nullopt : link.progress(history.clips[0].id);
+    return " | progress " + (p ? std::to_string(p->done) : "-") + " | ended " + how + " | there [" +
+           (here.empty() ? "" : here[0]) + "]";
+  }
+};
 int main(int n, char **v) {
   if (n < 2) return selfTest();
   setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -206,21 +323,23 @@ int main(int n, char **v) {
   auto c = Circle::load(saved);
   Link link(c ? *c : Circle(), v[1], windows);
   History history;
-  Door door(link, history);
+  PeerDoor door(link, history, v[2]);
   link.save = [&](const Circle &c) { std::ofstream(file) << c.save(); };
   link.start();
+  if (pipe(bell)) return 1;
   while (true) {
-    std::vector<pollfd> p{{0, POLLIN, 0}};
+    std::vector<pollfd> p{{0, POLLIN, 0}, {bell[0], POLLIN, 0}};
     for (Sock s : socks)
       p.push_back({s, POLLIN, 0});
     int64_t next = runTimers();
     poll(p.data(), nfds_t(p.size()),
          int(next < 0 || next > 20 ? 20 : next));  // 20 ms: also tries what still has to be written
-    for (size_t i = 1; i < p.size(); i++)
+    for (size_t i = 2; i < p.size(); i++)
       if (p[i].revents & POLLNVAL)
         socks.erase(p[i].fd);  // first: the number may be in use again after the next line
-    for (size_t i = 1; i < p.size(); i++)
+    for (size_t i = 2; i < p.size(); i++)
       if (!(p[i].revents & POLLNVAL)) ready(p[i].fd);
+    if (p[1].revents) doPosted();
     if (p[0].revents && !door.read()) break;
   }
   link.stop();

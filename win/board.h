@@ -20,6 +20,7 @@ struct Board {
   Bytes lastSum;
   void got(const Clip &);
   void readFiles();
+  void offer(const std::vector<Bytes> &paths);
   using Paths = std::vector<std::wstring>;
   std::map<Bytes, Paths> files;  // the pasted ones: a file needs a place and its name
   Paths place(const Clip &);     // nothing: no room on the disk

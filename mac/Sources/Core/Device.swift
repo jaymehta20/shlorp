@@ -111,6 +111,9 @@ struct Reader {
         defer { data = data.dropFirst(n) }
         return Data(data.prefix(n))
     }
+    mutating func number(_ n: Int) throws -> UInt64 {
+        try take(n).reduce(0) { $0 << 8 | UInt64($1) }
+    }
 }
 
 struct Hello {

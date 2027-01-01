@@ -6,6 +6,8 @@ import SwiftUI
 struct NotchView: View {
     let model: Model
     let notch: CGSize
+    /// There is a camera in the middle.
+    let isReal: Bool
     let menu: (NSView) -> Void
 
     /// The top row sits beside the notch, or simply on top when there is none.
@@ -14,6 +16,7 @@ struct NotchView: View {
     static func size(_ model: Model, _ face: Face, notch: CGSize) -> CGSize {
         switch face {
         case .idle: notch
+        case .carrying: CGSize(width: notch.width + 84, height: notch.height)
         case .news: CGSize(width: max(330, notch.width + 130), height: notch.height + 62)
         case .list:
             if let peek = model.peek {
@@ -40,6 +43,7 @@ struct NotchView: View {
                 case .idle:
                     Color.clear.contentShape(Rectangle()).onTapGesture { model.openUp() }
                         .accessibilityHidden(true)
+                case .carrying: CarryingView(model: model, room: isReal ? notch.width : 0)
                 case .news(let n):
                     NewsView(model: model, news: n).onHover { model.reading = $0 }.id(n.id)
                 case .list: ListView(model: model, notch: notch, menu: menu)
@@ -112,7 +116,7 @@ struct NotchView: View {
                     }
                 }
             }
-            .padding(.top, model.face == .idle ? 0 : model.face == .list ? 0 : notch.height)
+            .padding(.top, [.idle, .list, .carrying].contains(model.face) ? 0 : notch.height)
             .frame(
                 width: size.width,
                 height: size.height, alignment: .top
@@ -188,6 +192,54 @@ private struct NewsView: View {
             }
         }
         .padding(.horizontal, 18).padding(.top, 6).frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// On both sides of the camera: what is on its way, and how far.
+private struct CarryingView: View {
+    let model: Model
+    /// For the camera.
+    let room: CGFloat
+    var body: some View {
+        // the one that takes longest
+        let (id, p) = model.progress.min { $0.value.part < $1.value.part } ?? (Data(), nil)
+        HStack(spacing: 8) {
+            Icon.file.view(15).foregroundStyle(Color(white: 0.78)).frame(width: 26)
+            if room > 0 {
+                Spacer(minLength: room)
+            } else {
+                Text(model.rows.first { $0.id == id }?.title ?? "").font(.shlorp(12.5))
+                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity)
+            }
+            ZStack {
+                Circle().stroke(.white.opacity(0.2), lineWidth: 2.5)
+                Circle().trim(from: 0, to: max(0.03, p?.part ?? 0))
+                    .stroke(Color.green, style: .init(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.linear(duration: 0.15), value: p?.part)
+            }.frame(width: 14, height: 14).frame(width: 26).opacity(p?.waits == true ? 0.5 : 1)
+        }
+        .padding(.horizontal, 7).frame(maxHeight: .infinity)
+        .contentShape(Rectangle()).onTapGesture { model.openUp() }
+        .accessibilityElement().accessibilityLabel("On its way")
+        .accessibilityValue("\(Int((p?.part ?? 0) * 100)) %")
+    }
+}
+
+extension Carried {
+    /// "1.2 of 4.2 GB · 12 s left"
+    var words: String {
+        let size = { (n: Int) in n.formatted(.byteCount(style: .file)) }
+        let (here, all) = (size(done).split(separator: " "), size(total).split(separator: " "))
+        let far = "\(here.last == all.last ? String(here[0]) : size(done)) of \(size(total))"
+        if waits { return far + " · waiting" }
+        guard let left else { return far }
+        let s = Int(left) + 1
+        return far
+            + (s < 60
+                ? " · \(s) s left"
+                : s < 3600
+                    ? " · \((s + 59) / 60) min left" : " · \(s / 3600) h \(s % 3600 / 60) min left")
     }
 }
 
@@ -306,7 +358,7 @@ private struct ListView: View {
             Glyph(look: name == "Photo" ? .image : name == "Text" ? .text : .file, thumb: nil)
             Text(name).font(.shlorp(14)).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
-            Text("Over 64 MB, stays here").font(.shlorp(12)).fixedSize()
+            Text("Too big, stays here").font(.shlorp(12)).fixedSize()
         }
         .foregroundStyle(Color.soft).padding(.horizontal, 18).frame(height: 44)
         .accessibilityElement(children: .combine)
@@ -336,7 +388,10 @@ private struct ListView: View {
                                 ? "Copied"
                                 : clip.id == model.note?.id && !model.waiting.contains(clip.id)
                                     ? model.note?.says : nil,
-                            waiting: model.waiting.contains(clip.id), age: age(clip.date),
+                            waiting: model.waiting.contains(clip.id),
+                            progress: model.progress[clip.id],
+                            trouble: model.troubles[clip.id], isFar: model.isFar(clip),
+                            age: age(clip.date),
                             offer: clip.id == model.selected
                                 ? model.offer(for: clip.id)?.name : nil,
                             take: { model.takeOffer(of: clip) }
@@ -425,12 +480,14 @@ private struct ListView: View {
 
 private struct Row: View, Equatable {
     let clip: Clip, thumb: CGImage?
-    let selected: Bool, done: String?, waiting: Bool, age: String
+    let selected: Bool, done: String?, waiting: Bool
+    let progress: Carried?, trouble: String?, isFar: Bool, age: String
     let offer: String?, take: () -> Void
     nonisolated static func == (a: Row, b: Row) -> Bool {
         a.clip.id == b.clip.id && a.thumb === b.thumb && a.selected == b.selected
             && a.done == b.done && a.waiting == b.waiting && a.age == b.age
-            && a.offer == b.offer
+            && a.offer == b.offer && a.progress == b.progress && a.trouble == b.trouble
+            && a.isFar == b.isFar
     }
     var body: some View {
         HStack(spacing: 11) {
@@ -443,17 +500,26 @@ private struct Row: View, Equatable {
                         Icon.check.view(14)
                         Text(done)
                     }
+                } else if let progress {
+                    HStack(spacing: 14) {
+                        Text(
+                            selected ? progress.words : "\(Int(progress.part * 100))%"
+                        ).monospacedDigit().foregroundStyle(selected ? .white : Color.soft)
+                        if selected { button("Stop") }
+                    }.fixedSize()
+                } else if let trouble, !selected || offer == nil {
+                    Text(trouble).foregroundStyle(Color.soft)
                 } else if waiting {
                     Icon.clock.view().foregroundStyle(Color(red: 0.89, green: 0.63, blue: 0.25))
                 } else if selected {
                     HStack(spacing: 14) {
-                        if let offer {
-                            Button(action: take) {
-                                Text("⌘↵ \(offer)").foregroundStyle(Color.green)
-                                    .frame(height: 44).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
+                        if isFar {
+                            Text(trouble ?? size).foregroundStyle(Color.soft)
+                            if offer != nil { Text("↵ Get").foregroundStyle(Color.green) }
+                        } else {
+                            if let offer { button(offer) }
+                            Text("↵ Copy")
                         }
-                        Text("↵ Copy")
                     }.fixedSize()
                 } else {
                     Text(age).foregroundStyle(Color.soft)
@@ -461,13 +527,36 @@ private struct Row: View, Equatable {
             }.font(.shlorp(12))
         }
         .padding(.horizontal, 11).frame(height: 44)
-        .background(
-            .white.opacity(selected ? 0.13 : 0), in: .rect(cornerRadius: 11, style: .continuous)
-        )
+        .background {
+            ZStack(alignment: .leading) {
+                Color.white.opacity(selected ? 0.13 : progress == nil ? 0 : 0.07)
+                if let progress {
+                    GeometryReader { all in
+                        Color.green.opacity(0.28)
+                            .frame(width: all.size.width * max(0.02, progress.part))
+                            .animation(.linear(duration: 0.15), value: progress.part)
+                    }
+                }
+            }.clipShape(.rect(cornerRadius: 11, style: .continuous))
+        }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(clip.title).accessibilityValue(waiting ? "waiting" : age)
+        .accessibilityLabel(clip.title)
+        .accessibilityValue(progress?.words ?? (waiting ? "waiting" : age))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+    private func button(_ name: String) -> some View {
+        Button(action: take) {
+            Text("⌘↵ \(name)").foregroundStyle(Color.green)
+                .frame(height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+    private var size: String {
+        if case .big(let big) = clip.body {
+            big.size.formatted(.byteCount(style: .file))
+        } else {
+            ""
+        }
     }
 }
 

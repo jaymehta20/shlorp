@@ -62,7 +62,12 @@ internal class Parcel(
     val at: Long = System.currentTimeMillis(),
 )
 
-internal class Session(val wire: Wire, val channel: Secure) {
+internal class Session(
+    val wire: Wire,
+    val channel: Secure,
+    /** And it did not call us. */
+    val weCalled: Boolean = false,
+) {
     val out = Channel<() -> ByteArray>(Channel.UNLIMITED) // made only when it is its turn
     var sending: Parcel? = null
 
@@ -84,7 +89,11 @@ class Link(
     private val arrived: (Clip) -> Unit,
     /** Waits for the next login code. False if nobody wants them. */
     private val awaitCode: () -> Boolean,
+    moved: (Clip) -> Unit,
+    ended: (Clip, Ended, List<File>) -> Unit,
 ) {
+    val carry = Carry(app, this, scope, moved, ended)
+
     // shortcut: secrets are only protected by Android's private storage, wrap them with a Keystore
     // key if they ever leave it
     private val store = app.getSharedPreferences("link", Context.MODE_PRIVATE)
@@ -288,6 +297,8 @@ class Link(
                                 d.session?.let(::ping) // it lost this one, and we did not notice
                                 wake(d)
                             }
+                    hi[0].toInt() == 0x14 && hi.size == 17 ->
+                        carry.came(wire, hi.copyOfRange(1, 17).hex())
                 }
             }
         } catch (e: CancellationException) {
@@ -398,7 +409,7 @@ class Link(
             }
         }
 
-    private suspend fun connect(
+    internal suspend fun connect(
         host: String,
         port: Int,
         talk: suspend CoroutineScope.(Wire) -> Unit,
@@ -433,7 +444,7 @@ class Link(
                     sha256(circle.id, key.public, them, theirs),
                 )
             }
-        talk(d, Session(wire, channel), ready)
+        talk(d, Session(wire, channel, weCalled = true), ready)
     }
 
     private suspend fun CoroutineScope.answerSession(
@@ -486,6 +497,7 @@ class Link(
         d.session = s
         d.files = false
         d.several = false
+        d.big = false
         d.near = true
         d.air = wire.slow
         d.forgotten = false
@@ -501,6 +513,7 @@ class Link(
             s.post(Kind.ROSTER, circle.roster())
             s.post(Kind.PING, byteArrayOf(2)) // files are welcome
             s.post(Kind.PING, byteArrayOf(6)) // also several at once
+            if (Carry.works) s.post(Kind.PING, byteArrayOf(7)) // and what is too big for that
             if (awaitCode()) s.post(Kind.PING, byteArrayOf(1))
             if (awake()) s.post(Kind.PING, byteArrayOf(3))
             flush(d)
@@ -531,7 +544,10 @@ class Link(
                             // computers send by themselves, people with a phone mean it
                             clip.late =
                                 d.kind != PHONE && clip.at < System.currentTimeMillis() - 300_000
+                            if (clip.huge != null) carry.offered(clip, d)
                             arrived(clip)
+                            // somebody with a phone means it, so it comes by itself
+                            if (clip.huge != null && d.kind == PHONE) carry.get(clip)
                         }
                         s.post(Kind.ACK, body)
                     }
@@ -549,11 +565,15 @@ class Link(
                         when (body.firstOrNull()?.toInt()) {
                             2 -> d.files = true
                             6 -> d.several = true
+                            7 -> d.big = true
                         }
                         flush(d)
                         if (body.isEmpty()) awaitCode()
                     }
                     Kind.ROSTER -> heard(body)
+                    Kind.GET -> carry.asked(body, d, s)
+                    Kind.FILES,
+                    Kind.END -> carry.heard(kind, body)
                 }
             }
         } finally {
@@ -592,6 +612,7 @@ class Link(
         d.waiting.removeAll { it.clip.lost }
         val p = d.waiting.firstOrNull { d.takes(it.clip) } ?: return
         s.sending = p
+        if (p.clip.huge != null) carry.sending(p.id, p.clip)
         s.out.trySend { p.clip.message(p.id, p.at) }
         scope.launch {
             delay(5000L + p.clip.size / if (s.wire.slow) 5 else 250)

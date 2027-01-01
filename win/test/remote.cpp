@@ -171,6 +171,9 @@ static void obey(const Bytes &line) {
       board = "image " + std::to_string(GlobalSize(d));
     CloseClipboard();
   }
+  Bytes progress = "-";
+  for (auto &c : app->rows)
+    if (auto p = link.progress(c.id)) progress = words(*p);
   printf("%s | port %d | id %s | %s %s%s | found [", word.c_str(), link.circle.port,
          hex(link.circle.id).c_str(), faces[int(app->face)],
          link.pairing == Link::comparing ? link.code.c_str() : "", link.agreed ? " agreed" : "");
@@ -184,20 +187,23 @@ static void obey(const Bytes &line) {
   for (auto &c : app->rows)
     printf("\"%s\" ", c.title.c_str());
   printf(
-      "] | at %d | offer %s | big %s | peek %s | tall %d | waiting %d | update %s | board %s | "
+      "] | at %d | offer %s | big %s | progress %s | peek %s | tall %d | waiting %d | update %s | "
+      "board %s | "
       "window "
       "%ldx%ld at %ld,%ld visible "
       "%d key "
       "%d\n",
       app->at(), app->at() < 0 ? "-" : app->offer(app->rows[size_t(app->at())]).c_str(),
-      app->tooBig.c_str(), app->peek ? app->peek->detail.c_str() : "-", int(app->listHeight()),
-      waiting, app->update ? app->update->version.c_str() : "-", board.c_str(), r.right - r.left,
-      r.bottom - r.top, r.left, r.top, IsWindowVisible(window), GetForegroundWindow() == window);
+      app->tooBig.c_str(), progress.c_str(), app->peek ? app->peek->detail.c_str() : "-",
+      int(app->listHeight()), waiting, app->update ? app->update->version.c_str() : "-",
+      board.c_str(), r.right - r.left, r.bottom - r.top, r.left, r.top, IsWindowVisible(window),
+      GetForegroundWindow() == window);
   fflush(stdout);
 }
 void remoteControl() {
   writeFile(folder() + L"\\started", SHLORP_VERSION);  // for update.ts
   app->openLink = [](const Bytes &to) { printf("opens %s\n", to.c_str()); };
+  app->showFiles = [](auto &paths) { printf("shows %s\n", paths[0].c_str()); };
   HANDLE h = CreateThread(
       nullptr, 0,
       [](void *) -> DWORD {

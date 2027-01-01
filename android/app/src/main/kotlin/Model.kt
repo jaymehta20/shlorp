@@ -1,5 +1,6 @@
 package app.shlorp
 
+import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
@@ -10,10 +11,13 @@ import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Icon
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.os.PersistableBundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.system.Os
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.runtime.getValue
@@ -52,7 +56,7 @@ class Model(private val app: App) {
     private val folder = File(app.filesDir, "copies")
     private val shelf = Shelf(File(app.filesDir, "history"), folder)
     val codes = Codes(app)
-    val link = Link(app, app.scope, folder, ::arrived, codes::listen)
+    val link = Link(app, app.scope, folder, ::arrived, codes::listen, ::moved, ::ended)
 
     val updater = Updater(app)
     val guide = Guide(app, link)
@@ -81,9 +85,11 @@ class Model(private val app: App) {
     /** Only from this list. What the clipboard has stays there. */
     fun delete(clip: Clip) {
         link.forgetWaiting(clip)
+        link.carry.stop(clip)
         if (shown?.clip === clip) shown = null
         if (gone === clip) gone = null
         drop { it === clip }
+        link.carry.keep(clips)
     }
 
     /** Newest first; one that arrives late takes its place in time. */
@@ -115,6 +121,7 @@ class Model(private val app: App) {
                     }
                 }
         drop { it in old && it !== clip && it !== shown?.clip && it.left.isEmpty() }
+        link.carry.keep(clips)
     }
 
     private fun drop(which: (Clip) -> Boolean) {
@@ -185,7 +192,8 @@ class Model(private val app: App) {
     }
 
     fun send(clip: Clip, to: List<Device> = link.targets) {
-        if (clip.size > MAX_CLIP) return say("Too big to send. 64 MB is the limit.")
+        if (clip.huge != null && to.any { it.near } && to.none { it.big || !it.near })
+            say("Update Shlorp there to get something this big")
         clip.at = System.currentTimeMillis()
         add(clip)
         link.send(clip, to)
@@ -193,6 +201,39 @@ class Model(private val app: App) {
         shown?.clip?.big = null
         shown = null
         gone = clip
+    }
+
+    private fun moved(clip: Clip) {
+        if (!link.visible) files.moving(clip)
+    }
+
+    /** Something huge came to an end, on its way here or from here. */
+    private fun ended(clip: Clip, how: Ended, there: List<File>) {
+        files.done()
+        when (how) {
+            Ended.Here -> {
+                clip.there = there
+                MediaScannerConnection.scanFile(
+                    app,
+                    there.map { it.path }.toTypedArray(),
+                    null,
+                ) { _, uri -> if (there.size == 1 && there[0].isFile) clip.address = uri }
+                if (link.visible) show(clip) else files.tell(clip)
+            }
+            Ended.Sent -> {
+                clip.delivered = true
+                clip.flash = true
+                app.scope.launch {
+                    delay(1500)
+                    clip.flash = false
+                }
+            }
+            Ended.Stopped -> {}
+            Ended.Gone -> clip.trouble = "Not there any more"
+            Ended.NoRoom -> clip.trouble = "Not enough room"
+            Ended.Failed -> clip.trouble = "It could not be saved"
+        }
+        link.carry.keep(clips)
     }
 
     /** From a row: it goes there, and the phone's own clipboard stays as it is. */
@@ -213,9 +254,11 @@ class Model(private val app: App) {
 
     fun clear() {
         link.forgetWaiting()
+        clips.toList().forEach(link.carry::stop)
         shown = null
         gone = null
         drop { true }
+        link.carry.keep(clips)
     }
 
     /** Your devices, one by one, in the share sheet and behind a long press on the icon. */
@@ -282,9 +325,17 @@ class Model(private val app: App) {
 
     fun open(clip: Clip) {
         files.done()
+        val at =
+            if (clip.huge == null) address(clip)
+            else
+                clip.address
+                    ?: return app.startActivity(
+                        Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
         val look =
             Intent(Intent.ACTION_VIEW)
-                .setDataAndType(address(clip), typeOf(clip.text) ?: "*/*")
+                .setDataAndType(at, typeOf(clip.text) ?: "*/*")
                 .addFlags(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK,
                 )
@@ -401,11 +452,13 @@ class Model(private val app: App) {
 
     /** A picture, a file, or several of them. */
     fun load(uris: List<Uri>, then: (Clip) -> Unit) {
-        if (uris.size > MAX_FILES) return say("Too many to send. $MAX_FILES files is the limit.")
+        if (uris.size > MAX_HELD) return say("Too many to send. $MAX_HELD files is the limit.")
         app.scope.launch {
             val clip = runCatching {
                 withContext(IO) {
-                    if (uris.size == 1) take(uris[0])
+                    val big = hold(uris)
+                    if (big != null) Clip.of(big)
+                    else if (uris.size == 1) take(uris[0])
                     else
                         Clip.save(
                             uris.map { nameOf(it) to { app.contentResolver.openInputStream(it)!! } },
@@ -423,6 +476,41 @@ class Model(private val app: App) {
                 else "This could not be opened.",
             )
         }
+    }
+
+    /** Null when all of it fits in a message. */
+    private fun hold(uris: List<Uri>): Big? {
+        val open =
+            uris.map { uri ->
+                val file = app.contentResolver.openFileDescriptor(uri, "r")!!
+                // a few apps give it as a stream that can be read once
+                if (file.statSize >= 0) file
+                else {
+                    val copy = File(folder, "held." + randomBytes(8).hex())
+                    folder.mkdirs()
+                    try {
+                        ParcelFileDescriptor.AutoCloseInputStream(file).use { from ->
+                            copy.outputStream().use(from::copyTo)
+                        }
+                        ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
+                    } finally {
+                        copy.delete() // it stays for as long as we have it open
+                    }
+                }
+            }
+        val size = open.sumOf { it.statSize }
+        if (size <= MAX_CLIP && uris.size <= MAX_FILES) {
+            open.forEach { it.close() }
+            return null
+        }
+        val held =
+            uris.zip(open) { uri, file ->
+                val channel = ParcelFileDescriptor.AutoCloseInputStream(file).channel
+                Held(nameOf(uri).asFileName(), file.statSize, channel) {
+                    Os.fstat(file.fileDescriptor).st_mtime * 1000
+                }
+            }
+        return Big(held[0].name, size, held.size, held = held)
     }
 
     /** A picture that every device can read, or else a file with its name. */
@@ -460,6 +548,8 @@ class Model(private val app: App) {
     }
 
     companion object {
+        /** Every one of them stays open. */
+        private const val MAX_HELD = 2000
         private const val SENSITIVE = "android.content.extra.IS_SENSITIVE"
         var trialBoard = ""
         var trialLight by mutableStateOf(false)

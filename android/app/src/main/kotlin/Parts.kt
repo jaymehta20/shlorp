@@ -12,8 +12,11 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestMultiple
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -192,11 +195,74 @@ fun LazyItemScope.Line(clip: Clip, now: Long, choose: () -> Unit, pick: () -> Un
         Say(clip.title, 16, Modifier.weight(1f), lines = 1)
         val waits = clip.left.any { !it.takes(clip) }
         Say(
-            if (waits) "Waiting" else if (clip.flash) "Sent" else ago(now - clip.at),
+            if (waits) "Waiting"
+            else if (clip.moving != null) "${(clip.moving!!.part * 100).toInt()}%"
+            else if (clip.flash) "Sent" else ago(now - clip.at),
             13,
             color = if (waits) c.wait else c.soft,
             digits = true,
         )
+    }
+}
+
+/**
+ * The button of something huge. One shape all the way: Get turns into how far it is, and when that is
+ * full it is the button that opens it.
+ */
+@Composable
+fun Carrying(m: Model, clip: Clip) {
+    val c = Now.current
+    val here = LocalContext.current
+    val p = clip.moving
+    val isHere = clip.there.isNotEmpty()
+    val can = p == null && (isHere || m.link.carry.canGet(clip))
+    val full by animateColorAsState(if (can) c.go else c.fill, tween(220))
+    val part by
+        animateFloatAsState(
+            if (p == null) 0f else maxOf(.04f, p.part),
+            if (p == null) snap() else tween(200, easing = LinearEasing),
+        )
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        Box(
+            Modifier.weight(1f)
+                .height(56.dp)
+                .then(
+                    if (!can) Modifier
+                    else Modifier.press { if (isHere) m.open(clip) else m.link.carry.get(clip) },
+                )
+                .clip(CircleShape)
+                .drawBehind {
+                    drawRect(full)
+                    drawRect(c.go.copy(alpha = .28f), size = size.copy(width = size.width * part))
+                }
+                .semantics {
+                    if (p != null) progressBarRangeInfo = ProgressBarRangeInfo(p.part, 0f..1f)
+                },
+            Alignment.Center,
+        ) {
+            Say(
+                if (p != null) far(here, p)
+                else if (isHere) "Open"
+                else if (clip.trouble != null)
+                    clip.trouble!! + if (can) " · Try again" else ""
+                else if (can) "Get" else "Not there any more",
+                if (p == null) 17 else 15,
+                color = if (can) c.onGo else c.ink,
+                weight = 500,
+                lines = 1,
+                digits = true,
+            )
+        }
+        if (p != null)
+            Box(
+                Modifier.size(56.dp)
+                    .press("Stop") { m.link.carry.stop(clip) }
+                    .background(c.fill, CircleShape)
+                    .semantics { contentDescription = "Stop" },
+                Alignment.Center,
+            ) {
+                Glyph(R.drawable.ic_close, c.ink)
+            }
     }
 }
 

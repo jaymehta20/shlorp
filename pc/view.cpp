@@ -104,23 +104,24 @@ void App::paintNews(Box b) {
   hits.push_back({b, [this] { openUp(false); }});
   for (auto &c : history.clips) {
     if (c.id != news->clip) continue;
-    Bytes to = c.opens();
+    Bytes what = c.big || !c.opens().empty() ? offer(c) : "";
     if (c.look == Look::color || thumbs.count(c.id)) {
       glyph(c, b.right() - 46, b.y + 17);
       wide -= 40;
-    } else if (!to.empty()) {
+    } else if (!what.empty()) {
       Box r{b.right() - 18 - 58, b.y + 16, 58, 30};
       bool p = isPressed(r);
       canvas.press(r, p);
       canvas.round(r, 9, Color::white(.1f));
-      canvas.text(offer(c), r, 13, 500, green, center);
+      canvas.text(what, r, 13, 500, green, center);
       canvas.press(r, false);
       hits.push_back({r, [this, c = Clip(c)] { takeOffer(c); }});
       wide -= 70;
     }
   }
   canvas.text(news->title, {b.x + 62, b.y + 13, wide, 19}, 14, 600, Color::white());
-  canvas.text(news->detail, {b.x + 62, b.y + 32, wide, 17}, 12.5f, 400, soft);
+  auto p = link.progress(news->clip);
+  canvas.text(p ? words(*p) : news->detail, {b.x + 62, b.y + 32, wide, 17}, 12.5f, 400, soft);
 }
 
 void App::paintList(Box b) {
@@ -158,7 +159,7 @@ void App::paintList(Box b) {
     c.look = tooBig == "Text" ? Look::text : Look::file;
     glyph(c, b.x + 18, y + 9);
     Box line{b.x + 57, y + 1, b.w - 75, 44};
-    float used = canvas.text("Over 64 MB, stays here", line, 12, 400, soft, right);
+    float used = canvas.text("Too big, stays here", line, 12, 400, soft, right);
     canvas.text(tooBig, {line.x, line.y, line.w - used - 14, 44}, 14, 400, soft);
   }
 
@@ -188,32 +189,58 @@ void App::paintRows(Box all, Box list) {
     if (r.y > list.bottom()) break;
     const Clip &c = rows[i];
     bool chosen = c.id == selected;
-    if (chosen) canvas.round(r, 11, Color::white(.13f));
+    auto coming = c.big ? link.progress(c.id) : std::nullopt;
+    if (chosen || coming) canvas.round(r, 11, Color::white(chosen ? .13f : .07f));
+    if (coming) {
+      canvas.clip({r.x, r.y, r.w * std::max(.02f, coming->part()), r.h});
+      canvas.round(r, 11, {green.r, green.g, green.b, .28f});
+      canvas.unclip();
+    }
     glyph(c, r.x + 11, r.y + 8);
 
     // At the end: what just happened, or what Enter does, or how old it is.
-    Box end{r.right() - 91, r.y, 80, rowHeight};
+    Box end{r.x + 50, r.y, r.w - 61, rowHeight};
+    auto trouble = troubles.find(c.id);
     float used = 0;
     Box offered{};
     bool waits = link.isWaiting(c), sent = c.id == justSent && !waits;
+    /// A word with the key for it, left of what is there already.
+    auto key = [&](const Bytes &what, bool withCtrl, Color color) {
+      if (used > 0) used += 14;
+      Box left{r.x, r.y, end.right() - used - r.x, rowHeight};
+      float wide = std::ceil(canvas.text(what, left, 12, 400, color, right)) + 17;
+      canvas.icon(Icon::enter, left.right() - wide, r.y + 16, 13, color);
+      if (withCtrl) {
+        left.w -= wide + 3;
+        wide += canvas.text("Ctrl", left, 12, 400, color, right) + 3;
+        offered = {end.right() - used - wide, r.y, wide, rowHeight};
+      }
+      used += wide;
+    };
     if (c.id == justCopied || sent) {
       used = canvas.text(sent ? "Sent" : "Copied", end, 12, 400, Color::white(), right) + 19;
       canvas.icon(Icon::check, end.right() - used, r.y + 15, 14, Color::white());
+    } else if (coming) {
+      if (chosen) key("Stop", true, green);
+      end.w -= used > 0 ? used + 14 : 0;
+      float wide =
+          canvas.text(chosen ? words(*coming) : std::to_string(int(coming->part() * 100)) + "%",
+                      end, 12, 400, chosen ? Color::white() : soft, right);
+      used = used > 0 ? used + 14 + wide : wide;
+    } else if (trouble != troubles.end() && (!chosen || offer(c).empty())) {
+      used = canvas.text(trouble->second, end, 12, 400, soft, right);
     } else if (waits) {
       used = 16;
       canvas.icon(Icon::clock, end.right() - used, r.y + 14, 16, amber);
+    } else if (chosen && isFar(c)) {
+      if (!offer(c).empty()) key("Get", false, green);
+      end.w -= used > 0 ? used + 14 : 0;
+      float wide = canvas.text(trouble != troubles.end() ? trouble->second : amount(c.big->size),
+                               end, 12, 400, soft, right);
+      used = used > 0 ? used + 14 + wide : wide;
     } else if (chosen) {
-      used = std::ceil(canvas.text("Copy", end, 12, 400, Color::white(), right)) + 17;
-      canvas.icon(Icon::enter, end.right() - used, r.y + 16, 13, Color::white());
-      if (Bytes what = offer(c); !what.empty()) {
-        Box left{r.x, r.y, end.right() - used - 14 - r.x, rowHeight};
-        float wide = std::ceil(canvas.text(what, left, 12, 400, green, right)) + 17;
-        canvas.icon(Icon::enter, left.right() - wide, r.y + 16, 13, green);
-        left.w -= wide + 3;
-        wide += canvas.text("Ctrl", left, 12, 400, green, right) + 3;
-        used += 14 + wide;
-        offered = {end.right() - used, r.y, wide, rowHeight};
-      }
+      key("Copy", false, Color::white());
+      if (Bytes what = offer(c); !what.empty()) key(what, true, green);
     } else {
       used = canvas.text(age(c.date), end, 12, 400, soft, right);
     }

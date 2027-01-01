@@ -7,6 +7,7 @@ public struct Clip: Identifiable, Equatable, Sendable {
         case image(Data)
         case file(String, Data)  // its name, and what is in it
         case files([File])  // two or more, copied at once
+        case big(Big)  // over the limit, or a folder
     }
     public struct File: Equatable, Sendable {
         public let name: String, data: Data
@@ -46,6 +47,10 @@ public struct Clip: Identifiable, Equatable, Sendable {
             look = .file
             title =
                 "\(named.count) files: " + named.prefix(20).map(\.name).joined(separator: ", ")
+        case .big(let big):
+            self.body = body
+            look = .file
+            title = big.count == 1 ? big.name : "\(big.count) files: \(big.name), …"
         case .text(let text):
             self.body = body
             if let hidden = Smart.hidden(text) {
@@ -61,16 +66,18 @@ public struct Clip: Identifiable, Equatable, Sendable {
 
     public var files: [File] {
         switch body {
-        case .text, .image: []
+        case .text, .image, .big: []
         case .file(let name, let data): [File(name: name, data: data)]
         case .files(let all): all
         }
     }
+    /// What it takes in the history.
     public var size: Int {
         switch body {
         case .text(let t): t.utf8.count
         case .image(let d), .file(_, let d): d.count
         case .files(let all): all.reduce(0) { $0 + $1.data.count }
+        case .big: 1  // it is not in the history itself
         }
     }
 
@@ -115,6 +122,7 @@ extension Clip.Body {
         case .image(let d): [2] + d
         case .file(let name, let d): [3, UInt8(name.utf8.count)] + Data(name.utf8) + d
         case .files(let all): [4] + all.packed
+        case .big(let big): [5] + big.bytes
         }
     }
     init(bytes all: Data) throws {
@@ -133,6 +141,7 @@ extension Clip.Body {
             else { throw WireError.badMessage }
             self = .file(name, Data(bytes[end...]))
         case 4: self = .files(try [Clip.File](packed: bytes))
+        case 5: self = .big(try Big(bytes: bytes))
         default: throw WireError.badMessage
         }
     }
@@ -246,6 +255,11 @@ public struct History {
     /// What was there before a restart. Something copied since then is newer.
     public mutating func add(old: [Clip]) {
         for c in old where !clips.contains(where: { $0.id == c.id || $0.body == c.body }) { add(c) }
+    }
+    /// What was far away is here now.
+    public mutating func replace(_ id: Data, _ body: Clip.Body) {
+        guard let at = clips.firstIndex(where: { $0.id == id }) else { return }
+        clips[at] = Clip(id: id, body, from: clips[at].from, date: clips[at].date)
     }
     public mutating func clear() { clips = [] }
     public mutating func remove(_ id: Data) { clips.removeAll { $0.id == id } }

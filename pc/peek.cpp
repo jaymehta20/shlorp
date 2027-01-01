@@ -10,12 +10,27 @@ static Bytes digits(size_t n) {  // 1,859
     s.insert(i - 3, ",");
   return s;
 }
-static Bytes amount(size_t n) {
+Bytes amount(uint64_t n) {
   if (n < 1000) return std::to_string(n) + (n == 1 ? " byte" : " bytes");
   if (n < 999'500) return std::to_string((n + 500) / 1000) + " KB";
-  size_t tenths = (n + 50'000) / 100'000;
+  bool isHuge = n >= 999'950'000;
+  uint64_t tenths = isHuge ? (n + 50'000'000) / 100'000'000 : (n + 50'000) / 100'000;
   return std::to_string(tenths / 10) + (tenths % 10 ? "." + std::to_string(tenths % 10) : "") +
-         " MB";
+         (isHuge ? " GB" : " MB");
+}
+
+Bytes words(const Progress &p) {
+  Bytes done = amount(p.done), all = amount(p.total);
+  if (done.substr(done.find(' ')) == all.substr(all.find(' '))) done.resize(done.find(' '));
+  Bytes much = done + " of " + all;
+  if (p.waits) return much + " · waiting";
+  if (p.perSecond <= 0) return much;
+  auto s = int64_t(double(p.total - p.done) / p.perSecond) + 1;
+  return much + " · " +
+         (s < 60 ? std::to_string(s) + " s left"
+          : s < 3600
+              ? std::to_string((s + 59) / 60) + " min left"
+              : std::to_string(s / 3600) + " h " + std::to_string(s % 3600 / 60) + " min left");
 }
 
 /// Space: false when it belongs to the search.
@@ -59,6 +74,9 @@ void App::look() {
         dirty = true;
       };
     });
+  } else if (c.big) {
+    next.detail = amount(c.big->size);
+    next.tall = rowHeight + 16;
   } else if (!c.parts.empty()) {
     next.tall = rowHeight * float(c.parts.size()) + 16;
     size_t size = 0;

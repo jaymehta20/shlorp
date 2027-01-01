@@ -34,6 +34,9 @@ void watch(Sock s) {
   add(s,
       EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET);  // the core reads and writes until it would wait
 }
+void unwatch(Sock s) {
+  epoll_ctl(waiter, EPOLL_CTL_DEL, s, nullptr);
+}
 void whenReadable(int file, Do act) {
   readers[file] = std::move(act);
   add(file, EPOLLIN);
@@ -195,6 +198,44 @@ bool isNew() {
 }
 void openLink(const Bytes &to) {
   g_app_info_launch_default_for_uri(to.c_str(), nullptr, nullptr);
+}
+void showFiles(const std::vector<Bytes> &paths) {
+  GVariantBuilder all;
+  g_variant_builder_init(&all, G_VARIANT_TYPE("as"));
+  for (auto &path : paths)
+    if (char *uri = g_filename_to_uri(path.c_str(), nullptr, nullptr)) {
+      g_variant_builder_add(&all, "s", uri);
+      g_free(uri);
+    }
+  auto *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+  auto *folder = new Bytes(paths[0].substr(0, paths[0].rfind('/')));
+  auto done = [](GObject *bus, GAsyncResult *result, void *data) {
+    std::unique_ptr<Bytes> folder((Bytes *)data);
+    GVariant *v =
+        bus ? g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), result, nullptr) : nullptr;
+    if (v) return g_variant_unref(v);
+    // not every file manager can select something
+    if (char *uri = g_filename_to_uri(folder->c_str(), nullptr, nullptr)) {
+      openLink(uri);
+      g_free(uri);
+    }
+  };
+  GVariant *what = g_variant_ref_sink(g_variant_new("(ass)", &all, ""));
+  if (bus) {
+    g_dbus_connection_call(bus, "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                           "org.freedesktop.FileManager1", "ShowItems", what, nullptr,
+                           G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, done, folder);
+    g_object_unref(bus);
+  } else
+    done(nullptr, nullptr, folder);
+  g_variant_unref(what);
+}
+Bytes downloads() {
+#ifdef DEBUG
+  if (getenv("SHLORP_TEST")) return folder() + "/Downloads";
+#endif
+  const char *path = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+  return path ? path : Bytes(g_get_home_dir()) + "/Downloads";
 }
 /// All of it or nothing.
 static bool writeFile(const Bytes &path, const Bytes &b) {

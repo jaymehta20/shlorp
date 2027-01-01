@@ -46,6 +46,9 @@ object Kind {
     const val PING: Byte = 5
     const val PONG: Byte = 6
     const val ROSTER: Byte = 7
+    const val GET: Byte = 8
+    const val FILES: Byte = 9
+    const val END: Byte = 10
 }
 
 class BadMessage : IOException()
@@ -194,13 +197,13 @@ val ByteArray.body
 class Wire(
     line: Closeable,
     input: InputStream,
-    private val output: OutputStream,
+    internal val output: OutputStream,
     val slow: Boolean = false,
 ) : AutoCloseable by line {
     constructor(socket: Socket) : this(socket, socket.getInputStream(), socket.getOutputStream())
 
     private val socket = if (slow) null else line as Socket
-    private val input = DataInputStream(input.buffered(1 shl 16))
+    internal val input = DataInputStream(input.buffered(1 shl 16))
     var limit = MAX_HANDSHAKE
     /** When something came in, also when it was only a part of a message. */
     @Volatile

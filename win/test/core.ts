@@ -1,7 +1,8 @@
 // The connection code of the Windows app against the real Mac app, and against itself. About 40 s.
 // Run: mac/build.sh debug && bun win/test/core.ts photo.jpg
 // Or the same with the real Linux app: linux/test/box.sh && bun win/test/core.ts photo.jpg linux
-import { readFileSync } from 'fs'
+import { randomBytes } from 'crypto'
+import { mkdirSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'fs'
 import {
   type App,
   mac,
@@ -30,7 +31,7 @@ else {
   computer = (name) => start(name, [peer, name, newFolder()])
 }
 
-const macbook = mac('Mac')
+const macbook = mac('Mac', { SHLORP_TEST: newFolder() })
 const pc = computer('PC')
 const studio = computer('Studio')
 const [aMac, aPc] = [1, 2]
@@ -103,6 +104,82 @@ async function threeDevices() {
   await macbook.say('copy To everyone')
   await pc.until(/board To everyone/, 'one copy to the PC')
   await studio.until(/board To everyone/, 'and to Studio')
+}
+
+/** Over the limit, and a folder: only offered, until somebody gets it. */
+async function somethingBig() {
+  const folder = newFolder()
+  const film = folder + '/Goa 2026.mov'
+  writeFileSync(film, Buffer.concat(Array(150).fill(randomBytes(1 << 20))))
+  const trip = folder + '/Trip'
+  for (let day = 0; day < 10; day++) {
+    mkdirSync(`${trip}/Day ${day}`, { recursive: true })
+    for (let i = 0; i < 50; i++) writeFileSync(`${trip}/Day ${day}/${i}.jpg`, randomBytes(9000 * i))
+  }
+  const same = (a: string, b: string) => Bun.spawnSync(['diff', '-r', a, b]).exitCode === 0
+  const there = (state: string) => state.match(/there \[(.*?)\]/)![1]
+  /** The same copy must get from one to the other, whoever of the two called. */
+  const fetched = async (x: App, path: string, name: string) => {
+    await x.until(new RegExp(`rows \\["${name}"`), `${x.name} hears about ${name}`)
+    await x.say('get')
+    return there(
+      await x.until(new RegExp(`ended here \\| there \\[\\S*.*${name}`), 'gets it', 30000),
+    )
+  }
+
+  await macbook.say('copyfile ' + film)
+  ok('the same as on the Mac', same(film, await fetched(pc, film, 'Goa 2026.mov')))
+  ok('and on the other one', same(film, await fetched(studio, film, 'Goa 2026.mov')))
+  await macbook.say('copyfile ' + trip)
+  ok('a whole folder', same(trip, await fetched(pc, trip, 'Trip')))
+
+  await pc.say('offer ' + film)
+  ok('from PC to PC', same(film, await fetched(studio, film, 'Goa 2026.mov')))
+  await pc.until(/ended sent/, 'the PC knows that it is there')
+  for (const [path, name] of [
+    [film, 'Goa 2026.mov'],
+    [trip, 'Trip'],
+  ]) {
+    await pc.say('offer ' + path)
+    await macbook.until(new RegExp(`rows \\["${name}".*far [1-9]`), 'the Mac hears about ' + name)
+    await macbook.say('open')
+    await macbook.say('key 36')
+    const state = await macbook.until(
+      new RegExp(`board \\S*Downloads/${name}`),
+      'and gets it',
+      30000,
+    )
+    ok('the same as on the PC', same(path, state.match(/board (\/.*?) \|/)![1]))
+    await macbook.say('close')
+  }
+
+  const long = folder + '/Long.mov'
+  writeFileSync(long, 'long')
+  truncateSync(long, 4e9)
+  for (const giver of [pc, macbook]) {
+    await giver.say((giver === pc ? 'offer ' : 'copyfile ') + long)
+    await studio.until(/rows \["Long.mov"/, 'something long from ' + giver.name)
+    await studio.say('get')
+    await studio.until(/progress [1-9]\d{6}/, 'on its way')
+    await studio.say('cut')
+    await sleep(300)
+    const far = Number((await studio.say()).match(/progress (\d+)/)![1])
+    await studio.until(/progress (?!0\b)\d+/, 'a line broke')
+    await sleep(1200)
+    const now = Number((await studio.say()).match(/progress (\d+)/)?.[1] ?? 4e9)
+    ok('it goes on from there', now > far, [far, now])
+    await studio.say('stop')
+    await studio.until(/ended stopped/, 'stopped')
+    await giver.until(giver === pc ? /ended stopped/ : /progress \[\]/, 'there too')
+    await giver.say('copy Something else')
+    await studio.until(/rows \["Something else"/, 'and a text')
+  }
+  rmSync(long)
+  await pc.say('offer ' + film)
+  await studio.until(/rows \["Goa/, 'an offer')
+  renameSync(film, film + '.old')
+  await studio.say('get')
+  await studio.until(/ended gone/, 'but it is not there any more')
 }
 
 async function awayAndBack() {
@@ -235,6 +312,7 @@ await test(
     const friendly = async () => {
       await pcAndMac()
       await threeDevices()
+      if (!onLinux) await somethingBig() // drive.ts does that with the real Linux app
       await awayAndBack()
       await onlySome()
     }

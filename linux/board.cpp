@@ -75,18 +75,19 @@ void Board::offered(const Types &types) {
   if (auto type = firstOf(images, types))
     fetch(*type, [this](Bytes b) { copied(Clip(true, std::move(b))); });
 }
-/// Folders stay here, and so does what comes with one.
+/// Up to 64 MB goes by itself. What is bigger, and a folder, is only offered.
 void Board::gotFiles(const Bytes &list) {
   char **uri = g_uri_list_extract_uris(list.c_str());
   Paths all;
   uint64_t size = 0;
-  bool good = true;
+  bool good = true, isBig = false;
   for (char **u = uri; *u && good; u++) {
     char *path = g_filename_from_uri(*u, nullptr, nullptr);
     struct stat s;
-    good = path && !stat(path, &s) && S_ISREG(s.st_mode) && all.size() < maxFiles;
+    good = path && !stat(path, &s) && (S_ISREG(s.st_mode) || S_ISDIR(s.st_mode));
     if (good) {
       all.push_back(path);
+      isBig |= S_ISDIR(s.st_mode) || all.size() > maxFiles;
       size += uint64_t(s.st_size);
     }
     g_free(path);
@@ -103,8 +104,7 @@ void Board::gotFiles(const Bytes &list) {
   if (all.size() > 1)
     for (auto &path : all)
       size += nameOf(path).size() + 5;
-  if (size > maxClip)
-    return tooBig(all.size() > 1 ? std::to_string(all.size()) + " files" : nameOf(all[0]));
+  if (isBig || size > maxClip) return offer(all);
   background([this, all, nameOf, mine = turn]() -> Do {
     std::vector<File> files;
     size_t bytes = 0;
@@ -126,6 +126,20 @@ void Board::gotFiles(const Bytes &list) {
     for (auto e : {".png", ".jpg", ".jpeg", ".heic", ".webp"})
       picture |= !g_ascii_strcasecmp(ext.c_str(), e);
     return got(Clip(picture, std::move(files[0].data), "", "", 0, picture ? "" : files[0].name));
+  });
+}
+
+void Board::offer(const Paths &all) {
+  Bytes home = Bytes(g_get_home_dir()) + "/";
+  for (auto &path : all)  // nobody means everything there is
+    if (home.starts_with(path == "/" ? path : path + "/")) return;
+  background([this, all, mine = turn]() -> Do {
+    return [this, mine, all, big = Big::of(all)] {
+      if (mine != turn) return;
+      if (big) return copied(Clip::offer(*big));
+      tooBig(all.size() > 1 ? std::to_string(all.size()) + " files"
+                            : all[0].substr(all[0].rfind('/') + 1));
+    };
   });
 }
 
@@ -174,6 +188,7 @@ static Bytes filesFolder() {
 }
 Board::Paths Board::place(const Clip &c) {
   auto isThere = [](const Bytes &path) { return !access(path.c_str(), F_OK); };
+  if (c.big) return c.big->paths;
   if (auto i = files.find(c.id);
       i != files.end() && std::all_of(i->second.begin(), i->second.end(), isThere))
     return i->second;

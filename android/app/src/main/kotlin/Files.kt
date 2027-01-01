@@ -17,12 +17,44 @@ import android.text.format.Formatter
 class Files(private val app: App) {
     private val all = app.getSystemService(NotificationManager::class.java)
 
-    fun tell(clip: Clip) {
+    private fun channel() =
         all.createNotificationChannel(
             NotificationChannel("files", "Files", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 setSound(null, null)
             },
         )
+
+    private fun act(name: String, run: PendingIntent) =
+        Notification.Action.Builder(null as Icon?, name, run).build()
+
+    private fun tap(to: Class<*>, clip: Clip) =
+        PendingIntent.getBroadcast(
+            app,
+            FILE,
+            Intent(app, to).putExtra("clip", clip.id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+    /** Something huge is on its way, and Shlorp is closed. */
+    fun moving(clip: Clip) {
+        val p = clip.moving ?: return
+        channel()
+        all.notify(
+            FILE,
+            Notification.Builder(app, "files")
+                .setSmallIcon(R.drawable.ic_file)
+                .setContentTitle(clip.title)
+                .setContentText(far(app, p))
+                .setProgress(1000, (p.part * 1000).toInt(), p.waits)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .addAction(act("Stop", tap(StopFile::class.java, clip)))
+                .build(),
+        )
+    }
+
+    fun tell(clip: Clip) {
+        channel()
         fun go(to: Class<*>) =
             Intent(app, to)
                 .putExtra("clip", clip.id)
@@ -34,23 +66,33 @@ class Files(private val app: App) {
             PendingIntent.getActivity(
                 app,
                 FILE,
-                if (clip.several) show else go(OpenFile::class.java),
+                if (clip.several || clip.huge != null && clip.there.isEmpty()) show
+                else go(OpenFile::class.java),
                 flags,
             )
-        val save = PendingIntent.getBroadcast(app, FILE, go(SaveFile::class.java), flags)
-        fun act(name: String, run: PendingIntent) =
-            Notification.Action.Builder(null as Icon?, name, run).build()
-        val size = Formatter.formatShortFileSize(app, clip.size.toLong())
+        val size = Formatter.formatShortFileSize(app, clip.huge?.size ?: clip.size.toLong())
         all.notify(
             FILE,
             Notification.Builder(app, "files")
                 .setSmallIcon(R.drawable.ic_file)
                 .setContentTitle(clip.title)
-                .setContentText("From ${clip.from}, $size")
+                .setContentText(
+                    if (clip.there.isEmpty()) "From ${clip.from}, $size" else "Saved in Downloads",
+                )
                 .setAutoCancel(true)
                 .setContentIntent(open)
-                .apply { if (!clip.several) addAction(act("Open", open)) }
-                .addAction(act(if (clip.several) "Save all" else "Save", save))
+                .apply {
+                    if (clip.huge != null && clip.there.isEmpty())
+                        addAction(act("Get", tap(GetFile::class.java, clip)))
+                    else if (clip.huge != null || !clip.several) addAction(act("Open", open))
+                    if (clip.huge == null)
+                        addAction(
+                            act(
+                                if (clip.several) "Save all" else "Save",
+                                tap(SaveFile::class.java, clip),
+                            ),
+                        )
+                }
                 .build(),
         )
     }
@@ -81,4 +123,33 @@ class SaveFile : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         c.fileOf(i)?.let(c.model::save)
     }
+}
+
+class GetFile : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        c.fileOf(i)?.let(c.model.link.carry::get)
+    }
+}
+
+class StopFile : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        c.fileOf(i)?.let(c.model.link.carry::stop)
+    }
+}
+
+/** "1.2 of 4.2 GB · 12 s left" */
+fun far(c: Context, p: Progress): String {
+    val total = Formatter.formatShortFileSize(c, p.total)
+    val unit = total.substringAfterLast(' ', "")
+    val done = Formatter.formatShortFileSize(c, p.done)
+    val parts = "${if (done.endsWith(" $unit")) done.substringBeforeLast(' ') else done} of $total"
+    val s = p.left
+    return parts +
+        when {
+            p.waits -> " · waiting"
+            s == null -> ""
+            s < 60 -> " · ${s + 1} s left"
+            s < 3600 -> " · ${(s + 59) / 60} min left"
+            else -> " · ${s / 3600} h ${s % 3600 / 60} min left"
+        }
 }

@@ -22,6 +22,7 @@ std::optional<Bytes> readFile(const Wide &path, size_t most = maxClip);
 void each(const Wide &folder, const std::function<void(const WIN32_FIND_DATAW &)> &);
 void wipe(const Wide &folder);  // the files in it, and then the folder
 void forgetEverything();
+void markAsDownload(const Wide &path);
 
 // pictures.cpp
 Bytes encodePng(const Bytes &anyImage);  // empty when Windows cannot read it

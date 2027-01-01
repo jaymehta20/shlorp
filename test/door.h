@@ -48,6 +48,14 @@ struct Door {
     link.send(c);
     put(c);
   }
+  virtual void copyFiles(const Bytes &list) {  // one, or several: a|b
+    std::vector<File> all;
+    std::stringstream paths(list);
+    for (Bytes path; std::getline(paths, path, '|');)
+      all.push_back(open(path));
+    copy(all.size() > 1 ? Clip::several(Clip::pack(all))
+                        : Clip(false, all[0].data, "", "", 0, all[0].name));
+  }
   virtual void other(const Bytes &, const Bytes &) {}  // more words
   virtual Bytes more() { return ""; }                  // and more to say
 
@@ -86,14 +94,7 @@ struct Door {
     if (word == "close") link.stopPairing();
     if (word == "copy") copy(Clip(false, rest));
     if (word == "copyimage") copy(Clip(true, open(rest).data));
-    if (word == "copyfile") {  // or several: a|b
-      std::vector<File> all;
-      std::stringstream paths(rest);
-      for (Bytes path; std::getline(paths, path, '|');)
-        all.push_back(open(path));
-      copy(all.size() > 1 ? Clip::several(Clip::pack(all))
-                          : Clip(false, all[0].data, "", "", 0, all[0].name));
-    }
+    if (word == "copyfile") copyFiles(rest);
     if (word == "sendto")
       named([&](auto &d) {
         std::vector<Bytes> to{d.id};

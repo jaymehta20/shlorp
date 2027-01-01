@@ -83,14 +83,21 @@ carries things through it.
 - **A copy that waited while something newer was copied** goes in the history, not on the clipboard.
 - **What comes late does not surprise you.** A copy from a computer that is over five minutes old when
   it arrives goes in the history too, without a card, a notch or your clipboard.
-- **Any file, or up to 500 at once, 64 MB together.** Folders stay where they are with everything that
-  was copied with them, and so does a file that was cut on Windows or Linux. A computer puts what it
-  gets in a temporary folder, marked as downloaded, and on the clipboard, and deletes it when
-  something else is copied. A phone shows it with Open and Save, or Save all, and leaves its clipboard
-  alone. When Shlorp is closed, a notification does. It makes no sound, because every file you copy on
-  the computer comes. Text comes without one.
-- **What is too big says nothing when you copy it,** because you may not want to send it at all. The
-  list has one quiet line about it, until something else is on the clipboard.
+- **Any file, or up to 500 at once, goes by itself up to 64 MB together.** A file that was cut on
+  Windows or Linux stays. A computer puts what it gets in a temporary folder, marked as downloaded,
+  and on the clipboard, and deletes it when something else is copied. A phone shows it with Open and
+  Save, or Save all, and leaves its clipboard alone. When Shlorp is closed, a notification does. It
+  makes no sound, because every file you copy on the computer comes. Text comes without one.
+- **What is bigger, and a folder, is only offered,** because you copy many big things that you never
+  want on another device. The other one shows its name with a Get button, and nothing moves before
+  that. Only what you share from a phone comes at once: there you chose it. There is no limit but
+  the disk. It lands in Downloads, and on the clipboard unless you copied something meanwhile.
+- **It goes on where it was** after the Wi-Fi was gone or a laptop slept, and never starts over unless
+  the file changed. It takes four connections of its own, so a text never waits behind a film.
+- **An offer is not kept after a restart,** because the files may be gone by then. Android 10 cannot
+  write to Downloads the way this needs, so there the old limit stays and a copy that is too big waits.
+- **Only one place shows how far it is:** the row in the list, and a small ring next to the notch on a
+  Mac. Windows and Linux have no ring: it would cover the title bar of a window for minutes.
 - **A copy that is good for one more thing gets one button:** Open, Mail, Call, Maps or Calendar. It
   only offers, never does it by itself, and there is no button when it is not clear. All of it is
   found on the device. Windows and Linux know links and email addresses, and nothing else yet.
@@ -115,14 +122,17 @@ carries things through it.
 ## Mac (`mac/`)
 
 - `Sources/Core` is keys, connections, pairing, the waiting line and the history. `Device.swift` is
-  who is yours, `Link.swift` the connections, `Shelf.swift` the history on the disk. `Sources/Shlorp`
-  is the clipboard, the notch and the views. `Sources/PhoneSide` and `fakephone` are a pretend phone
-  for the tests.
+  who is yours, `Link.swift` the connections, `Shelf.swift` the history on the disk. `Big.swift` is
+  something big on the disk, `Carry.swift` how it gets there and `Lane.swift` its connections.
+  `Sources/Shlorp` is the clipboard, the notch and the views. `Sources/PhoneSide` and `fakephone`
+  are a pretend phone for the tests.
 - `Smart.swift` in Core is what a text is, and the one in Shlorp what to offer for it. The examples in
   `test/copies.txt` are shared by the tests of all the apps.
 - Searching also finds words in pictures. Reading them takes over 100 MB, so the app starts itself
   once more with `--read` for that: when it is done, all of the memory is back. Pictures are only read
   when somebody searches, or asks to copy the text, and each one once.
+- The lanes for something big are plain sockets with a thread each, not Apple's Network framework. That
+  one measured 4 to 10 MB/s to a phone where plain sockets do 15, the same as without encryption.
 - The window server animates the shape (`Notch.swift`); what is in it is SwiftUI. Everything but
   photo work runs on the main thread, which rules out races.
 - macOS asks before an app may read the clipboard, and again at every copy unless it is set to
@@ -140,10 +150,11 @@ carries things through it.
 
 ## Android (`android/`)
 
-- `Wire.kt` is keys and messages, `Device.kt` who is yours, `Link.kt` the connections, `Model.kt` the
-  history and the clipboard, `Shelf.kt` the history on the disk, `Hole.kt` the camera hole, `Look.kt`
-  colours and cards, `Main.kt` and `Parts.kt` the screens, `Send.kt` and `Tile.kt` sending from other
-  apps, `App.kt` the service that keeps it alive.
+- `Wire.kt` is keys and messages, `Device.kt` who is yours, `Link.kt` the connections, `Model.kt`
+  the history and the clipboard, `Shelf.kt` the history on the disk, `Big.kt` something big on the
+  disk and `Carry.kt` how it gets there, `Hole.kt` the camera hole, `Look.kt` colours and cards,
+  `Main.kt` and `Parts.kt` the screens, `Send.kt` and `Tile.kt` sending from other apps, `App.kt`
+  the service that keeps it alive.
 - `Smart.kt` is what a text is and what to offer for it. Addresses and dates come from Android itself,
   and not every phone knows them.
 - `Guide.kt` is what a new user sees, and the hints after that. `Files.kt` is the notification.
@@ -163,6 +174,8 @@ carries things through it.
   Mac, where the tests run it against the real Mac app.
 - `smart.cpp` is what a text is, by hand, because the regular expressions of C++ are slow and big.
 - `shelf` is the history on the disk, and `peek` a copy shown big.
+- `big` is something big on the disk, `carry` how it gets there, `pipe.h` one connection. `disk.h`
+  is what they need of files, and each system has its own `disk.cpp`.
 - `app` is what the app does, `shape` how big it is, `view` what is in it, `input` and `menu` what the
   mouse and the keys mean, `update` looks for a new version. `draw.h` and the end of `app.h` say what
   each system has to bring: drawing, a window, the clipboard, menus, files.
@@ -177,6 +190,9 @@ carries things through it.
 - One exe that installs itself: opened from Downloads it moves to `%LOCALAPPDATA%\Programs\Shlorp`,
   adds itself to the Start menu and to login, and can be removed in Settings.
 - The shortcut is Win Alt V, or Ctrl Alt V when that is taken.
+
+- Windows says that somebody calls with a message to the window. With many calls at once that message
+  sometimes did not come, and then never again. So `main.cpp` asks for it anew after each one.
 
 ## Linux (`linux/`)
 
@@ -278,10 +294,12 @@ folder and its own clipboard, never yours. The scripts share `test/kit.ts` and r
 | `cd mac && swift test` | The Core |
 | `bun mac/test/drive.ts photo.jpg` | Everything in the Mac app, with a pretend phone |
 | `bun mac/test/many.ts` | Three Macs that find each other |
+| `bun mac/test/big.ts` | A folder and a film between two Macs |
 | `bun mac/test/update.ts` | An update, from the list to the new app |
 | `bun mac/test/speed.ts` | Opening time, memory, processor |
 | `android/gradlew -p android testDebugUnitTest` | The same numbers as on the Mac |
 | `bun android/test/drive.ts photo.jpg` | Everything in the Android app, with the real Mac app |
+| `bun android/test/big.ts` | A film and a folder to a phone and back, with the Wi-Fi going away |
 | `bun android/test/many.ts emulator-5554 emulator-5556` | Two phones and two Macs |
 | `bun android/test/network.ts small.jpg` | Android on a bad network, and among strangers |
 | `bun android/test/air.ts small.jpg` | A slow line without Wi-Fi, and login codes, in an emulator with Google Play |
@@ -322,13 +340,17 @@ Release builds, Apple silicon and a Pixel 7.
 
 | | Mac | Android |
 |---|---|---|
-| Size | 1.2 MB | 2.1 MB |
+| Size | 1.4 MB | 2.1 MB |
 | From ⌘C to the phone has it, another app open | 81 ms on a Pixel 7, 119 on a Poco F1 | |
 | Opens in | 13 ms | 0.15 to 0.4 s, from nothing |
 | Memory at rest | 31 MB | 11 MB, or 35 after you have opened it |
 | Processor at rest | 0.01 s in 6 s | nothing until something happens |
 
-The Windows and Linux apps are 0.7 MB each: built for size (`-Os`), without the names of types that
+Something big goes as fast as the Wi-Fi. To a Poco F1 on 2.4 GHz that was 15 MB/s, and `curl` without
+encryption took as long. A Mac to itself does 970 MB/s with 42 MB of memory, and 10,000 small files in
+0.7 s. On a phone each new file in Downloads costs 3 ms, because Android writes it in its list of media.
+
+The Windows and Linux apps are 0.8 MB each: built for size (`-Os`), without the names of types that
 C++ keeps for a crash. Before 0.5.0-alpha.2 a copy took 0.37 s to a phone. One in ten still takes
 twice as long as usual, because the Wi-Fi of the Mac itself pauses now and then, also to the router.
 Of the Android app, 4% is ours. The rest is mostly Compose.

@@ -1,62 +1,13 @@
-#include "core.h"
+#include "pipe.h"
 #include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <utility>
-#ifdef _WIN32
-#include <ws2tcpip.h>
-static bool wouldBlock() {
-  int e = WSAGetLastError();
-  return e == WSAEWOULDBLOCK || e == WSAENOTCONN;
-}
-static void nonBlocking(Sock s) {
-  u_long on = 1;
-  ioctlsocket(s, FIONBIO, &on);
-}
-static void closeSock(Sock s) {
-  closesocket(s);
-}
-#else
-#include <arpa/inet.h>
-#include <cerrno>
-#include <fcntl.h>
-#include <netinet/tcp.h>
-#include <sys/socket.h>
-#include <unistd.h>
-static bool wouldBlock() {
-  return errno == EAGAIN || errno == EINPROGRESS || errno == ENOTCONN;
-}
-static void nonBlocking(Sock s) {
-  fcntl(s, F_SETFL, O_NONBLOCK);
-  // a program that we start would keep it open, and the other side would never see us leave
-  fcntl(s, F_SETFD, FD_CLOEXEC);
-#ifdef SO_NOSIGPIPE  // Linux has no such thing: there the app ignores the signal
-  int on = 1;
-  setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
-#endif
-}
-static void closeSock(Sock s) {
-  ::close(s);
-}
-#endif
-constexpr size_t maxHandshake = 512, maxRoster = 64 << 10, maxFrame = maxClip + 1024;
+constexpr size_t maxRoster = 64 << 10;
 /// Nobody removes that many devices. One that says so must not make the roster too big to send.
 constexpr size_t maxRemoved = 1000;
-enum Msg : uint8_t { Hello = 1, ClipMsg, Ack, Confirm, Ping, Pong, Roster };
 
 // ---- small things
-static Bytes be(uint64_t n, int count) {
-  Bytes b(count, 0);
-  for (int i = count; i--; n >>= 8)
-    b[i] = char(n);
-  return b;
-}
-static uint64_t num(const Bytes &b) {
-  uint64_t n = 0;
-  for (uint8_t c : b)
-    n = n << 8 | c;
-  return n;
-}
 Bytes hex(const Bytes &b) {
   Bytes o;
   for (uint8_t c : b) {
@@ -81,18 +32,6 @@ Bytes unhex(const Bytes &h) {
   }
   return o;
 }
-struct Reader {
-  const Bytes &b;
-  size_t at = 0;
-  bool done() const { return at == b.size(); }
-  Bytes take(size_t n) {
-    if (b.size() - at < n) throw Bad("too short");
-    at += n;
-    return b.substr(at - n, n);
-  }
-  uint8_t byte() { return uint8_t(take(1)[0]); }
-  Bytes rest() { return take(b.size() - at); }
-};
 /// How many bytes the letter at i takes, or 0 when this is not UTF-8.
 static size_t letter(const char *s, size_t n) {
   uint8_t c = s[0];
@@ -276,10 +215,8 @@ Clip::Clip(bool image, Bytes data, Bytes from, Bytes id, int64_t date, Bytes nam
   }
   body = keep(std::move(data));
 }
-static Bytes shortText(const Bytes &s) {
-  return char(uint8_t(std::min<size_t>(255, s.size()))) + s.substr(0, 255);
-}
 bool Clip::same(const Clip &o) const {
+  if (big || o.big) return big == o.big;
   return image == o.image && name == o.name && parts.empty() == o.parts.empty() &&
          (body == o.body ||
           (body->size == o.body->size && !memcmp(body->data, o.body->data, body->size)));
@@ -326,21 +263,46 @@ Clip Clip::several(Bytes packed, Bytes from, Bytes id, int64_t date) {
   c.body = keep(std::move(packed));
   return c;
 }
+Clip Clip::offer(Big b, Bytes from, Bytes id, int64_t date) {
+  Clip c;
+  c.id = id.empty() ? randomBytes(16) : std::move(id);
+  c.from = std::move(from);
+  c.date = date ? date : wallMs();
+  c.look = Look::file;
+  b.name = fileName(b.name);
+  c.title = b.count == 1 ? b.name : std::to_string(b.count) + " files: " + b.name + ", …";
+  c.big = std::move(b);
+  c.body = std::make_shared<Blob>();
+  return c;
+}
 std::vector<Clip::Part> Clip::files() const {
   std::vector<Part> all = parts;
+  if (big) all.push_back({title, 0, size_t(big->size)});
   if (!name.empty()) all.push_back({name, 0, body->size});
   return all;
 }
 Bytes Clip::bytes() const {
+  if (big)
+    return "\5" + be(big->size, 8) + be(big->count, 2) + char(big->isFolder) + shortText(big->name);
   return (!parts.empty()  ? Bytes("\4")
           : !name.empty() ? "\3" + shortText(name)
                           : Bytes(1, char(image ? 2 : 1))) +
          text();
 }
 Clip Clip::read(Bytes b, const Bytes &from, const Bytes &id, int64_t date) {
-  if (b.size() < 2 || b[0] < 1 || b[0] > 4) throw Bad("clip");
+  if (b.size() < 2 || b[0] < 1 || b[0] > 5) throw Bad("clip");
   int type = b[0];
   b.erase(0, 1);
+  if (type == 5) {
+    Reader r{b};
+    Big big;
+    big.size = num(r.take(8));
+    big.count = uint16_t(num(r.take(2)));
+    big.isFolder = r.byte() == 1;
+    big.name = r.take(r.byte());
+    if (!big.count || big.size > INT64_MAX || !isText(big.name)) throw Bad("offer");
+    return offer(std::move(big), from, id, date);
+  }
   Bytes name;
   if (type == 3) {
     size_t n = uint8_t(b[0]);
@@ -478,166 +440,6 @@ std::optional<Circle> Circle::load(const Bytes &b) {
   }
 }
 
-// ---- one connection: messages with their length in front
-struct Pipe : std::enable_shared_from_this<Pipe> {
-  using P = std::shared_ptr<Pipe>;
-  Sock s;
-  Bytes in, out, host;
-  size_t sentTo = 0, limit = maxHandshake;
-  int64_t heard = steadyMs(), next = 0,
-          began = 0;  // when the coming message, and the one just read, started to come in
-  bool closed = false, last = false;
-  bool greeted = false;  // it has said HELLO, so it has the keys it says it has
-  std::function<void(const Bytes &)> got;
-  Do gone;
-  inline static std::map<Sock, P> all;
-
-  static P adopt(Sock s, Bytes host) {
-    auto p = std::make_shared<Pipe>();
-    p->s = s;
-    p->host = std::move(host);
-    nonBlocking(s);
-    int on = 1;
-    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char *)&on, sizeof on);
-    all[s] = p;
-    watch(s);
-    return p;
-  }
-  static P call(const Bytes &host, uint16_t port) {
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(port);
-    if (inet_pton(AF_INET, host.c_str(), &a.sin_addr) != 1) return nullptr;
-    Sock s = socket(AF_INET, SOCK_STREAM, 0);
-    if (s == Sock(-1)) return nullptr;
-    auto p = adopt(s, host);
-    connect(s, (sockaddr *)&a, sizeof a);  // how it went shows at the first read
-    return p;
-  }
-  void write(const Bytes &body) {
-    if (closed) return;
-    out += be(body.size(), 4) + body;
-    push();
-  }
-  /// A last word before hanging up.
-  void sayLast(const Bytes &body) {
-    last = true;
-    got = nullptr;
-    write(body);
-  }
-  void push() {
-    while (!closed && sentTo < out.size()) {
-      auto n =
-          ::send(s, out.data() + sentTo, int(std::min<size_t>(out.size() - sentTo, 1 << 20)), 0);
-      if (n > 0)
-        sentTo += size_t(n);
-      else {
-        if (!wouldBlock()) close();
-        return;
-      }
-    }
-    out = {};
-    sentTo = 0;
-    if (last && !closed) {
-      shutdown(s, 1);
-      auto p = shared_from_this();
-      after(1000, [p] { p->close(); });
-      last = false;
-    }
-  }
-  void pull() {
-    char buf[1 << 16];
-    for (int turns = 0; !closed && turns < 64; turns++) {
-      auto n = recv(s, buf, sizeof buf, 0);
-      if (n < 0) {
-        if (!wouldBlock()) close();
-        return;
-      }
-      if (!n) return close();
-      heard = steadyMs();
-      if (!got) continue;  // we have said our last word
-      if (in.empty()) next = wallMs();
-      in.append(buf, size_t(n));
-      while (!closed && got && in.size() >= 4) {
-        size_t size = num(in.substr(0, 4));
-        if (!size || size > limit) return close();
-        if (in.size() < 4 + size) {
-          if (in.capacity() < 4 + size) in.reserve(4 + size + sizeof buf);
-          break;
-        }
-        Bytes body = in.substr(4, size);
-        began = next;
-        next = wallMs();
-        if (in.size() == 4 + size)
-          in = {};
-        else
-          in.erase(0, 4 + size);
-        auto act = got;  // it may put something else in its place while it runs
-        try {
-          act(body);
-        } catch (Bad &) {
-          close();
-        }
-      }
-    }
-    // the others get a turn, and then on with what is still there: Linux does not call again for
-    // that
-    if (!closed)
-      after(0, [w = weak_from_this()] {
-        if (auto p = w.lock()) p->pull();
-      });
-  }
-  void close() {
-    if (closed) return;
-    closed = true;
-    auto me = shared_from_this();
-    auto f = std::move(gone);
-    auto g = std::move(got);
-    got = nullptr;
-    gone = nullptr;
-    all.erase(s);
-    closeSock(s);
-    if (f) f();
-  }
-  /// quiet: not while something is still coming in, because an answer can be behind a photo.
-  void closeAfter(int64_t ms, std::function<bool()> unless, int64_t quiet = 0) {
-    after(ms, [w = weak_from_this(), unless, quiet] {
-      auto p = w.lock();
-      if (!p || p->closed || unless()) return;
-      if (steadyMs() - p->heard < quiet) return p->closeAfter(quiet, unless, quiet);
-      p->close();
-    });
-  }
-  void hurryUp() {
-    closeAfter(5000, [this] { return greeted; });
-  }
-};
-struct Session {
-  std::shared_ptr<Pipe> pipe;
-  Bytes sendKey, receiveKey, sending;
-  uint64_t sent = 0, received = 0;
-  bool dozes = false;  // it waits for login codes, and sleeps too deeply unless it hears from us
-  bool takesFiles = false, takesSeveral = false;  // older versions hang up when they get a file
-  bool isUsed = false;                            // somebody looks at that phone
-  bool talks = false;
-  int64_t talksUntil = 0;
-  Session(std::shared_ptr<Pipe> p, const Bytes &shared, const Bytes &pairSecret,
-          const Bytes &transcript, bool called)
-      : pipe(std::move(p)) {
-    Bytes in = hkdf(shared + pairSecret, transcript, "shlorp2 caller>called"),
-          out = hkdf(shared + pairSecret, transcript, "shlorp2 called>caller");
-    sendKey = called ? out : in;
-    receiveKey = called ? in : out;
-  }
-  void post(Msg kind, const Bytes &body = "") {
-    pipe->write(aesSeal(sendKey, sent++, char(kind) + body));
-  }
-  std::pair<Msg, Bytes> open(const Bytes &b) {
-    Bytes p = aesOpen(receiveKey, received++, b);
-    if (p.empty() || p[0] < Hello || p[0] > Roster) throw Bad("kind");
-    return {Msg(p[0]), p.substr(1)};
-  }
-};
 struct Hi {
   Kind kind;
   uint16_t port;
@@ -726,6 +528,8 @@ void Link::accept(Sock s) {
       answerPair(p, hi.substr(1));
     else if (hi[0] == 0x12 && hi.size() == 82)
       answerSession(p, hi.substr(1, 16), hi.substr(17));
+    else if (hi[0] == 0x14 && hi.size() == 17 && knows(hi.substr(1)))
+      came(hi.substr(1), p->letGo());
     else {
       if (hi[0] == 0x13 && hi.size() == 17) {
         Bytes id = hi.substr(1);
@@ -1059,15 +863,16 @@ void Link::call(const Bytes &idRef) {
     if (theirs.size() != 65) throw Bad("refused");
     if (!callers.count(id)) throw Bad("it got through by itself");
     Bytes secret = hkdf(ecdh(circle.key, key), circle.id + id, "shlorp2 pair");
-    run(std::make_shared<Session>(w.lock(), ecdh(*mine, theirs), secret,
-                                  sha256(circle.id + mine->pub + id + theirs), false),
-        id, key, [this, id] {
-          if (auto i = callers.find(id); i != callers.end()) {
-            i->second.tries = 0;
-            i->second.pipe = nullptr;
-            i->second.hurry = false;
-          }
-        });
+    auto s = std::make_shared<Session>(w.lock(), ecdh(*mine, theirs), secret,
+                                       sha256(circle.id + mine->pub + id + theirs), false);
+    s->weCalled = true;
+    run(s, id, key, [this, id] {
+      if (auto i = callers.find(id); i != callers.end()) {
+        i->second.tries = 0;
+        i->second.pipe = nullptr;
+        i->second.hurry = false;
+      }
+    });
   };
 }
 /// Try now instead of later. If it is the other side that calls, ask it to.
@@ -1152,6 +957,7 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
           if (std::find(seen.begin(), seen.end(), c.id) != seen.end()) break;
           if (seen.size() > 200) seen.erase(seen.begin());
           seen.push_back(c.id);
+          if (c.big) offered[c.id] = id;
           arrived(c);
           break;
         }
@@ -1166,13 +972,23 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
           if (!body.empty() && body[0] == 1) s->dozes = true;
           s->post(Pong);
           if (!body.empty() && (body[0] == 3 || body[0] == 4)) s->isUsed = body[0] == 3;
-          if (!body.empty() &&
-              ((body[0] == 2 && !s->takesFiles) || (body[0] == 6 && !s->takesSeveral))) {
-            s->takesFiles = true;
-            s->takesSeveral = body[0] == 6;
+          if (bool *can = body.empty()   ? nullptr
+                          : body[0] == 2 ? &s->takesFiles
+                          : body[0] == 6 ? &s->takesSeveral
+                          : body[0] == 7 ? &s->takesBig
+                                         : nullptr;
+              can && !*can) {
+            *can = true;
             changed();
             flush(id);
           }
+          break;
+        case Get:
+          asked(id, body);
+          break;
+        case Files:
+        case End:
+          heardAbout(k, body);
           break;
         case Roster:
           heard(body);
@@ -1184,11 +1000,13 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
     s->post(Roster, circle.roster());
     s->post(Ping, "\2");  // files are welcome
     s->post(Ping, "\6");  // also several at once
+    s->post(Ping, "\7");  // and what is too big for that
     changed();
     flush(id);
   };
 }
 static bool fits(const Clip &c, const Session &s) {
+  if (c.big) return s.takesBig;
   return c.look != Look::file || (c.parts.empty() ? s.takesFiles : s.takesSeveral);
 }
 /// Waiting because a device is away, not because it is on its way right now.
@@ -1203,7 +1021,8 @@ bool Link::isWaiting(const Clip &c) const {
 /// To every device that gets our copies, or only to these. It stays in line until that device says
 /// it has it.
 void Link::send(const Clip &c, const std::vector<Bytes> *to) {
-  if (!c.body->size) return;  // nobody takes an empty one
+  if (!c.body->size && !c.big) return;  // nobody takes an empty one
+  if (c.big) mine[c.id] = *c.big;
   std::vector<Bytes> ids;
   if (to)
     ids = *to;
@@ -1228,6 +1047,12 @@ void Link::keepWaiting(const std::vector<Clip> &kept) {
              std::none_of(kept.begin(), kept.end(), [&](auto &k) { return k.same(w); });
     });
   }
+  std::erase_if(mine, [&](auto &m) {
+    return std::none_of(kept.begin(), kept.end(), [&](auto &k) { return k.big == m.second; });
+  });
+  std::erase_if(offered, [&](auto &o) {
+    return std::none_of(kept.begin(), kept.end(), [&](auto &k) { return k.id == o.first; });
+  });
 }
 void Link::flush(const Bytes &id) {
   auto i = sessions.find(id);
@@ -1285,6 +1110,7 @@ void Link::ping(S s) {
 /// Quitting: tell the others, or they think we are still there.
 void Link::stop() {
   callers.clear();
+  stopAll();
   if (listener != Sock(-1)) {
     closeSock(listener);
     listener = listenSock = Sock(-1);

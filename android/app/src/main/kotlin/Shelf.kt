@@ -27,7 +27,7 @@ class Shelf(private val folder: File, private val copies: File) {
 
     /** Makes the disk the same as this list. */
     suspend fun keep(clips: List<Clip>) {
-        val now = clips.filter { !it.brief }.map { it to it.at }
+        val now = clips.filter { !it.brief && it.huge == null }.map { it to it.at }
         withContext(oneByOne) {
             folder.mkdirs()
             val ids = now.mapTo(mutableSetOf()) { it.first.id }
