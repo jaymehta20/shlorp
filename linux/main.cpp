@@ -9,7 +9,7 @@
 #include <unistd.h>
 
 const char *const networkHint =
-    "Stay on the same Wi-Fi. A firewall on this computer can also be in the way.";
+    "Stay on the same Wi-Fi. A firewall or VPN on this computer can be in the way.";
 
 static bool testing() {
 #ifdef DEBUG

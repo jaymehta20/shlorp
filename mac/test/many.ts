@@ -3,6 +3,7 @@
 import { type App, mac, ok, shotsIn, sleep, test } from '../../test/kit'
 
 const shots = shotsIn(import.meta.dir)
+const photo = shots + '/20-found.png'
 const a = mac('Mac A')
 const b = mac('Mac B')
 const studio = mac('Studio')
@@ -19,6 +20,41 @@ async function pair(x: App, y: App) {
 }
 const knows = (names: string[]) =>
   new RegExp(`devices \\[${names.map((name) => `(?=[^\\]]*"${name}")`).join('')}[^\\]]*\\]`)
+
+/** Two minutes after a copy on another Mac, Apple brings back what was on the clipboard before. */
+async function comesBack() {
+  const offer = async () => {
+    await b.say('remote On another Mac')
+    await sleep(700)
+    await b.say('uncover')
+    await sleep(700)
+  }
+  for (const copy of ['copy Once', 'copyfile ' + photo, 'copyimage ' + photo]) {
+    await b.say(copy)
+    await a.until(
+      copy.startsWith('copy ') ? /rows \["Once"/ : /rows \["(?!Once)/,
+      copy.split(' ')[0],
+    )
+    await a.say('clear')
+    await offer()
+    ok('comes only once', /rows \[\]/.test(await a.say()), await a.say())
+  }
+  await b.say('copy Twice')
+  await a.until(/rows \["Twice"/, 'a copy')
+  await a.say('clear')
+  await b.say('copy Twice')
+  await a.until(/rows \["Twice"/, 'the same again, by hand')
+
+  // what Shlorp itself put there
+  for (const copy of ['copy From A', 'copyimage ' + photo, 'copyfile ' + import.meta.path]) {
+    await b.say('clear')
+    await a.say(copy)
+    await b.until(/rows \["/, 'from A: ' + copy.split(' ')[0])
+    await a.say('clear')
+    await offer()
+    ok('B does not send it back', /rows \[\]/.test(await a.say()), await a.say())
+  }
+}
 
 await test(
   async () => {
@@ -55,6 +91,7 @@ await test(
     await b.say('remote From an iPhone')
     await sleep(500)
     ok("copies from Apple's Universal Clipboard stay here", !/iPhone/.test(await a.say()))
+    await comesBack()
 
     await studio.quit()
     await a.until(/"Studio away"/, 'A sees Studio leave')

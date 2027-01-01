@@ -77,6 +77,9 @@ carries things through it.
   each other forever. So a copy from an iPhone does not travel on to Android. And what Shlorp puts on the
   clipboard of a Mac is only for that Mac, or Apple offers it back to where it was copied, and pasting
   there waits up to 22 seconds for a picture that was there all along.
+- **Apple takes its offer back after two minutes,** and then macOS puts what was there before on the
+  clipboard again, like a new copy. So after such an offer, or when the screen wakes, Shlorp compares:
+  what it put there itself has a mark, and of what you copied last it remembers a checksum.
 - **A copy that waited while something newer was copied** goes in the history, not on the clipboard.
 - **What comes late does not surprise you.** A copy from a computer that is over five minutes old when
   it arrives goes in the history too, without a card, a notch or your clipboard.

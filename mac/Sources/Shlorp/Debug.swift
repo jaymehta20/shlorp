@@ -2,6 +2,9 @@
     import AppKit
     import Core
 
+    /// What was on the clipboard before another Mac copied something.
+    @MainActor private var covered: [NSPasteboardItem] = []
+
     /// Lets the test script drive the real app through stdin. Not in the released app.
     extension App {
         func remoteControl() {
@@ -119,10 +122,20 @@
                     model.link.mute($0, !$0.muted)
                 }
             case "remove": model.link.devices.filter { $0.name == rest }.forEach(model.link.forget)
-            case "remote":
+            case "remote":  // what Apple's Universal Clipboard does, and two minutes later
+                covered = (board.pasteboardItems ?? []).map { old in
+                    let copy = NSPasteboardItem()
+                    for t in old.types {
+                        old.data(forType: t).map { _ = copy.setData($0, forType: t) }
+                    }
+                    return copy
+                }
                 board.clearContents()
                 board.setString(rest, forType: .string)
                 board.setString("", forType: .init("com.apple.is-remote-clipboard"))
+            case "uncover":
+                board.clearContents()
+                board.writeObjects(covered)
             case "clear": model.clear()
             case "install": model.installUpdate()
             case "tidy": DiskImage.putAway(from: rest)
