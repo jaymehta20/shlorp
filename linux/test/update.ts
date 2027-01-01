@@ -55,12 +55,17 @@ await test(
     await app.until(/update 9\.9/, 'and an even newer one takes its place')
     await app.quit()
     ok('never clicked: quitting puts it in place', inPlace())
+    shell(`mkdir ${newer}/100`) // an update that was interrupted
     app.start()
     await app.about()
     ok('the one of the package starts it', shell(`pgrep -f '^${packaged} '`) !== '')
     await app.until(/update - /, 'and it has nothing to update')
     const exe = shell(`readlink /proc/$(pgrep -f '^${packaged} ' | tail -1)/exe`)
-    ok('that is really the new one', exe === `${newer}/99/shlorp`, exe)
+    ok(
+      'that is really the new one, not the one that is not whole',
+      exe === `${newer}/99/shlorp`,
+      exe,
+    )
     await app.quit()
 
     shell(`rm -r ${newer}`)

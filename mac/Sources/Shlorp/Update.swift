@@ -25,7 +25,8 @@ import Core
         #endif
     }
 
-    /// Called often, looks at most once an hour. Without a connection it tries again the next time.
+    /// Called often, looks at most once an hour. When it could not get it, it tries again the next
+    /// time.
     func check(asked: Bool = false) {
         self.asked = self.asked || asked
         guard !busy, asked || checked.map({ $0.duration(to: .now) > .seconds(3600) }) ?? true
@@ -41,10 +42,10 @@ import Core
 
     private func look() async -> Answer {
         guard let list = await get(from, most: 64 << 10) else { return .failed }
-        checked = .now
         // also while one waits, so a restart never gives you yesterday's
         let than = max(build, waiting?.build ?? 0)
         guard let new = Update.newer(in: list, for: "mac", than: than, key: key) else {
+            checked = .now
             return .newest
         }
         var url = new.url
@@ -54,6 +55,7 @@ import Core
             }
         #endif
         guard let zip = await get(url, most: new.size), new.matches(zip) else { return .failed }
+        checked = .now
         let build = new.build
         guard
             let app = await Task.detached(

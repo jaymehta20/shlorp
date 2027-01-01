@@ -435,6 +435,7 @@ public struct Found: Identifiable, Equatable, Sendable {
         waiting[id] = nil
         sessions.removeValue(forKey: id)?.pipe.close()
         circle.devices.removeAll { $0.id == id }
+        forgetBig(id)
     }
 
     private func rosterChanged() {
@@ -620,7 +621,8 @@ public struct Found: Identifiable, Equatable, Sendable {
             case .clip:
                 var clip = try Clip(wire: body, from: hi.name, began: s.pipe.began)
                 // computers send by themselves, people with a phone mean it
-                clip.late = !hi.kind.isPhone && clip.date < .now - 300
+                clip.byPhone = hi.kind.isPhone
+                clip.late = !clip.byPhone && clip.date < .now - 300
                 s.post(.ack, clip.id)
                 if !seen.contains(clip.id) {
                     seen = seen.suffix(200) + [clip.id]

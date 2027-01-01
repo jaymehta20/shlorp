@@ -25,7 +25,8 @@ main() {
   fi
 
   temp=$(mktemp -d)
-  trap 'rm -rf "$temp"' EXIT
+  temp_app=$apps/.Shlorp-new.app
+  trap 'rm -rf "$temp" "$temp_app"' EXIT
   echo "Fetching Shlorp"
   curl -fsSL "$site/Shlorp.zip" -o "$temp/Shlorp.zip"
   ditto -x -k "$temp/Shlorp.zip" "$temp"
@@ -35,8 +36,10 @@ main() {
   if pkill -x Shlorp; then
     while pgrep -x Shlorp >/dev/null; do sleep 0.1; done
   fi
+  # next to the old one first, which stays when there is no room
+  ditto "$temp/Shlorp.app" "$temp_app"
   rm -rf "$apps/Shlorp.app"
-  ditto "$temp/Shlorp.app" "$apps/Shlorp.app"
+  mv "$temp_app" "$apps/Shlorp.app"
   open "$apps/Shlorp.app"
   echo "Shlorp $(defaults read "$apps/Shlorp.app/Contents/Info" CFBundleShortVersionString) is in $apps, and open: look at the top of your screen."
 }

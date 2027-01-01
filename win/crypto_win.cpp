@@ -11,9 +11,10 @@ Bytes randomBytes(size_t n) {
   if (BCryptGenRandom(nullptr, U(b), ULONG(n), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) abort();
   return b;
 }
-Bytes sha256(const Bytes &d) {
+Bytes sha256(std::string_view d) {
   Bytes o(32, 0);
-  ok(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, U(d), ULONG(d.size()), U(o), 32), "hash");
+  ok(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, PUCHAR(d.data()), ULONG(d.size()), U(o), 32),
+     "hash");
   return o;
 }
 

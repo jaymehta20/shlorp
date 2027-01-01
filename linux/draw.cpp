@@ -28,7 +28,11 @@ Canvas::~Canvas() {
 static void loadFonts() {
   for (int id : {400, 500, 600}) {
     int f = memfd_create("font", MFD_CLOEXEC);
-    if (f < 0 || !writeAll(f, resource(id))) continue;
+    if (f < 0) continue;
+    if (!writeAll(f, resource(id))) {
+      close(f);
+      continue;
+    }
     Bytes path = "/proc/self/fd/" + std::to_string(f);  // it stays open: read when it is needed
     FcConfigAppFontAddFile(FcConfigGetCurrent(), reinterpret_cast<const FcChar8 *>(path.c_str()));
   }

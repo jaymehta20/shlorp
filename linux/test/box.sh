@@ -31,4 +31,4 @@ docker exec linux /w/linux/build.sh debug
 docker exec linux /w/linux/test/tools.sh
 # the small tests of the Core, on Linux
 docker exec linux sh -c \
-  'cd /w && g++ -std=c++20 -Wall -Wextra -Wno-bidi-chars -Ipc win/test/peer.cpp pc/core.cpp pc/smart.cpp pc/big.cpp pc/carry.cpp linux/crypto.cpp linux/disk.cpp -lcrypto -o /build/peer && /build/peer'
+  'cd /w && g++ -std=c++20 -Wall -Wextra -Wno-bidi-chars -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Ipc win/test/peer.cpp pc/core.cpp pc/smart.cpp pc/big.cpp pc/carry.cpp linux/crypto.cpp linux/disk.cpp -lcrypto -o /build/peer && /build/peer'

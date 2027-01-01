@@ -73,7 +73,9 @@ private func work(
     var sink: Sink?
     var progress: Carried
     fileprivate var meter = Meter()
-    /// Of this try.
+    /// Of this try: where it was asked, and that the pieces can come.
+    weak var session: Link.Session?
+    var ready = false
     var ticket = Data(), tell: AsyncStream<Event>.Continuation?
     init(from: Data, folder: URL, total: Int) {
         (self.from, self.folder) = (from, folder)
@@ -130,17 +132,28 @@ extension Link {
 
     /// On either side.
     public func stop(_ clip: Data) {
-        if let g = getting.removeValue(forKey: clip) {
-            g.task?.cancel()
-            if !g.ticket.isEmpty { sessions[g.from]?.post(.end, g.ticket + [1]) }
-            g.tell?.finish()
-            ended(clip, .stopped)
-        }
+        end(clip, .stopped)
         for (ticket, g) in giving where g.clip == clip {
             sessions[g.to]?.post(.end, ticket + [1])
             letGo(ticket)
             ended(clip, .stopped)
         }
+    }
+    /// It is not one of yours any more: nothing goes there, and nothing comes from it.
+    func forgetBig(_ device: Data) {
+        offered = offered.filter { $0.value != device }
+        for (clip, g) in getting where g.from == device { end(clip, .gone) }
+        for (ticket, g) in giving where g.to == device {
+            letGo(ticket)
+            ended(g.clip, .stopped)
+        }
+    }
+    private func end(_ clip: Data, _ how: Ended) {
+        guard let g = getting.removeValue(forKey: clip) else { return }
+        g.task?.cancel()
+        if !g.ticket.isEmpty { sessions[g.from]?.post(.end, g.ticket + [1]) }
+        g.tell?.finish()
+        ended(clip, how)
     }
 
     // MARK: getting
@@ -177,11 +190,11 @@ extension Link {
                 .get,
                 clip + ticket + key + UInt32(g.sink?.firstMissing ?? 0).bytes
                     + doorPort(s).bytes)
-            (g.meter, g.progress.waits) = (Meter(), false)
+            (g.session, g.ready, g.progress.waits) = (s, false, false)
 
-            var ready = false
             next: for await event in events {
                 switch event {
+                case .files where g.ready: continue  // once is enough
                 case .files(let list, let port):
                     guard !list.isEmpty else { return .gone }
                     let old = g.sink
@@ -220,7 +233,7 @@ extension Link {
                         tell.yield(.full)
                         continue
                     }
-                    ready = true
+                    (g.ready, g.meter) = (true, Meter())
                     lanes.forEach(fill)
                     if s.weCalled {
                         open(s, port, ticket) { tell.yield($0.map { .lane($0) } ?? .broken(nil)) }
@@ -228,7 +241,7 @@ extension Link {
                 case .lane(let lane):
                     guard lanes.count < 16 else { continue }
                     lanes.append(lane)
-                    if ready { fill(lane) }
+                    if g.ready { fill(lane) }
                 case .full:
                     let sink = g.sink!
                     g.progress.done = sink.received
@@ -355,11 +368,12 @@ extension Link {
                 for g in getting.values {
                     g.progress.done = g.sink?.received ?? 0
                     g.progress.perSecond = g.meter.read(g.progress.done)
-                    // nothing came for a while: the line is dead, even if nobody said so
-                    if g.meter.moved < .now - .seconds(8), g.sink != nil || sessions[g.from] == nil
-                    {
-                        g.tell?.yield(.broken(nil))
-                    }
+                    // nothing came for a while: the line is dead, even if nobody said so. And what
+                    // was asked in a session that is over gets no answer
+                    let isLost =
+                        g.ready
+                        ? g.meter.moved < .now - .seconds(8) : sessions[g.from] !== g.session
+                    if isLost { g.tell?.yield(.broken(nil)) }
                 }
                 for (ticket, g) in giving {
                     guard let source = g.source else { continue }

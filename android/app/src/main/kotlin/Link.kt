@@ -308,7 +308,7 @@ class Link(
         } catch (_: OutOfMemoryError) {}
     }
 
-    private fun log(e: Exception) {
+    internal fun log(e: Exception) {
         if (BuildConfig.TRIAL) android.util.Log.w("shlorp-trial", e)
     }
 
@@ -760,6 +760,7 @@ class Link(
         d.job?.cancel()
         d.session?.wire?.close()
         devices -= d
+        carry.forget(d)
         val clips = d.waiting.map { it.clip }
         d.waiting.clear()
         clips.forEach(::tidy)

@@ -26,6 +26,8 @@ public struct Clip: Identifiable, Equatable, Sendable {
     public var date: Date
     /// It waited at another computer for so long that nobody expects it on the clipboard any more.
     public internal(set) var late = false
+    /// It came from a phone: there somebody meant it.
+    public internal(set) var byPhone = false
     /// Worked out once, so a long list never has to look at a long text.
     public let look: Look
     public let title: String
@@ -137,7 +139,8 @@ extension Clip.Body {
         case 2: self = .image(bytes)
         case 3:
             let end = 1 + Int(bytes[0])
-            guard bytes.count > end, let name = String(data: bytes[1..<end], encoding: .utf8)
+            guard end > 1, bytes.count > end,
+                let name = String(data: bytes[1..<end], encoding: .utf8)
             else { throw WireError.badMessage }
             self = .file(name, Data(bytes[end...]))
         case 4: self = .files(try [Clip.File](packed: bytes))
@@ -172,15 +175,8 @@ extension [Clip.File] {
                 let raw = String(data: try take(try take(1).number), encoding: .utf8),
                 !raw.isEmpty
             else { throw WireError.badMessage }
-            let name = raw.asFileName
-            let dot = name.lastIndex(of: ".") ?? name.endIndex
-            var own = name
-            var turn = 2
-            while !names.insert(own.lowercased()).inserted {
-                own = "\(name[..<dot]) \(turn)\(name[dot...])"
-                turn += 1
-            }
-            append(Clip.File(name: own, data: try take(try take(4).number)))
+            let name = raw.asFileName.numbered { names.insert($0.lowercased()).inserted }
+            append(Clip.File(name: name, data: try take(try take(4).number)))
         }
         guard count > 1, contains(where: { !$0.data.isEmpty }) else {
             throw WireError.badMessage
@@ -213,6 +209,18 @@ extension String {
         while stem.utf8.count + kind.utf8.count > 180 { stem.removeLast() }
         if kind.isEmpty { trim(&stem) }  // Windows drops them, and it would be another name
         return stem.isEmpty && kind.isEmpty ? "File" : stem + kind
+    }
+    /// With a number when it is taken: "Film 2.mkv", and ".env 2".
+    func numbered(until isFree: (String) throws -> Bool) rethrows -> String {
+        var dot = lastIndex(of: ".") ?? endIndex
+        if dot == startIndex || self[dot...].contains(" ") { dot = endIndex }
+        var name = self
+        var turn = 2
+        while try !isFree(name) {
+            name = "\(self[..<dot]) \(turn)\(self[dot...])"
+            turn += 1
+        }
+        return name
     }
 }
 

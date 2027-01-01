@@ -3,11 +3,6 @@
 
 static const Bytes prefix = ".shlorp-";
 
-static Bytes small(Bytes s) {  // shortcut: only a to z, other letters when two files clash on that
-  for (char &c : s)
-    c = char(tolower(uint8_t(c)));
-  return s;
-}
 /// Linux takes any bytes as a name, the others only text.
 static Bytes asText(Bytes s) {
   if (!isText(s))
@@ -66,11 +61,7 @@ Tree Tree::parse(const Bytes &wire) {
   std::map<Bytes, Bytes> folders;
   std::set<Bytes> taken;
   auto own = [&](const Bytes &path, const Bytes &name) {
-    size_t dot = std::min(name.size(), name.rfind('.'));
-    Bytes all = path + name;
-    for (int turn = 2; !taken.insert(small(all)).second; turn++)
-      all = path + name.substr(0, dot) + " " + std::to_string(turn) + name.substr(dot);
-    return all;
+    return path + numbered(name, [&](auto &s) { return taken.insert(sameName(path + s)).second; });
   };
   while (!r.done()) {
     Bytes raw = r.take(num(r.take(2)));
@@ -87,7 +78,7 @@ Tree Tree::parse(const Bytes &wire) {
     Bytes file = isFolder ? "" : names.back(), at, key;
     if (!isFolder) names.pop_back();
     for (auto &name : names) {
-      key += small(name) + "/";
+      key += sameName(name) + "/";
       auto known = folders.find(key);
       at = known != folders.end() ? known->second : folders[key] = own(at, name) + "/";
     }
@@ -237,12 +228,9 @@ std::vector<Bytes> Sink::finish() {
   for (auto &e : tree.entries) {
     Bytes top = e.path.substr(0, e.path.find('/'));
     if (!tops.insert(top).second) continue;
-    size_t dot = std::min(top.size(), top.rfind('.'));
-    if (!dot) dot = top.size();  // .env
-    Bytes to = folder + "/" + top;
-    for (int turn = 2; !moveTo(hidden + "/" + top, to); turn++)
-      to = folder + "/" + top.substr(0, dot) + " " + std::to_string(turn) + top.substr(dot);
-    out.push_back(to);
+    Bytes name =
+        numbered(top, [&](auto &s) { return moveTo(hidden + "/" + top, folder + "/" + s); });
+    out.push_back(folder + "/" + name);
   }
   finished = true;
   removeAll(hidden);

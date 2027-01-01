@@ -152,14 +152,8 @@ class Tree private constructor(val entries: List<Entry>) {
             val r = Reader(wire)
             val folders = mutableMapOf<String, String>()
             val taken = mutableSetOf<String>()
-            fun own(path: String, name: String): String {
-                val stem = name.substringBeforeLast('.')
-                var all = path + name
-                var turn = 2
-                while (!taken.add(all.lowercase())) all =
-                    "$path$stem ${turn++}" + name.drop(stem.length)
-                return all
-            }
+            fun own(path: String, name: String) =
+                path + name.numbered { taken.add((path + it).lowercase()) }
             val entries = mutableListOf<Entry>()
             while (!r.done) {
                 val raw = r.take(r.short()).decodeToString()
@@ -295,15 +289,16 @@ class Sink(val tree: Tree, private val folder: File) {
             if (have[piece]) return
             have[piece] = true
         }
+        var out: FileChannel? = null
         try {
             tree.parts(piece) { i, at, from, count ->
                 val entry = tree.entries[i]
                 val whole = count.toLong() == entry.size
-                val out =
-                    if (whole) channel(entry)
+                val to =
+                    if (whole) channel(entry).also { out = it }
                     else synchronized(this) { open.getOrPut(i) { channel(entry) } }
                 val bytes = ByteBuffer.wrap(data, from, count)
-                while (bytes.hasRemaining()) out.write(bytes, at + count - bytes.remaining())
+                while (bytes.hasRemaining()) to.write(bytes, at + count - bytes.remaining())
                 val done =
                     whole ||
                         synchronized(this) {
@@ -316,11 +311,13 @@ class Sink(val tree: Tree, private val folder: File) {
                             rest == 0L
                         }
                 if (done) {
-                    out.close()
+                    to.close()
                     finish(entry)
                 }
             }
         } catch (e: IOException) {
+            out?.close()
+            synchronized(this) { have[piece] = false }
             throw DiskTrouble(e)
         }
         synchronized(this) { received += tree.length(piece) }
@@ -329,13 +326,13 @@ class Sink(val tree: Tree, private val folder: File) {
     /** All of it is here: it gets its own name, or one with a number when that is taken. */
     fun finish(): List<File> {
         val tops = tree.entries.map { it.path.substringBefore('/') }.distinct()
-        return tops.map { top ->
-            val stem = top.substringBeforeLast('.')
-            var to = File(folder, top)
-            var turn = 2
-            while (to.exists()) to = File(folder, "$stem ${turn++}" + top.drop(stem.length))
-            if (!File(hidden, top).renameTo(to)) throw IOException("no name")
-            to
+        // one at a time: a name that is free must still be free a moment later
+        return synchronized(Sink) {
+            tops.map { top ->
+                val to = File(folder, top.numbered { !File(folder, it).exists() })
+                if (!File(hidden, top).renameTo(to)) throw IOException("no name")
+                to
+            }
         }
             .also { hidden.delete() }
     }

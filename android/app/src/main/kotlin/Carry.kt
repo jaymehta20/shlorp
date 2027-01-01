@@ -78,6 +78,10 @@ private sealed interface Event {
 private class Getting(val clip: Clip, val from: Device) {
     var job: Job? = null
     var sink: Sink? = null
+
+    /** Of this try: where it was asked, and that the pieces can come. */
+    var session: Session? = null
+    var ready = false
     var ticket = ""
     var events = Channel<Event>(Channel.UNLIMITED)
     var meter = Meter()
@@ -86,6 +90,7 @@ private class Getting(val clip: Clip, val from: Device) {
 private class Giving(val clip: Clip, val to: Device, val seal: Seal, val scope: CoroutineScope) {
     var source: Source? = null
     val meter = Meter()
+    val wires = mutableListOf<Wire>()
 }
 
 /** Main thread only; the bytes run on IO. */
@@ -101,6 +106,7 @@ class Carry internal constructor(
     private val giving = mutableMapOf<String, Giving>() // by ticket
     private val offered = mutableMapOf<String, Pair<Clip, Device>>()
     private val mine = mutableMapOf<String, Clip>() // by the id it has on the other side
+    private val holding = mutableSetOf<Clip>() // their files are open
     private var watcher: Job? = null
 
     private val folder =
@@ -124,9 +130,25 @@ class Carry internal constructor(
     /** What is not in the list any more cannot be asked for, and nobody gets it from us. */
     fun keep(clips: List<Clip>) {
         offered.keys.retainAll { id -> id in getting || clips.any { it.id == id } }
-        mine.values.toSet().filter { it !in clips && it.moving == null }.forEach { old ->
-            old.huge!!.held.forEach { runCatching { it.close() } }
+        holding += clips.filter { it.huge?.held?.isNotEmpty() == true }
+        val busy = giving.values.map { it.clip }
+        for (old in holding.filter { it !in clips && it !in busy }) {
+            holding -= old
             mine.values.removeAll { it === old }
+            scope.launch {
+                delay(GRACE)
+                old.discard()
+            }
+        }
+    }
+
+    /** It is not one of yours any more: nothing goes there, and nothing comes from it. */
+    internal fun forget(d: Device) {
+        offered.values.removeAll { it.second === d }
+        getting.values.filter { it.from === d }.forEach { end(it, Ended.Gone) }
+        for ((ticket, g) in giving.toMap()) if (g.to === d) {
+            letGo(ticket)
+            ended(g.clip, Ended.Stopped, emptyList())
         }
     }
 
@@ -155,17 +177,20 @@ class Carry internal constructor(
 
     /** On either side. */
     fun stop(clip: Clip) {
-        getting.remove(clip.id)?.let { g ->
-            if (g.ticket.isNotEmpty()) g.from.say(g.ticket, 1)
-            g.job?.cancel()
-            clip.moving = null
-            ended(clip, Ended.Stopped, emptyList())
-        }
+        getting[clip.id]?.let { end(it, Ended.Stopped) }
         for ((ticket, g) in giving.toMap()) if (g.clip === clip) {
             g.to.say(ticket, 1)
             letGo(ticket)
             ended(clip, Ended.Stopped, emptyList())
         }
+    }
+
+    private fun end(g: Getting, how: Ended) {
+        getting -= g.clip.id
+        if (g.ticket.isNotEmpty()) g.from.say(g.ticket, 1)
+        g.job?.cancel()
+        g.clip.moving = null
+        ended(g.clip, how, emptyList())
     }
 
     private fun Device.say(ticket: String, why: Int) =
@@ -191,7 +216,8 @@ class Carry internal constructor(
             val seal = Seal(key)
             g.ticket = randomBytes(16).hex()
             g.events = events
-            g.meter = Meter()
+            g.session = s
+            g.ready = false
             s.post(
                 Kind.GET,
                 g.clip.id.unhex() +
@@ -222,6 +248,7 @@ class Carry internal constructor(
             try {
                 next@ for (event in events) when (event) {
                     is Event.Files -> {
+                        if (g.ready) continue@next // once is enough
                         if (event.list.isEmpty()) return Ended.Gone
                         val old = g.sink
                         val sink =
@@ -255,6 +282,8 @@ class Carry internal constructor(
                             events.trySend(Event.Full)
                             continue@next
                         }
+                        g.meter = Meter()
+                        g.ready = true
                         waiting.forEach { fill(it.wire, it.over) }
                         waiting.clear()
                         if (s.weCalled)
@@ -266,7 +295,7 @@ class Carry internal constructor(
                             }
                     }
                     is Event.Lane ->
-                        if (g.sink == null) waiting += event else fill(event.wire, event.over)
+                        if (g.ready) fill(event.wire, event.over) else waiting += event
                     Event.Full -> {
                         val all =
                             try {
@@ -352,6 +381,7 @@ class Carry internal constructor(
         }
         val give = giving[ticket] ?: return
         wire.greeted = true
+        give.wires += wire
         give.scope.launch { empty(wire, give) }.join()
     }
 
@@ -372,32 +402,50 @@ class Carry internal constructor(
         watch()
         g.scope.launch {
             val held = clip.huge!!.held
-            val tree = withContext(IO) { Tree.of(held) }
+            val tree =
+                try {
+                    withContext(IO) { Tree.of(held) }
+                } catch (_: IOException) {
+                    null
+                }
+            if (giving[ticket] !== g) return@launch
+            val list = tree?.wire
+            if (list == null || list.size >= MAX_CLIP) {
+                letGo(ticket)
+                return@launch s.post(Kind.FILES, ticket.unhex() + ByteArray(2))
+            }
             g.source = Source(tree, held, from)
             val here = ByteBuffer.allocate(2).putShort(link.port.toShort()).array()
-            s.post(Kind.FILES, ticket.unhex() + here + tree.wire)
+            s.post(Kind.FILES, ticket.unhex() + here + list)
             if (s.weCalled) open(s, port, ticket, {}) { empty(it, g) }
         }
     }
 
+    /** When the line breaks or a file changed it only ends: the other side asks again. */
     private suspend fun empty(wire: Wire, g: Giving) {
         val source = g.source ?: return
-        withContext(IO) {
-            val hand = g.seal.Hand()
-            val plain = ByteArray(Tree.PIECE)
-            val sealed = ByteArray(Tree.PIECE + 20)
-            while (true) {
-                ensureActive()
-                val piece = source.take() ?: break
-                val n = source.read(piece, plain)
-                ByteBuffer.wrap(sealed).putInt(piece)
-                wire.output.write(sealed, 0, 4 + hand.close(piece, plain, n, sealed, 4))
-                source.left(piece)
-            }
-            // the other side hangs up when it has all of it: hanging up first could lose the end
-            wire.patience = 60_000
-            runCatching { wire.input.read() }
+        try {
+            withContext(IO) { empty(wire, source, g.seal) }
+        } catch (e: IOException) {
+            link.log(e)
         }
+    }
+
+    private fun CoroutineScope.empty(wire: Wire, source: Source, seal: Seal) {
+        val hand = seal.Hand()
+        val plain = ByteArray(Tree.PIECE)
+        val sealed = ByteArray(Tree.PIECE + 20)
+        while (true) {
+            ensureActive()
+            val piece = source.take() ?: break
+            val n = source.read(piece, plain)
+            ByteBuffer.wrap(sealed).putInt(piece)
+            wire.output.write(sealed, 0, 4 + hand.close(piece, plain, n, sealed, 4))
+            source.left(piece)
+        }
+        // the other side hangs up when it has all of it: hanging up first could lose the end
+        wire.patience = 60_000
+        runCatching { wire.input.read() }
     }
 
     /**
@@ -409,8 +457,9 @@ class Carry internal constructor(
         g.source?.stop()
         if (giving.values.none { it.clip === g.clip }) g.clip.moving = null
         scope.launch {
-            delay(3000)
+            delay(GRACE)
             g.scope.cancel()
+            g.wires.forEach { it.close() } // also ends a write that is stuck
         }
     }
 
@@ -467,8 +516,9 @@ class Carry internal constructor(
                         val waits = g.from.session == null
                         g.clip.moving =
                             Progress(done, sink?.tree?.size ?: g.clip.huge!!.size, speed, waits)
-                        // nothing came for a while: the line is dead, even if nobody said so
-                        if (g.meter.quietFor(8) && (sink != null || waits))
+                        // nothing came for a while: the line is dead, even if nobody said so.
+                        // And what was asked in a session that is over gets no answer
+                        if (if (g.ready) g.meter.quietFor(8) else g.from.session !== g.session)
                             g.events.trySend(Event.Broken(null))
                     }
                     for ((ticket, g) in giving.toMap()) {
@@ -498,6 +548,9 @@ class Carry internal constructor(
     }
 
     companion object {
+        /** For the other side to hear why, before the lines are closed. */
+        private const val GRACE = 3000L
+
         /** Before Android 11 an app cannot write in Downloads without asking for all your files. */
         val works
             get() = Build.VERSION.SDK_INT >= 30

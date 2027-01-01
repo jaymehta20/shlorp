@@ -112,6 +112,12 @@ private constructor(
     val lost
         get() = file?.exists() == false
 
+    /** It is in no list, so nobody needs its files. */
+    fun discard() {
+        file?.delete()
+        huge?.held?.forEach { runCatching { it.close() } }
+    }
+
     fun same(o: Clip) = text == o.text && mark == o.mark
 
     /**
@@ -187,7 +193,7 @@ private constructor(
 
         /** Something from this phone. */
         fun of(text: String) =
-            clean(text).let { Clip(randomBytes(16).hex(), it, null, it.length, "", null) }
+            clean(text).let { Clip(randomBytes(16).hex(), it, null, it.bytes, "", null) }
 
         fun of(big: Big, id: String = randomBytes(16).hex(), device: String? = null) =
             Clip(
@@ -299,13 +305,26 @@ private constructor(
                     "${parts.size} files: " + parts.take(20).joinToString { it.name },
                     file,
                     parts.sumOf { it.size },
-                    mark ?: sha256(file.readBytes()).hex(),
+                    mark ?: hashOf(file),
                     device,
                     parts,
                 )
             } catch (e: IOException) {
                 file.delete()
                 throw e
+            }
+
+        private fun hashOf(file: File) =
+            MessageDigest.getInstance("SHA-256").let { hash ->
+                file.inputStream().use { from ->
+                    val b = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = from.read(b)
+                        if (n < 0) break
+                        hash.update(b, 0, n)
+                    }
+                }
+                hash.digest().hex()
             }
 
         private fun partsOf(file: File) =
@@ -323,13 +342,9 @@ private constructor(
                             parts.size == MAX_FILES
                     )
                         throw BadMessage()
-                    val name = raw.decodeToString().asFileName()
-                    val stem = name.substringBeforeLast('.')
-                    var own = name
-                    var turn = 2
-                    while (!names.add(own.lowercase())) own =
-                        "$stem ${turn++}" + name.drop(stem.length)
-                    parts += Part(own, at, size)
+                    val name =
+                        raw.decodeToString().asFileName().numbered { names.add(it.lowercase()) }
+                    parts += Part(name, at, size)
                     all.seek(at + size)
                 }
                 if (parts.size < 2 || parts.all { it.size == 0 }) throw BadMessage()
@@ -347,7 +362,7 @@ private constructor(
             val file = File(folder, name)
             if (name.isNotEmpty() && !file.exists()) throw FileNotFoundException()
             return when (name) {
-                "" -> Clip(id, text, null, text.length, mark, from)
+                "" -> Clip(id, text, null, text.bytes, mark, from)
                 id -> packed(id, file, from, mark)
                 else -> Clip(id, text, file, file.length().toInt(), mark, from)
             }.also { it.at = at }
@@ -382,10 +397,24 @@ private constructor(
                     save(m.inputStream(start, m.size - start), folder, name, id, device)
                         ?: throw BadMessage()
                 } else
-                    m.decodeToString(22, m.size).let { Clip(id, it, null, it.length, "", device) }
+                    m.decodeToString(22, m.size).let { Clip(id, it, null, it.bytes, "", device) }
             return clip.also { it.at = at }
         }
     }
+}
+
+/** What it takes on the way. */
+private val String.bytes
+    get() = toByteArray().size
+
+/** With a number when it is taken: "Film 2.mkv", and ".env 2". */
+fun String.numbered(isFree: (String) -> Boolean): String {
+    val dot = lastIndexOf('.')
+    val end = if (dot < 1 || indexOf(' ', dot) > 0) "" else drop(dot)
+    var name = this
+    var turn = 2
+    while (!isFree(name)) name = "${dropLast(end.length)} ${turn++}$end"
+    return name
 }
 
 /** Safe as the name of a file on every system, because it can come from another device. */

@@ -191,7 +191,7 @@ struct News: Equatable {
         add(clip)
         if case .big(let big) = clip.body {
             // somebody with a phone means it, so it comes by itself
-            let comes = link.devices.contains { $0.name == clip.from && $0.kind.isPhone }
+            let comes = clip.byPhone
             if comes { link.get(clip, into: Saved.downloads) }
             guard !isOpen, !clip.late else { return }
             let size = big.size.formatted(.byteCount(style: .file))
@@ -257,8 +257,7 @@ struct News: Equatable {
     private func add(_ clip: Clip) {
         history.add(clip)
         Task { await furnish(clip) }
-        let fromPhone = link.devices.contains { $0.name == clip.from && $0.kind.isPhone }
-        if clip.look == .secret || fromPhone && clip.isCode {
+        if clip.look == .secret || clip.byPhone && clip.isCode {
             brief.insert(clip.id)
             Task {
                 try? await Task.sleep(for: forgetAfter)

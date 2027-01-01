@@ -36,6 +36,11 @@ class BigTest {
         val odd = tree("../../x" to 1, "a/b" to 1, "A/B" to 1, "/c" to 1)
         // the same as in BigTests.swift and peer.cpp
         assertEquals(listOf("File/File/x", "a/b", "a/B 2", "c"), odd.entries.map { it.path })
+        val hidden = tree(".env" to 1, ".ENV" to 1, "v1.5 a" to 1, "V1.5 a" to 1, "b.c" to 1, "B.c" to 1)
+        assertEquals(
+            listOf(".env", ".ENV 2", "v1.5 a", "V1.5 a 2", "b.c", "B 2.c"),
+            hidden.entries.map { it.path },
+        )
         refused("nothing") { Tree.from(ByteArray(0)) }
         refused("no name") { tree("/" to 0) }
         refused("a folder with a size") { tree("a/" to 1) }
@@ -89,7 +94,13 @@ class BigTest {
                 Source(tree, held, 0).read(1, plain)
             }
             Sink(tree, to).run {
+                val hidden = to.listFiles()!!.single { it.name.startsWith(Sink.PREFIX) }
+                hidden.setWritable(false)
+                assertThrows("the disk refuses", DiskTrouble::class.java) { write(0, plain) }
+                assertEquals("so it is still missing", 0, firstMissing)
+                hidden.setWritable(true)
                 write(0, plain)
+                assertEquals(1, firstMissing)
                 drop()
             }
             assertEquals("nothing is left of half a folder", 6, to.list()!!.size)

@@ -250,7 +250,7 @@ void Board::offer(const std::vector<Bytes> &paths) {
   });
 }
 void Board::got(const Clip &c) {
-  Bytes sum = sha256(c.text() + c.name + c.title);
+  Bytes sum = sha256({c.body->data, c.body->size}) + c.name + c.title;
   int64_t now = steadyMs();
   if (sum == lastSum && now - lastAt < 1000)
     return;  // Excel and others announce one copy several times

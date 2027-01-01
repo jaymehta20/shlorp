@@ -10,6 +10,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 #ifdef _WIN32
 #include <winsock2.h>
@@ -30,7 +31,7 @@ struct Key {
 };  // 32 bytes, 65 bytes
 Key newKey();
 Bytes ecdh(const Key &mine, const Bytes &theirPub);
-Bytes sha256(const Bytes &);
+Bytes sha256(std::string_view);
 Bytes randomBytes(size_t);
 Bytes aesSeal(const Bytes &key, uint64_t n, const Bytes &plain);
 Bytes aesOpen(const Bytes &key, uint64_t n, const Bytes &sealed);  // throws when it was touched
@@ -96,6 +97,7 @@ struct Clip {
   Bytes name;  // only one file has one
   std::vector<Part> parts;
   std::optional<Big> big;
+  bool byPhone = false;  // it came from a phone: there somebody meant it
   bool late = false;  // it waited at another computer for so long that nobody expects it any more
   Clip() = default;
   Clip(bool image, Bytes data, Bytes from = "", Bytes id = "", int64_t date = 0, Bytes name = "");
@@ -297,9 +299,13 @@ struct Link {
   bool knows(const Bytes &ticket) const;
   void came(const Bytes &ticket, std::pair<Sock, Bytes>);
   void tick();
+  void forgetBig(const Bytes &device);
   void stopAll();
 };
 Bytes tidy(Bytes name);
+Bytes sameName(Bytes);  // the same for two names that the system cannot tell apart
+/// With a number when it is taken: "Film 2.mkv", and ".env 2".
+Bytes numbered(const Bytes &name, const std::function<bool(const Bytes &)> &isFree);
 Bytes fileName(const Bytes &);  // safe on every system: it can come from another device
 bool isText(const Bytes &);     // UTF-8
 Bytes hex(const Bytes &);

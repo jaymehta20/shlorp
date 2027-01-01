@@ -52,6 +52,7 @@ async function firewall() {
   const { id: phoneId, port } = await device.about() // the port is forwarded already
   between?.stop()
   between = await network(port) // adb only listens on 127.0.0.1, and Bonjour tells the other address
+  const lanes = await network(port, Number(port)) // for something big the phone says its real port
   const txt = ['v=2', 'id=' + phoneId, 'k=3']
   const shown = Bun.spawn(['dns-sd', '-R', 'Phone', service, 'local', between.port, ...txt], {
     stdout: 'ignore',
@@ -72,9 +73,43 @@ async function firewall() {
     await macbook.quit()
     macbook.start()
     await macbook.until(together, 'and after a restart', 12000)
+    await bigAndBroken(lanes)
   } finally {
     shown.kill()
+    lanes.stop()
   }
+}
+
+/** Something big from the phone, when it is the Mac that makes the connections for it. */
+async function bigAndBroken(lanes: Awaited<ReturnType<typeof network>>) {
+  const film = '/data/local/tmp/Long.mp4'
+  device.shell(`dd if=/dev/urandom of=${film} bs=1048576 count=100; chmod 644 ${film}`)
+  const process = () => device.shell('pidof ' + packageName)
+  const was = process()
+  const some = /huge \[[1-9]\d{6,} of/
+  lanes.slow(4_000_000)
+  await device.say('load ' + film)
+  await device.until(some, 'something big leaves the phone')
+  await macbook.say('open')
+  await macbook.say('command 36')
+  await macbook.until(/progress \[\]/, 'the Mac stops it')
+  await device.until(/huge \[null/, 'and the phone hears that')
+  await sleep(1000)
+  ok('the phone is still there', process() === was)
+
+  await macbook.say('open') // a click somewhere else closes it
+  await macbook.say('key 36')
+  await device.until(some, 'the Mac gets it again')
+  lanes.drop()
+  await sleep(1000)
+  ok('all the lines break, and the phone is still there', process() === was)
+  await device.until(some, 'it goes on')
+  device.shell(`echo more >>${film}`)
+  await sleep(2000)
+  ok('the file changes, and the phone is still there', process() === was)
+  lanes.slow(Infinity)
+  await macbook.until(/board \S*Long\.mp4/, 'the Mac gets the new one', 30000)
+  await device.until(/huge \[null/, 'the phone knows')
 }
 
 async function slowAndDead() {
@@ -149,6 +184,7 @@ await test(
   () => {
     between?.stop()
     macbook.kill()
+    device.shell('rm -f /data/local/tmp/Long.mp4')
     device.leave()
     adb(device.serial, 'forward', '--remove-all')
   },

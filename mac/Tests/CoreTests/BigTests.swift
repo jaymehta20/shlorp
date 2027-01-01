@@ -180,6 +180,27 @@ import XCTest
         XCTAssertFalse(a.link.isCarrying || b.link.isCarrying)
     }
 
+    /// Who is not one of yours any more gets nothing from then on, and sends nothing.
+    func testRemovedMeanwhile() async throws {
+        let film = try file("Film.mov", 2 << 30)
+        let clip = try await offer([film], from: a)
+        b.link.get(clip, into: there)
+        try await until("a part") { (self.b.link.getting[clip.id]?.sink?.received ?? 0) > 1 << 20 }
+        a.link.forget(a.link.devices[0])
+        try await until("both end it") { self.a.ended == [.stopped] && self.b.ended == [.gone] }
+        XCTAssertFalse(a.link.isCarrying || b.link.isCarrying || b.link.canGet(clip.id))
+        try await until("nothing left") { self.leftovers.isEmpty }
+    }
+
+    /// The session ends between the question and the answer, and is back at once.
+    func testAskedInALostSession() async throws {
+        let film = try file("Film.mov", 70 << 20)
+        let clip = try await offer([film], from: a)
+        b.link.sessions.values.first?.pipe.close()
+        b.link.get(clip, into: there)
+        try await until("all of it") { self.b.got != nil }
+    }
+
     func testGoneOrChanged() async throws {
         let film = try file("Film.mov", 70 << 20)
         let clip = try await offer([film], from: a)
@@ -214,6 +235,9 @@ import XCTest
             ),
             ["File/File/etc/passwd", "a.txt", "A 2.txt", "b/c", "b/C 2", "b 2", "x/y", "d/", "d/"]
         )
+        XCTAssertEqual(
+            try tree([".env", ".ENV", "v1.5 a", "V1.5 a", "b.c", "B.c"]),
+            [".env", ".ENV 2", "v1.5 a", "V1.5 a 2", "b.c", "B 2.c"])
         for bad in [[], [""], ["/"]] { XCTAssertThrowsError(try tree(bad)) }
         // longer than there is, and a folder with bytes
         XCTAssertThrowsError(try Tree(wire: Data([0, 9, 65])))

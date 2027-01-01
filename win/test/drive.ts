@@ -2,7 +2,7 @@
 // Run: win/test/wine.sh once, then: win/build.sh debug && mac/build.sh debug &&
 // bun win/test/drive.ts photo.jpg (a small one). Pictures go to shots/.
 // Wine cannot show Bonjour, the real taskbar, soft shadows or Hindi letters: those need a real PC.
-import { copyFileSync, rmSync, writeFileSync } from 'fs'
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { type App, mac, ok, sha256, shotsIn, sleep, test } from '../../test/kit'
 import { shell, thisMac, windowsApp } from './wine'
 
@@ -84,6 +84,11 @@ async function copies() {
     /rows \["3 files: Tax return.pdf, Notes.txt, Tax return 2.pdf" .*board (?!Z:)\S+Tax return.pdf \w+ of 3/,
     'several at once, and all of them can be pasted',
   )
+  mkdirSync(shots + '/other', { recursive: true })
+  writeFileSync(shots + '/É.txt', 'one')
+  writeFileSync(shots + '/other/é.txt', 'two')
+  await studio.say(`copyfile ${inWine('É.txt')}|${inWine('other/é.txt')}`)
+  await pc.until(/rows \["2 files: É.txt, é 2.txt"/, 'for Windows É and é are the same name')
   await pc.say('secret hunter2')
   await sleep(200)
   await pc.say('local hunter2')

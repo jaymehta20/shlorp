@@ -203,9 +203,22 @@ async function onlySome() {
   await pc.say('sendto Mac')
   await macbook.until(/board Not for the Mac/, 'sent there by hand')
   await pc.say('mute Mac')
+  const long = newFolder() + '/Long.mov'
+  writeFileSync(long, 'long')
+  truncateSync(long, 20e9)
+  if (!onLinux) {
+    await macbook.say('copyfile ' + long)
+    await studio.until(/rows \["Long.mov"/, 'something long')
+    await studio.say('get')
+    await studio.until(/progress [1-9]\d{6}/, 'on its way')
+  }
   await macbook.say('remove Studio')
   await pc.until(/devices \["Mac" \]/, 'removed on the PC too')
-  await studio.until(/devices \[\]/, 'Studio starts clean')
+  const studioNow = await studio.until(/devices \[\]/, 'Studio starts clean')
+  if (!onLinux) {
+    ok('nothing comes any more', /progress - \| ended gone/.test(studioNow), studioNow)
+    await macbook.until(/progress \[\]/, 'and nothing goes there')
+  }
   await pc.say('remove Mac')
   await macbook.until(/devices \[\]/, 'the PC can remove the Mac')
 }

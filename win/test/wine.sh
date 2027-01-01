@@ -24,7 +24,7 @@ fi
 screens='for d in 8 9; do Xvfb :$d -screen 0 1440x900x24 >/dev/null 2>&1 & done; sleep infinity'
 docker rm -f wine >/dev/null 2>&1 || true
 docker run -d --name wine --platform linux/amd64 --network host \
-  -e DISPLAY=:9 -e WINEDEBUG=-all -v "$PWD:/w" shlorp-wine sh -c "$screens" >/dev/null
+  -e DISPLAY=:9 -e WINEDEBUG=-all -e LANG=C.UTF-8 -v "$PWD:/w" shlorp-wine sh -c "$screens" >/dev/null
 
 docker exec -i wine sh >/dev/null 2>&1 <<'SETUP'
 wineboot -i

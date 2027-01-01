@@ -125,14 +125,7 @@ struct Tree: Equatable, Sendable {
         var folders = ["": ""]
         var taken: Set<String> = []
         func own(_ path: String, _ name: String) -> String {
-            let dot = name.lastIndex(of: ".") ?? name.endIndex
-            var all = path + name
-            var turn = 2
-            while !taken.insert(all.lowercased()).inserted {
-                all = "\(path)\(name[..<dot]) \(turn)\(name[dot...])"
-                turn += 1
-            }
-            return all
+            path + name.numbered { taken.insert((path + $0).lowercased()).inserted }
         }
         while !r.done {
             guard let raw = String(data: try r.take(Int(try r.number(2))), encoding: .utf8),
@@ -401,17 +394,14 @@ final class Sink: @unchecked Sendable {
         for e in tree.entries {
             let top = String(e.path.prefix { $0 != "/" })
             guard tops.insert(top).inserted else { continue }
-            let name = top as NSString
-            let end = name.pathExtension.isEmpty ? "" : "." + name.pathExtension
-            var to = folder.appending(path: top)
-            var turn = 2
             // never over something that is there
-            while renamex_np(hidden.path + "/" + top, to.path, UInt32(RENAME_EXCL)) != 0 {
+            let name = try top.numbered {
+                let to = folder.appending(path: $0).path
+                if renamex_np(hidden.path + "/" + top, to, UInt32(RENAME_EXCL)) == 0 { return true }
                 guard errno == EEXIST else { throw Tree.Trouble.disk(errno) }
-                to = folder.appending(path: "\(name.deletingPathExtension) \(turn)\(end)")
-                turn += 1
+                return false
             }
-            out.append(to)
+            out.append(folder.appending(path: name))
         }
         finished = true
         try? FileManager.default.removeItem(at: hidden)

@@ -119,7 +119,9 @@ somebody asks for them, and what a phone offers is asked for at once, because th
 
 When a lane breaks, or nothing came for 8 seconds, the receiver starts again at 1 with the first piece that is
 missing, as often as it takes, also when the session itself was gone in between. If the list is not the same any
-more, something changed there, and it starts from the beginning, twice at most. The sender looks at the size and the
+more, something changed there, and it starts from the beginning, twice at most. A GET gets its answer in the same
+session, so when that one is over before FILES came, the receiver asks again. Looking at the disk can take as long as
+it needs. Only the first FILES for a ticket counts. When one side removes the other, both end it at once. The sender looks at the size and the
 date of a file after reading from it, and hangs up when they changed. A ticket is good for one try, and for 16 lanes
 at most.
 

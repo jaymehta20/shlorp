@@ -17,6 +17,7 @@ import android.os.ParcelFileDescriptor
 import android.os.PersistableBundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.system.ErrnoException
 import android.system.Os
 import android.webkit.MimeTypeMap
 import android.widget.Toast
@@ -26,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.IOException
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.delay
@@ -443,7 +445,7 @@ class Model(private val app: App) {
     /** Something new on the phone's clipboard. It waits on the big card until you send it. */
     fun copied(new: Clip) {
         val clip = clips.firstOrNull { it.same(new) } ?: new
-        if (clip !== new) new.file?.delete()
+        if (clip !== new) new.discard()
         if (clip === shown?.clip) return
         clip.at = maxOf(clip.at, new.at)
         add(clip)
@@ -480,37 +482,47 @@ class Model(private val app: App) {
 
     /** Null when all of it fits in a message. */
     private fun hold(uris: List<Uri>): Big? {
-        val open =
-            uris.map { uri ->
-                val file = app.contentResolver.openFileDescriptor(uri, "r")!!
-                // a few apps give it as a stream that can be read once
-                if (file.statSize >= 0) file
-                else {
-                    val copy = File(folder, "held." + randomBytes(8).hex())
-                    folder.mkdirs()
-                    try {
-                        ParcelFileDescriptor.AutoCloseInputStream(file).use { from ->
-                            copy.outputStream().use(from::copyTo)
+        val open = mutableListOf<ParcelFileDescriptor>()
+        try {
+            uris.mapTo(open, ::open)
+            val size = open.sumOf { it.statSize }
+            if (size <= MAX_CLIP && uris.size <= MAX_FILES) {
+                open.forEach { it.close() }
+                return null
+            }
+            val names = uris.map { nameOf(it).asFileName() }
+            val held =
+                names.zip(open) { name, file ->
+                    val channel = ParcelFileDescriptor.AutoCloseInputStream(file).channel
+                    Held(name, file.statSize, channel) {
+                        try {
+                            Os.fstat(file.fileDescriptor).st_mtime * 1000
+                        } catch (e: ErrnoException) {
+                            throw IOException(e) // closed, because nobody gets it any more
                         }
-                        ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
-                    } finally {
-                        copy.delete() // it stays for as long as we have it open
                     }
                 }
-            }
-        val size = open.sumOf { it.statSize }
-        if (size <= MAX_CLIP && uris.size <= MAX_FILES) {
+            return Big(names[0], size, held.size, held = held)
+        } catch (e: Exception) {
             open.forEach { it.close() }
-            return null
+            throw e
         }
-        val held =
-            uris.zip(open) { uri, file ->
-                val channel = ParcelFileDescriptor.AutoCloseInputStream(file).channel
-                Held(nameOf(uri).asFileName(), file.statSize, channel) {
-                    Os.fstat(file.fileDescriptor).st_mtime * 1000
-                }
+    }
+
+    private fun open(uri: Uri): ParcelFileDescriptor {
+        val file = app.contentResolver.openFileDescriptor(uri, "r")!!
+        if (file.statSize >= 0) return file
+        // a few apps give it as a stream that can be read once
+        val copy = File(folder, "held." + randomBytes(8).hex())
+        folder.mkdirs()
+        try {
+            ParcelFileDescriptor.AutoCloseInputStream(file).use { from ->
+                copy.outputStream().use(from::copyTo)
             }
-        return Big(held[0].name, size, held.size, held = held)
+            return ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
+        } finally {
+            copy.delete() // it stays for as long as we have it open
+        }
     }
 
     /** A picture that every device can read, or else a file with its name. */

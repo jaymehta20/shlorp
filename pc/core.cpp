@@ -99,6 +99,15 @@ Bytes fileName(const Bytes &s) {
   return stem.empty() && kind.empty() ? "File" : stem + kind;
 }
 
+Bytes numbered(const Bytes &name, const std::function<bool(const Bytes &)> &isFree) {
+  size_t dot = std::min(name.size(), name.rfind('.'));
+  if (!dot || name.find(' ', dot) != Bytes::npos) dot = name.size();
+  Bytes own = name;
+  for (int turn = 2; !isFree(own); turn++)
+    own = name.substr(0, dot) + " " + std::to_string(turn) + name.substr(dot);
+  return own;
+}
+
 Bytes hkdf(const Bytes &secret, const Bytes &salt, const Bytes &info, size_t count) {
   auto hmac = [](Bytes key, const Bytes &data) {
     if (key.size() > 64) key = sha256(key);
@@ -239,16 +248,8 @@ Clip Clip::several(Bytes packed, Bytes from, Bytes id, int64_t date) {
     size_t size = num(r.take(4));
     if (raw.empty() || !isText(raw) || packed.size() - r.at < size || c.parts.size() == maxFiles)
       throw Bad("files");
-    Bytes name = fileName(raw), own = name;
-    size_t dot = std::min(name.size(), name.rfind('.'));
-    auto small = [](Bytes s) {
-      for (char &c : s)
-        c = char(tolower(uint8_t(c)));
-      return s;
-    };
-    for (int turn = 2; !names.insert(small(own)).second; turn++)
-      own = name.substr(0, dot) + " " + std::to_string(turn) + name.substr(dot);
-    c.parts.push_back({own, r.at, size});
+    Bytes name = numbered(fileName(raw), [&](auto &s) { return names.insert(sameName(s)).second; });
+    c.parts.push_back({name, r.at, size});
     r.at += size;
     some |= size > 0;
   }
@@ -773,6 +774,7 @@ void Link::drop(Bytes id) {
     s->pipe->close();
   }
   std::erase_if(circle.devices, [&](auto &d) { return d.id == id; });
+  forgetBig(id);
 }
 void Link::rosterChanged() {
   save(circle);
@@ -942,7 +944,7 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
       }
       if (was) was();
     };
-    s->pipe->got = [this, s, id, from = hi.name, byHand = hi.kind == phone](const Bytes &b) {
+    s->pipe->got = [this, s, id, from = hi.name, byPhone = hi.kind == phone](const Bytes &b) {
       auto [k, body] = s->open(b);
       if (auto i = sessions.find(id); i == sessions.end() || i->second != s)
         return s->pipe->close();
@@ -953,7 +955,8 @@ void Link::run(S s, Bytes id, Bytes key, Do known) {
           Clip c = Clip::parse(body, from, s->pipe->began);
           s->post(Ack, c.id);
           // computers send by themselves, people with a phone mean it
-          c.late = !byHand && c.date < wallMs() - 300'000;
+          c.byPhone = byPhone;
+          c.late = !byPhone && c.date < wallMs() - 300'000;
           if (std::find(seen.begin(), seen.end(), c.id) != seen.end()) break;
           if (seen.size() > 200) seen.erase(seen.begin());
           seen.push_back(c.id);

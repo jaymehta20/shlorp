@@ -66,12 +66,10 @@ void App::arrived(const Clip &c) {
   add(c);
   if (c.big) {
     // somebody with a phone means it, so it comes by itself
-    bool comes = false;
-    for (auto &d : link.circle.devices)
-      comes |= d.name == c.from && d.kind == phone;
-    if (comes) get(c);
+    if (c.byPhone) get(c);
     if (!open && !c.late)
-      tell(c.title, amount(c.big->size) + " from " + c.from + (comes ? " is coming" : ""), c.id);
+      tell(c.title, amount(c.big->size) + " from " + c.from + (c.byPhone ? " is coming" : ""),
+           c.id);
     return;
   }
   // it waited too long, or while something newer was copied
@@ -114,10 +112,7 @@ void App::add(const Clip &c) {
   bool first = (rows.empty() || selected == rows[0].id) && !peek;
   refresh();
   if (first && !rows.empty()) selected = rows[0].id;
-  bool fromPhone = false;
-  for (auto &d : link.circle.devices)
-    fromPhone |= d.name == c.from && d.kind == phone;
-  if (c.look == Look::secret || (fromPhone && c.isCode())) {
+  if (c.look == Look::secret || (c.byPhone && c.isCode())) {
     brief.insert(c.id);
     after(forgetAfter * 1000, [this, id = c.id] { remove(id); });
   }

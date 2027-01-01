@@ -41,7 +41,7 @@ void startNewest(char **words) {
     int build = atoi(name);
     Bytes program = folderFor(build) + "/shlorp";
     if (build > SHLORP_BUILD) {
-      best = std::max(best, build);
+      if (!access(program.c_str(), X_OK)) best = std::max(best, build);  // or it was interrupted
     } else if (program != itself()) {
       unlink(program.c_str());
       rmdir(folderFor(build).c_str());

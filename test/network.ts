@@ -5,8 +5,8 @@ import { sleep } from './kit'
 
 const piece = 16 << 10
 
-/** Goes between two apps: give one of them `port` instead of the real one. */
-export async function network(realPort: string) {
+/** Goes between two apps: give one of them `port` instead of the real one. 0: any that is free. */
+export async function network(realPort: string, own = 0) {
   const lines: { cut: boolean; ends: Socket[] }[] = []
   let bytesPerSecond = Infinity
 
@@ -28,16 +28,19 @@ export async function network(realPort: string) {
       end.on('error', () => {})
     })
   })
-  await new Promise<void>((done) => server.listen(0, '0.0.0.0', done))
+  /** Both sides notice this at once. */
+  const drop = () => lines.forEach(({ ends }) => ends.forEach((end) => end.destroy()))
+  await new Promise<void>((done) => server.listen(own, '0.0.0.0', done))
   return {
     port: String((server.address() as AddressInfo).port),
     connections: () => lines.length,
     slow: (rate: number) => (bytesPerSecond = rate),
     /** What is connected now goes dead, and neither side is told. A new connection works. */
     cut: () => lines.forEach((line) => (line.cut = true)),
+    drop,
     stop() {
       server.close()
-      for (const { ends } of lines) for (const end of ends) end.destroy()
+      drop()
     },
   }
 }

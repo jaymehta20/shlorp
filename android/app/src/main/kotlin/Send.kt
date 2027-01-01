@@ -101,6 +101,7 @@ open class Send : ComponentActivity() {
                     "Every device is switched off in Shlorp"
                 else "This device was removed from Shlorp",
             )
+            if (c !in model.clips) c.discard()
             return finish()
         }
         model.send(c, to)

@@ -154,7 +154,7 @@ carries things through it.
   the history and the clipboard, `Shelf.kt` the history on the disk, `Big.kt` something big on the
   disk and `Carry.kt` how it gets there, `Hole.kt` the camera hole, `Look.kt` colours and cards,
   `Main.kt` and `Parts.kt` the screens, `Send.kt` and `Tile.kt` sending from other apps, `App.kt`
-  the service that keeps it alive.
+  the service that keeps it alive, and `Trial.kt` what the tests say to the trial build.
 - `Smart.kt` is what a text is and what to offer for it. Addresses and dates come from Android itself,
   and not every phone knows them.
 - `Guide.kt` is what a new user sees, and the hints after that. `Files.kt` is the notification.

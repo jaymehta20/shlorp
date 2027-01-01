@@ -92,8 +92,8 @@ class Updater(private val app: App) {
     private var asked = false
 
     /**
-     * At most once an hour, unless you ask for it: then it also says what came of it. Without a
-     * connection it tries again the next time.
+     * At most once an hour, unless you ask for it: then it also says what came of it. When it could
+     * not get it, it tries again the next time.
      */
     fun check(from: String = LIST, key: String = KEY, byHand: Boolean = false) {
         if (BuildConfig.PLAY) {
@@ -133,8 +133,11 @@ class Updater(private val app: App) {
     /** The one that is ready now, or null when there is nothing newer than what already waits. */
     private fun look(from: String, key: String): Update? {
         val list = get(from, 64 shl 10)
-        checkedAt = System.currentTimeMillis()
-        val new = Update.newer(list, "android", readyBuild, key) ?: return null
+        val new = Update.newer(list, "android", readyBuild, key)
+        if (new == null) {
+            checkedAt = System.currentTimeMillis()
+            return null
+        }
         val url =
             if (from == LIST) new.url
             else from.substringBeforeLast('/') + "/" + new.url.substringAfterLast('/')
@@ -143,6 +146,7 @@ class Updater(private val app: App) {
         val whole = File(app.filesDir, "update.new")
         whole.writeBytes(apk)
         check(whole.renameTo(file))
+        checkedAt = System.currentTimeMillis()
         return new
     }
 

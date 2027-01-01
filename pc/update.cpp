@@ -11,7 +11,8 @@ static Bytes updateFrom(const char *name, const char *real) {
   (void)name;
   return real;
 }
-/// Called often, looks at most once an hour. Without a connection it tries again the next time.
+/// Called often, looks at most once an hour. When it could not get it, it tries again the next
+/// time.
 void App::checkForUpdate(bool asked) {
   askedForUpdate |= asked;
   if (checking || (!asked && checkedAt && steadyMs() - checkedAt < 3600 * 1000)) return;
@@ -21,7 +22,7 @@ void App::checkForUpdate(bool asked) {
     std::optional<Update> u;
     Bytes file, from = updateFrom("SHLORP_UPDATES", SHLORP_UPDATES);
     auto list = download(from, 64 << 10);
-    bool online = list.has_value(), failed = !online;
+    bool failed = !list;
     if (list)
       if ((u = newer(*list, unhex(updateFrom("SHLORP_KEY", SHLORP_KEY)), platform, than))) {
         if (from != SHLORP_UPDATES)
@@ -32,10 +33,10 @@ void App::checkForUpdate(bool asked) {
         else
           u.reset(), failed = true;
       }
-    return [this, u, file, online, failed] {
+    return [this, u, file, failed] {
       bool wanted = std::exchange(askedForUpdate, false);
       checking = false;
-      if (online) checkedAt = steadyMs();
+      if (!failed) checkedAt = steadyMs();
       if (u) {
         bool news = !update;
         update = u;

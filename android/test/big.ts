@@ -1,6 +1,6 @@
 // Things over 64 MB and folders, between the trial app and the real Mac app.
 // Run: [SERIAL=emulator-5554] bun android/test/big.ts [megabytes], 150 when you do not say
-import { createReadStream, mkdirSync, writeFileSync } from 'fs'
+import { createReadStream, mkdirSync, truncateSync, writeFileSync } from 'fs'
 import { createHash, randomBytes } from 'crypto'
 import { mac, newFolder, ok, shotsIn, sleep, test } from '../../test/kit'
 import { adb, anyDevice, phone } from './phone'
@@ -33,19 +33,24 @@ async function timed(what: string, bytes: number, done: () => Promise<unknown>) 
   console.log(`     ${what}: ${s.toFixed(1)} s, ${Math.round(bytes / 1e6 / s)} MB/s`)
 }
 
+async function pair() {
+  const { id, port } = await macbook.about()
+  await macbook.say('connect')
+  await device.say(`pair ${id} ${device.thisMac()} ${port}`)
+  await device.until(/Code\(/, 'a code on the phone', 8000)
+  await macbook.say('yes')
+  await device.say('confirm')
+  await device.until(/devices \[MacBook\]/, 'paired')
+  for (const app of [device, macbook]) await app.say('skip')
+}
+
 test(
   async () => {
     await device.install()
     await device.say()
-    const { id, port } = await macbook.about()
     await sleep(1500)
-    await device.say(`pair ${id} ${device.thisMac()} ${port}`)
-    await device.until(/Code\(/, 'a code on the phone', 8000)
-    await macbook.say('yes')
-    await device.say('confirm')
-    await device.until(/devices \[MacBook\]/, 'paired')
-    await device.say('skip')
-    await macbook.say('skip')
+    await pair()
+    const name = (await macbook.say()).match(/devices \["([^"]+)"/)![1]
 
     const big = film('Goa 2026.mov', megabytes)
     await macbook.say('copyfile ' + big)
@@ -94,6 +99,23 @@ test(
     await device.until(/gone Long.mp4/, 'the phone knows')
     await sleep(500)
     await device.shot('big-5-sent')
+
+    const empty = folder + '/Empty.mov'
+    writeFileSync(empty, 'film')
+    truncateSync(empty, 900 << 20)
+    await macbook.say('copyfile ' + empty)
+    await device.until(/clips \[Empty/, 'a long one')
+    await device.say('get')
+    await device.until(/huge \[[1-9]\d{6,} of/, 'on its way')
+    await macbook.say('remove ' + name)
+    await device.until(
+      /Looking.*devices \[\].*huge \[null.*Not there/,
+      'the phone is removed meanwhile',
+    )
+    await macbook.until(/progress \[\]/, 'nothing goes there any more')
+    await sleep(500)
+    ok('nothing is left of it', !/shlorp-/.test(device.shell(`ls -a ${there}`)))
+    await pair()
 
     // a line that breaks in the middle. A real phone is driven over that same Wi-Fi
     if (!device.serial.startsWith('emulator')) return

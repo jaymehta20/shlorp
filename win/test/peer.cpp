@@ -142,6 +142,12 @@ static void bigThings() {
   check(odd.entries[0].path == "File/File/x" && odd.entries[1].path == "a/b" &&
             odd.entries[2].path == "a/B 2" && odd.entries[3].path == "c",
         "no name leads out");
+  odd = Tree::parse(line(".env", 1) + line(".ENV", 1) + line("v1.5 a", 1) + line("V1.5 a", 1) +
+                    line("b.c", 1) + line("B.c", 1));
+  Bytes names;
+  for (auto &e : odd.entries)
+    names += e.path + "|";
+  check(names == ".env|.ENV 2|v1.5 a|V1.5 a 2|b.c|B 2.c|", "numbers");
   for (Bytes bad : {Bytes(), line("a", 1).substr(0, 9), line("a/", 1), line("", 1), line("\xff", 1),
                     be(1, 2) + "a" + Bytes(16, '\xff')})
     try {

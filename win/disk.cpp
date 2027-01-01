@@ -118,6 +118,11 @@ uint64_t roomIn(const Bytes &folder) {
                                                                             : UINT64_MAX;
 }
 /// Windows means a device by these.
+Bytes sameName(Bytes s) {
+  Wide w = wide(s);
+  CharUpperBuffW(w.data(), DWORD(w.size()));
+  return narrow(w.c_str(), int(w.size()));
+}
 Bytes allowed(const Bytes &name) {
   Wide all = wide(name), stem = all.substr(0, all.find(L'.')), three = stem.substr(0, 3);
   auto is = [&](const Wide &s, const wchar_t *what) { return !lstrcmpiW(s.c_str(), what); };

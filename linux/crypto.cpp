@@ -35,7 +35,7 @@ Bytes randomBytes(size_t n) {
   if (RAND_bytes(raw(b), int(n)) != 1) abort();  // never go on with a key that can be guessed
   return b;
 }
-Bytes sha256(const Bytes &d) {
+Bytes sha256(std::string_view d) {
   Bytes o(32, 0);
   must(EVP_Digest(d.data(), d.size(), raw(o), nullptr, EVP_sha256(), nullptr));
   return o;

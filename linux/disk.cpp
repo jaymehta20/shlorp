@@ -1,6 +1,7 @@
 // Files and folders on Linux, and on the Mac for the tests.
 #include "../pc/disk.h"
 #include <cerrno>
+#include <cstdio>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -81,6 +82,15 @@ void makeFolder(const Bytes &path) {
   }
 }
 bool moveTo(const Bytes &from, const Bytes &to) {
+#ifdef __APPLE__
+  int moved = renamex_np(from.c_str(), to.c_str(), RENAME_EXCL);
+#else
+  int moved = renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE);
+#endif
+  if (!moved) return true;
+  if (errno == EEXIST) return false;
+  if (errno != EINVAL && errno != ENOSYS && errno != ENOTSUP) trouble("name");
+  // some network drives cannot promise that, so look first
   struct stat s;
   if (!lstat(to.c_str(), &s)) return false;
   if (rename(from.c_str(), to.c_str())) trouble("name");
@@ -96,6 +106,12 @@ void removeAll(const Bytes &path) {
 uint64_t roomIn(const Bytes &folder) {
   struct statvfs s;
   return statvfs(folder.c_str(), &s) ? UINT64_MAX : uint64_t(s.f_bavail) * s.f_frsize;
+}
+Bytes sameName(Bytes s) {
+  // shortcut: only a to z, other letters when something on Linux cannot tell them apart
+  for (char &c : s)
+    c = char(tolower(uint8_t(c)));
+  return s;
 }
 Bytes allowed(const Bytes &name) {
   return name;

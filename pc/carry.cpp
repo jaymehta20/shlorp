@@ -118,10 +118,13 @@ using L = std::shared_ptr<Lane>;
 /// Something we get.
 struct Link::Getting {
   Bytes clip, from, folder;
-  Bytes ticket, key;  // of this try. No ticket: nothing that comes now counts
+  Bytes ticket, key;               // of this try. No ticket: nothing that comes now counts
+  std::weak_ptr<Session> session;  // where it was asked
   std::shared_ptr<Sink> sink;
   std::vector<L> lanes;
-  bool ready = false;  // the lanes can begin
+  bool listed = false;  // FILES came
+  bool ready = false;   // the lanes can begin
+  bool done = false;    // all of it is here, and gets its name
   int tries = 0, starts = 0;
   uint64_t before = 0;
   Meter meter;
@@ -166,7 +169,7 @@ void Link::get(const Clip &c, const Bytes &folder) {
 }
 bool Link::isOn(const G &g, const Bytes &ticket) const {
   auto i = getting.find(g->clip);
-  return i != getting.end() && i->second == g && g->ticket == ticket;
+  return i != getting.end() && i->second == g && g->ticket == ticket && !g->done;
 }
 /// Goes on until all of it is here, over lost connections and restarts of the Wi-Fi.
 void Link::ask(G g) {
@@ -180,8 +183,8 @@ void Link::ask(G g) {
   g->ticket = randomBytes(16);
   g->key = randomBytes(32);
   g->before = g->sink ? g->sink->received() : 0;
-  g->ready = g->progress.waits = false;
-  g->meter = {};
+  g->listed = g->ready = g->progress.waits = false;
+  g->session = i->second;
   auto &s = *i->second;
   s.post(Get, g->clip + g->ticket + g->key + be(g->sink ? g->sink->firstMissing() : 0, 4) +
                   be(s.weCalled ? 0 : circle.port, 2));
@@ -193,6 +196,7 @@ void Link::again(G g) {
   after(naps[std::min(g->tries, 4)], [this, g] { ask(g); });
 }
 void Link::files(G g, uint16_t port, Bytes list) {
+  if (std::exchange(g->listed, true)) return;  // once is enough
   if (list.empty()) return finish(g, Ended::gone);
   bool isFirst = !std::exchange(hasTidied, true);
   work([=, this, old = g->sink, folder = g->folder, ticket = g->ticket]() -> Do {
@@ -219,6 +223,7 @@ void Link::files(G g, uint16_t port, Bytes list) {
       if (isOther) return ++g->starts > 2 ? finish(g, Ended::failed) : again(g);
       if (sink->isFull()) return allHere(g);
       g->ready = true;
+      g->meter = {};
       for (auto &lane : g->lanes)
         fill(g, lane);
       if (auto s = sessions.find(g->from); s != sessions.end() && s->second->weCalled)
@@ -248,8 +253,7 @@ void Link::fill(G g, L lane) {
   });
 }
 void Link::allHere(G g) {
-  Bytes ticket = g->ticket;
-  g->ticket = "done";  // the other lanes will say the same
+  g->done = true;  // the other lanes will say the same
   work([=, this, sink = g->sink]() -> Do {
     std::vector<Bytes> paths;
     try {
@@ -258,8 +262,7 @@ void Link::allHere(G g) {
       paths.clear();
     }
     return [=, this] {
-      if (!isOn(g, "done")) return;
-      g->ticket = ticket;
+      if (auto i = getting.find(g->clip); i == getting.end() || i->second != g) return;
       finish(g, paths.empty() ? Ended::failed : Ended::here, paths);
     };
   });
@@ -298,7 +301,7 @@ void Link::open(const Bytes &to, uint16_t port, const Bytes &ticket,
 }
 bool Link::knows(const Bytes &ticket) const {
   for (auto &[id, g] : getting)
-    if (g->ticket == ticket) return g->lanes.size() < 16;
+    if (g->ticket == ticket) return !g->done && g->lanes.size() < 16;
   auto g = giving.find(ticket);
   return g != giving.end() && g->second->source && g->second->lanes.size() < 16;
 }
@@ -397,7 +400,7 @@ void Link::heardAbout(int kind, const Bytes &body) {
   auto port = kind == Files ? uint16_t(num(r.take(2))) : uint16_t(0);
   Bytes rest = r.rest();
   for (auto &[id, g] : std::map(getting)) {
-    if (g->ticket != ticket) continue;
+    if (g->ticket != ticket || g->done) continue;
     if (kind == Files) return files(g, port, rest);
     g->ticket.clear();  // it knows
     return finish(g, rest == "\1" ? Ended::stopped : Ended::gone);
@@ -417,10 +420,12 @@ void Link::tick() {
     for (auto &[id, g] : std::map(getting)) {
       g->progress.done = g->sink ? g->sink->received() : 0;
       g->progress.perSecond = g->meter.read(g->progress.done);
-      // nothing came for a while: the line is dead, even if nobody said so
-      bool isAway = !sessions.count(g->from);
-      if (g->ticket.size() == 16 && g->meter.moved < steadyMs() - 8000 && (g->sink || isAway))
-        again(g);
+      if (g->ticket.empty() || g->done) continue;
+      // nothing came for a while: the line is dead, even if nobody said so. And what was asked in a
+      // session that is over gets no answer
+      auto s = sessions.find(g->from);
+      bool isOver = s == sessions.end() || s->second != g->session.lock();
+      if (g->ready ? g->meter.moved < steadyMs() - 8000 : isOver) again(g);
     }
     for (auto &[ticket, g] : std::map(giving)) {
       if (!g->source) continue;
@@ -431,6 +436,17 @@ void Link::tick() {
     moved();
     if (!getting.empty() || !giving.empty()) tick();
   });
+}
+/// It is not one of yours any more: nothing goes there, and nothing comes from it.
+void Link::forgetBig(const Bytes &device) {
+  std::erase_if(offered, [&](auto &o) { return o.second == device; });
+  for (auto &[id, g] : std::map(getting))
+    if (g->from == device) finish(g, Ended::gone);
+  for (auto &[ticket, g] : std::map(giving))
+    if (g->to == device) {
+      letGo(ticket);
+      ended(g->clip, Ended::stopped, {});
+    }
 }
 void Link::stopAll() {
   for (auto &[id, g] : std::map(getting))
