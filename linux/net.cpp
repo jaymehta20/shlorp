@@ -42,7 +42,7 @@ struct {
 static void report() {
   std::map<Bytes, Found> all;
   for (auto &[place, s] : seen)
-    if (s.found) all[s.found->id] = *s.found;
+    if (s.found) add(all, *s.found);
   post([all] { tell(all); });
 }
 
@@ -69,7 +69,7 @@ static void resolved(AvahiServiceResolver *, AvahiIfIndex card, AvahiProtocol, A
       k[0] - '0' >= mac && k[0] - '0' <= phone && port && address->proto == AVAHI_PROTO_INET) {
     char host[AVAHI_ADDRESS_STR_MAX];
     avahi_address_snprint(host, sizeof host, address);
-    s->second.found = Found{unhex(id), tidy(name), Kind(k[0] - '0'), host, port};
+    s->second.found = Found{unhex(id), tidy(name), Kind(k[0] - '0'), {host}, port};
   }
   report();
 }

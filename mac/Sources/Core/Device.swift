@@ -133,9 +133,26 @@ extension UInt16 {
     init(_ two: Data) { self = two.reduce(0) { $0 << 8 | UInt16($1) } }
 }
 extension String {
+    /// A device name, by the same rule in every app. It goes into notifications and logs: nothing
+    /// that breaks a line or turns the writing around.
     var tidy: String {
-        let s = String(filter { !$0.isNewline }.prefix(40))
-        return s.isEmpty ? "Device" : s
+        var all = unicodeScalars[...]
+        while all.last == "\u{FFFD}" { all.removeLast() }  // cut in the middle of a letter
+        all.removeAll {
+            switch $0.value {
+            case 0...0x1F, 0x7F...0x9F, 0x2028...0x202E, 0x2066...0x2069, 0x200E, 0x200F, 0x061C:
+                true
+            default: false
+            }
+        }
+        var s = "".unicodeScalars
+        var bytes = 0
+        for c in String(all).trimmingCharacters(in: .whitespaces).unicodeScalars.prefix(40) {
+            bytes += c.utf8.count
+            if bytes > 120 { break }
+            s.append(c)
+        }
+        return s.isEmpty ? "Device" : String(s)
     }
 }
 extension Data {

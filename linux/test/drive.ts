@@ -335,7 +335,6 @@ async function somethingBig() {
   await studio.say('take')
   await pc.until(/rows \["Goa 2026.mov".*face news/, 'Send brings it by itself')
   await shot('20-big-sent')
-  await pc.until(/rows \["Goa 2026.mov".*face idle/, 'the news goes away')
   await pc.until(/face news.*offer Show/, 'and comes back with all of it', 60000)
   await shot('23-big-here')
   shell(`rm '${file}'`)

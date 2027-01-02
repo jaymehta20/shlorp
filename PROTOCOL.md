@@ -3,6 +3,8 @@
 Every device listens on TCP and announces `_shlorp._tcp` over Bonjour: the service name is the device's name,
 TXT `v` = 2, `id` = 32 hex characters, `k` = kind. Kinds: 1 Mac, 2 Windows or Linux, 3 phone.
 Older versions refuse any other kind, so a new sort of computer says 2.
+A name loses control characters, line separators and the letters that turn the writing direction (the joiner inside an
+emoji stays) and the spaces around it, and is cut to 40 letters and 120 bytes, by who sends it and by who reads it.
 Every device has a 16-byte id and a P-256 identity key, made once. All your devices know each other's id and
 public key (the roster) and connect directly to each other. There is no server and no main device.
 Every message is a 4-byte big-endian length, then the body. Until the other side has proved who it is,
@@ -17,6 +19,7 @@ call by connecting, sending `13 | id` (hex 13) and hanging up. That proves nothi
 When no call comes within 3 seconds and the other is still on the network, the called one calls itself, with `12` below:
 a firewall keeps calls out, but lets them leave. It stops as soon as the other gets through.
 If the other still has a session with that id, it sends PING, and closes the session after 3 seconds without a sound.
+When it hears nothing for 0.7 seconds, it calls again, or sends `13`, while the old session still exists.
 
 ## Over Bluetooth
 
@@ -76,7 +79,8 @@ Plaintext is one kind byte and a body:
 | 10 END | ticket (16), why (1): 0 all of it is here, 1 somebody stopped it |
 
 A clip goes from the device it was copied on straight to each other device; nobody passes it on. It stays queued
-per device until that device's ACK arrives, one at a time and in order. The same id can arrive twice after a lost ACK:
+per device until that device's ACK arrives, one at a time: first the clips whose wire size is at most 256 KB (an offer
+counts as small), newest first, then the larger ones, newest first. The same id can arrive twice after a lost ACK:
 answer it, but do not add it again. No ACK in 5 seconds plus 4 seconds per MB closes the connection, but not while
 something has come in during the last 3 seconds: the ACK can be behind a big clip. An empty clip is never sent.
 A clip was copied its age before its first byte arrived (not its last: a photo can take seconds).

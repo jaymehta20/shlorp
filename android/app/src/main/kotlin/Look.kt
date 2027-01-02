@@ -349,14 +349,15 @@ fun paint(c: Context, clip: Clip, w: Int, h: Int, pad: Int, dp: Float, colors: C
                 if (clip.look == Clip.Look.Secret) clip.title else clip.text.trim().take(700)
             val words = text.split(' ', '\n')
             val tall = h - 1.7f * P
-            var size = 62f
-            var l = lay(text, type(size), 99)
-            while (
-                size > 17 && (l.height > tall || words.any { type(size).measureText(it) > room })
-            ) {
-                size -= if (size > 30) 3 else 1
-                l = lay(text, type(size), 99)
+            // the biggest size that fits, found by halves: laying out a long text is slow
+            val sizes = (62 downTo 32 step 3) + (29 downTo 17)
+            val at = sizes.binarySearch { s ->
+                val p = type(s.toFloat())
+                if (words.any { p.measureText(it) > room } || lay(text, p, 99).height > tall) -1
+                else 1
             }
+            val size = sizes.getOrElse(-at - 1) { 17 }.toFloat()
+            var l = lay(text, type(size), 99)
             if (l.height > tall)
                 l =
                     lay(

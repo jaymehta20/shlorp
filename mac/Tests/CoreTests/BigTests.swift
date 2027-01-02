@@ -153,7 +153,7 @@ import XCTest
         a.link.send(clip)
         a.link.send(clip.again)
         try await until("both") { self.b.clips.count == 2 }
-        XCTAssertEqual(b.clips.map(\.isMeant), [false, true])
+        XCTAssertEqual(Set(b.clips.map(\.isMeant)), [false, true])  // either may be first
         XCTAssertEqual(b.clips[0].body, b.clips[1].body)
     }
 

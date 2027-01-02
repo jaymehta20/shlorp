@@ -30,7 +30,7 @@ class Files(private val app: App) {
     private fun tap(to: Class<*>, clip: Clip) =
         PendingIntent.getBroadcast(
             app,
-            FILE,
+            clip.id.hashCode(), // the extra alone would not keep two apart
             Intent(app, to).putExtra("clip", clip.id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
@@ -40,6 +40,7 @@ class Files(private val app: App) {
         val p = clip.moving ?: return
         channel()
         all.notify(
+            clip.id,
             FILE,
             Notification.Builder(app, "files")
                 .setSmallIcon(R.drawable.ic_file)
@@ -65,12 +66,13 @@ class Files(private val app: App) {
         val open =
             PendingIntent.getActivity(
                 app,
-                FILE,
+                clip.id.hashCode(),
                 if (clip.several) show else go(OpenFile::class.java),
                 flags,
             )
         val size = Formatter.formatShortFileSize(app, clip.size.toLong())
         all.notify(
+            clip.id,
             FILE,
             Notification.Builder(app, "files")
                 .setSmallIcon(R.drawable.ic_file)
@@ -94,7 +96,11 @@ class Files(private val app: App) {
         )
     }
 
-    fun done() = all.cancel(FILE)
+    fun done(clip: Clip) = all.cancel(clip.id, FILE)
+
+    /** Shlorp is on the screen, and shows them all. */
+    fun done() =
+        all.activeNotifications.filter { it.id == FILE }.forEach { all.cancel(it.tag, FILE) }
 
     private companion object {
         const val FILE = 3
@@ -111,20 +117,22 @@ private fun Context.fileOf(i: Intent) =
 class OpenFile : Activity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
-        fileOf(intent)?.let(model::open)
-        finish()
+        model.whenLoaded {
+            fileOf(intent)?.let(model::open)
+            finish()
+        }
     }
 }
 
 class SaveFile : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        c.fileOf(i)?.let(c.model::save)
+        c.model.whenLoaded { c.fileOf(i)?.let(c.model::save) }
     }
 }
 
 class StopFile : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        c.fileOf(i)?.let(c.model.link.carry::stop)
+        c.model.whenLoaded { c.fileOf(i)?.let(c.model.link.carry::stop) }
     }
 }
 

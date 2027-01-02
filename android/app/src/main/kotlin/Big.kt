@@ -45,7 +45,7 @@ class Big(
             val size = r.long()
             val count = r.short()
             val flags = r.take(1)[0].toInt()
-            val name = r.take(r.take(1)[0].toInt() and 255).decodeToString()
+            val name = r.take(r.take(1)[0].toInt() and 255).words()
             if (size < 0 || count == 0) throw BadMessage()
             return Big(name, size, count, flags and 1 != 0, isSent = flags and 2 != 0)
         }
@@ -158,7 +158,7 @@ class Tree private constructor(val entries: List<Entry>) {
                 path + name.numbered { taken.add((path + it).lowercase()) }
             val entries = mutableListOf<Entry>()
             while (!r.done) {
-                val raw = r.take(r.short()).decodeToString()
+                val raw = r.take(r.short()).words()
                 val size = r.long()
                 val changed = r.long()
                 val names = raw.split('/').filter { it.isNotEmpty() }.toMutableList()

@@ -33,7 +33,7 @@ jobs:
           done
       - name: The downloads of the newest version, not from the website, where somebody could have changed them
         run: |
-          tag=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+          tag=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
           gh release download "$tag" --dir public
           rm public/*.aab
           for file in public/Shlorp-*; do mv "$file" "public/Shlorp.${file##*.}"; done

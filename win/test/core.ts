@@ -44,9 +44,9 @@ async function announce(x: App) {
   announced.push(Bun.spawn(command, { stdout: 'ignore', stderr: 'ignore' }))
 }
 /** The PCs do not look on Bonjour here, so the test tells `x` where `y` is. */
-async function meet(x: App, y: App, kind: number) {
+async function meet(x: App, y: App, kind: number, at: string = host) {
   const { id, port } = await y.about()
-  await x.say(`meet ${id} ${host} ${port} ${kind} ${y.name}`)
+  await x.say(`meet ${id} ${at} ${port} ${kind} ${y.name}`)
 }
 async function pair(x: App, y: App, stranger?: () => Promise<boolean>) {
   await x.until(new RegExp(`found \\[[^\\]]*"${y.name}"`), `${x.name} finds ${y.name}`)
@@ -101,7 +101,7 @@ async function pcAndMac() {
 }
 
 async function threeDevices() {
-  await meet(pc, studio, aPc)
+  await meet(pc, studio, aPc, `192.0.2.1,${host}`) // the first address leads nowhere
   await meet(studio, macbook, aMac) // in a machine of its own, the address that the PC saw is wrong
   await studio.say('pair')
   await pc.say('pair')

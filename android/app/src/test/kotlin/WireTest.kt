@@ -202,6 +202,20 @@ class WireTest {
         }
     }
 
+    /** What waits for a device: small ones first, and of each size the newest. */
+    @Test
+    fun queueOrder() {
+        fun parcel(bytes: Int, at: Long) = Parcel(Clip.of("x".repeat(bytes)), at = at)
+        val old = parcel(1, 1)
+        val new = parcel(256 shl 10, 2)
+        val large = parcel((256 shl 10) + 1, 4)
+        val older = parcel(300 shl 10, 3)
+        val waiting = mutableListOf(older, old, large, new)
+        val order = List(4) { waiting.next { true }!!.also(waiting::remove) }
+        assertEquals(listOf(new, old, large, older), order)
+        assertEquals(null, waiting.next { true })
+    }
+
     /** Quit, and start again. */
     @Test
     fun history() = runBlocking {
@@ -302,6 +316,17 @@ class WireTest {
         a.devices += listOf(b.asDevice("Büro"), c.asDevice("Studio"))
         assertEquals(a.key.public.hex(), Key.load(a.key.save()).public.hex())
         assertEquals(1234, Hello(a.hello("Pixel")).port)
+        // a name goes into notifications and logs
+        for ((sent, shown) in
+            listOf(
+                "Pi\txel\r\n" to "Pixel",
+                "a\u007Fb\u0085c\u2028d\u202Ee\u2066f" to "abcdef",
+                "\u200E \n" to "Device",
+                "x".repeat(50) to "x".repeat(40),
+                // 120 bytes are sent, and a letter that is cut there goes
+                "😀".repeat(50) to "😀".repeat(30),
+                "ab" + "😀".repeat(30) to "ab" + "😀".repeat(29),
+            )) assertEquals(shown, Hello(a.hello(sent)).name)
         b.merge(a.roster()).let {
             assertFalse(it.me)
             assertEquals(listOf("Studio"), it.new.map { d -> d.name })

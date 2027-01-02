@@ -1,8 +1,18 @@
 @font-face {
   font-family: 'Google Sans Flex';
-  src: url(/google-sans-flex.woff2) format('woff2');
+  src: url(./google-sans-flex.woff2) format('woff2');
   font-weight: 400 600;
   font-display: swap;
+}
+
+/* Arial, made as wide and as tall as the font above, so the words hardly move when that arrives */
+@font-face {
+  font-family: 'Google Sans Flex fallback';
+  src: local('Arial'), local('ArialMT');
+  size-adjust: 101.1%;
+  ascent-override: 95.5%;
+  descent-override: 28.3%;
+  line-gap-override: 0%;
 }
 :root {
   --out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -54,7 +64,7 @@
   --sky-line: rgb(36 70 95 / 0.35);
   --sky-fill: #fff;
   --sky-over: #f1f5f8;
-  --font: 'Google Sans Flex', system-ui, sans-serif;
+  --font: 'Google Sans Flex', 'Google Sans Flex fallback', system-ui, sans-serif;
 }
 /* The colours of the apps in the dark, and night outside. */
 :root[data-theme='dark'] {
@@ -353,6 +363,13 @@ dd {
   margin: 0 auto;
   padding-top: 18px;
   text-wrap: balance;
+}
+/* who cannot open the Mac app hears it before the download */
+.open > .needs {
+  color: var(--soft);
+  font-size: 15px;
+  max-width: none;
+  margin-top: 16px;
 }
 .how b {
   font-weight: 500;

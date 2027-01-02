@@ -256,7 +256,7 @@ private constructor(
                                 )
                             else name.substringAfterLast('.', "bin"),
                     )
-                part.renameTo(file)
+                if (!part.renameTo(file)) throw IOException()
                 return Clip(id, name, file, size.toInt(), hash.digest().hex(), device)
             } finally {
                 part.delete()
@@ -352,8 +352,7 @@ private constructor(
                             parts.size == MAX_FILES
                     )
                         throw BadMessage()
-                    val name =
-                        raw.decodeToString().asFileName().numbered { names.add(it.lowercase()) }
+                    val name = raw.words().asFileName().numbered { names.add(it.lowercase()) }
                     parts += Part(name, at, size)
                     all.seek(at + size)
                 }
@@ -396,22 +395,35 @@ private constructor(
                 else if (m[21] == FILES) {
                     if (m.size - 22 > MAX_CLIP) throw BadMessage()
                     folder.mkdirs()
+                    val part = File(folder, "part.$id")
                     val file = File(folder, id)
-                    file.outputStream().use { it.write(m, 22, m.size - 22) }
+                    try {
+                        part.outputStream().use { it.write(m, 22, m.size - 22) }
+                        if (!part.renameTo(file)) throw IOException()
+                    } finally {
+                        part.delete()
+                    }
                     packed(id, file, device)
                 } else if (m[21] != TEXT) {
                     val named = if (m[21] == FILE) 1 + (m[22].toInt() and 255) else 0
                     val start = 22 + named
                     if (m.size <= start || named == 1) throw BadMessage()
-                    val name = if (named == 0) "" else m.decodeToString(23, start).asFileName()
+                    val name = if (named == 0) "" else m.words(23, start).asFileName()
                     save(m.inputStream(start, m.size - start), folder, name, id, device)
                         ?: throw BadMessage()
-                } else
-                    m.decodeToString(22, m.size).let { Clip(id, it, null, it.bytes, "", device) }
+                } else m.words(22, m.size).let { Clip(id, it, null, it.bytes, "", device) }
             return clip.also { it.at = at }
         }
     }
 }
+
+/** Damaged text is refused, as the other apps do, and not changed without a word. */
+internal fun ByteArray.words(from: Int = 0, to: Int = size) =
+    try {
+        decodeToString(from, to, throwOnInvalidSequence = true)
+    } catch (_: CharacterCodingException) {
+        throw BadMessage()
+    }
 
 /** What it takes on the way. */
 private val String.bytes

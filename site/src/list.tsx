@@ -31,7 +31,13 @@ export function List({ copied }: { copied: (text: string) => void }) {
   }, [done])
 
   const copy = async (c: Copy) => {
-    if (c.kind !== 'photo') await navigator.clipboard?.writeText(c.text).catch(() => {})
+    // the example photo has nothing to copy, and a browser may say no
+    if (c.kind === 'photo' || !navigator.clipboard) return
+    try {
+      await navigator.clipboard.writeText(c.text)
+    } catch {
+      return
+    }
     setDone(c.id)
     copied(c.text)
   }
@@ -95,7 +101,7 @@ export function List({ copied }: { copied: (text: string) => void }) {
                     <>
                       <Icon name="check" size={14} /> Copied
                     </>
-                  ) : i === at ? (
+                  ) : i === at && c.kind !== 'photo' ? (
                     '↵ Copy'
                   ) : (
                     c.age

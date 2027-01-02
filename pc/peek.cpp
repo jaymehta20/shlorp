@@ -45,10 +45,11 @@ void App::look() {
   Clip c = rows[size_t(i)];
   Peek next;
   next.clip = c;
-  auto words = [&](const Bytes &all) {
-    next.words = all.substr(0, 6000);  // nobody reads on in here
-    while (!next.words.empty() && !isText(next.words))
-      next.words.pop_back();  // not in the middle of a letter
+  auto words = [&](std::string_view all) {
+    size_t n = std::min<size_t>(all.size(), 6000);  // nobody reads on in here
+    while (n && n < all.size() && (uint8_t(all[n]) & 0xC0) == 0x80)
+      n--;  // not in the middle of a letter
+    next.words = all.substr(0, n);
     next.tall = canvas.tall(next.words, inside - 24, letters) + 24;
   };
   if (c.look == Look::secret) {
@@ -92,7 +93,7 @@ void App::look() {
     } else
       next.tall = rowHeight + 16;
   } else {
-    Bytes all = c.text();
+    std::string_view all(c.body->data, c.body->size);  // it can be 64 MB: not another copy
     words(all);
     auto n = size_t(
         std::count_if(all.begin(), all.end(), [](char c) { return (uint8_t(c) & 0xC0) != 0x80; }));

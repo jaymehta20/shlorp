@@ -53,6 +53,10 @@ async function movesIn() {
   ok('opens at login', /Shlorp.*--quiet/.test(atLogin), atLogin)
   ok('can be removed in Settings', /UninstallString/.test(settings), settings)
   ok('is in the Start menu', shell(`find ${prefix} -name Shlorp.lnk`) !== '')
+  // Wine starts what opens at login whenever it starts itself: a second app would then read what is
+  // meant for the one under test
+  const run = 'HKCU\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run'
+  shell(`WINEPREFIX=${prefix} WINEDEBUG=-all wine reg delete "${run}" /v Shlorp /f`)
   stopAll()
   setup.kill()
   await sleep(500)

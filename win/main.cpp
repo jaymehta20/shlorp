@@ -1,6 +1,8 @@
 // Where it starts, and what Windows tells us.
 #include "win.h"
 #include <dwmapi.h>
+#include <ws2ipdef.h>
+#include <iphlpapi.h>
 #include <shellapi.h>
 
 HWND window;
@@ -16,7 +18,11 @@ Bytes howToOpen() {
   return Bytes(withWindowsKey ? "Win" : "Ctrl") + " Alt V shows everything you copied";
 }
 
+static HANDLE networkNews;
+
 static void stopEverything() {
+  if (networkNews) CancelMibChangeNotify2(networkNews);
+  networkNews = nullptr;
   app->keepHistory(true);
   app->swap();  // who never clicks Restart gets the update the next time
   app->link.stop();
@@ -233,6 +239,13 @@ int WINAPI wWinMain(HINSTANCE me, HINSTANCE, PWSTR line, int) {
   app->board.start();
   app->browseAgain();
   app->link.start();
+  // called on a thread of Windows, and not for how things are now
+  NotifyIpInterfaceChange(
+      AF_UNSPEC,
+      [](PVOID, PMIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE) {
+        post([] { app->link.networkChanged(); });
+      },
+      nullptr, FALSE, &networkNews);
   everyTenMinutes();
   everyMinute(0);
   if (!testing || GetEnvironmentVariableW(L"SHLORP_UPDATES", nullptr, 0))

@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from 'react'
+import { StrictMode, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Code } from './code'
 import { Devices } from './devices'
@@ -53,35 +53,32 @@ function PageNotch() {
   )
 }
 
+const show = (at: Element, view: ReactNode) =>
+  createRoot(at).render(<StrictMode>{view}</StrictMode>)
+
+// what is seen first, and the list: it has no place kept for it, so it may not come late
 for (const [id, view] of Object.entries({
   notch: <PageNotch />,
   hero: <Hero />,
-  tap: <Tap />,
   list: <List copied={say} />,
+}))
+  show(document.getElementById(id)!, view)
+
+// the other films start when they are almost on the screen; page.css keeps their place until then
+const films: Record<string, ReactNode> = {
+  tap: <Tap />,
   devices: <Devices />,
   code: <Code />,
   pair: <Pair />,
-}))
-  createRoot(document.getElementById(id)!).render(<StrictMode>{view}</StrictMode>)
-
-// Computers warn about apps they don't know, and a Mac even offers to throw them away. So the page
-// says what to do at the moment it matters.
-const settings = 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security'
-const how: Record<string, string> = {
-  Mac: `<ol>
-    <li>Drag Shlorp to Applications.</li>
-    <li>Open it. macOS doesn’t know us yet, so press <b>Done</b>.</li>
-    <li>In <a href="${settings}">Privacy &amp; Security</a>, scroll down and press <b>Open Anyway</b>.</li>
-    </ol><p>Only this once. Updates come by themselves.</p>`,
-  Windows:
-    '<p>If Windows doesn’t know us yet, choose <b>More info</b>, then <b>Run anyway</b>. Only this once.</p>',
-  Linux:
-    '<p>Open the file and press <b>Install</b>, then find Shlorp in your apps. This one is for Ubuntu, Mint and Debian, on Intel or AMD. On Fedora or openSUSE, <a href="/Shlorp.rpm" download>take this one</a>.</p>',
-  Android: '<p>If your phone asks, let your browser install apps. Only this once.</p>',
 }
-for (const link of document.querySelectorAll<HTMLElement>('[data-for]'))
-  link.addEventListener('click', () => {
-    const note = link.closest('.buttons')!.nextElementSibling as HTMLElement
-    note.firstElementChild!.innerHTML = how[link.dataset.for!]
-    note.dataset.open = ''
-  })
+const near = new IntersectionObserver(
+  (seen) => {
+    for (const { isIntersecting, target } of seen) {
+      if (!isIntersecting) continue
+      near.unobserve(target)
+      show(target, films[target.id])
+    }
+  },
+  { rootMargin: '600px' },
+)
+for (const id in films) near.observe(document.getElementById(id)!)

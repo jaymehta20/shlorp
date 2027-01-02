@@ -122,7 +122,8 @@ carries things through it.
   one of the device. That key is on the same disk, in a file only its user can read, so this helps
   against who finds only the files, and not against a program that runs as you. On a phone Android
   encrypts everything an app keeps, and no other app can read it. No backup of the Mac or the phone
-  takes the history with it.
+  takes the history with it. Which clips still wait for which device is kept too: only their
+  ids, sealed the same way, and for 24 hours at most.
 
 ## Mac (`mac/`)
 
@@ -144,7 +145,8 @@ carries things through it.
   Allow. So setup has a step for it, and Shlorp reads nothing before that.
 - macOS does not tell when something is copied. The app looks at a counter every 0.25 s, every
   second when nobody has touched the Mac for a minute, and not at all while the screens sleep. For
-  1.5 s after ⌘ goes down it looks every 0.01 s. macOS tells any app about ⌘ without a permission,
+  1.5 s after ⌘ goes down it looks every 0.01 s. It does the same for 0.3 s after a mouse button goes
+  up, for copies made from a menu. macOS tells any app about ⌘ and the mouse without a permission,
   but about no key that is typed.
 - `log show --last 1d --predicate 'subsystem == "app.shlorp"'` says when a device came and left, and
   nothing about what was copied.
@@ -168,6 +170,8 @@ carries things through it.
 - Google's library for the codes is the only one that is not from Android itself. A phone without
   Google's services never gets an offer.
 - `targetSdk` is 36 on purpose: 37 needs a new permission for the local network.
+- The history comes off the disk away from the main thread. Whatever adds to it or saves it waits for
+  `Link.restored`.
 - Memory: photos are files in private storage, a big picture is only decoded while it is on the
   screen, and the screen itself is closed 20 s after you leave.
 - Battery: it looks for devices for 20 s when you open it, and in the background at most 8 s in
@@ -180,7 +184,10 @@ carries things through it.
 - `smart.cpp` is what a text is, by hand, because the regular expressions of C++ are slow and big.
 - `shelf` is the history on the disk, and `peek` a copy shown big.
 - `big` is something big on the disk, `carry` how it gets there, `pipe.h` one connection. `disk.h`
-  is what they need of files, and each system has its own `disk.cpp`.
+  is what they need of files, and each system has its own `disk.cpp`. A connection with unsent data
+  and no movement either way for 10 s is closed; a slow one that moves is not.
+- A computer can be on two networks, so a device has up to 8 addresses. It tries the one that worked
+  last, then the next after 250 ms, and the first that opens is the one.
 - `app` is what the app does, `shape` how big it is, `view` what is in it, `input` and `menu` what the
   mouse and the keys mean, `update` looks for a new version. `draw.h` and the end of `app.h` say what
   each system has to bring: drawing, a window, the clipboard, menus, files.
@@ -195,6 +202,9 @@ carries things through it.
 - One exe that installs itself: opened from Downloads it moves to `%LOCALAPPDATA%\Programs\Shlorp`,
   adds itself to the Start menu and to login, and can be removed in Settings.
 - The shortcut is Win Alt V, or Ctrl Alt V when that is taken.
+- Files copied on this PC are pasted from where they are, as long as name, size and date still match.
+  Those are never tidied away.
+- What came from another device stays out of the cloud clipboard.
 
 - Windows says that somebody calls with a message to the window. With many calls at once that message
   sometimes did not come, and then never again. So `main.cpp` asks for it anew after each one.
@@ -273,7 +283,12 @@ carries things through it.
 - Mac, Windows and Linux look 15 s after starting and every hour, fetch quietly, and say once that it is
   ready. They go on looking while one waits, so a restart gives the newest. Who never clicks Restart
   gets the update when the app quits. Android looks when you open the app, at most once an hour.
+  It downloads on mobile data only when you ask, and keeps the download across restarts. The signature
+  is checked again before it installs.
   "Check for updates" in the menu, or under your devices on a phone, looks at once.
+- An update on the Mac keeps the old app beside the new one, as `.Shlorp.app.kept`, until the new one
+  has run for 10 s or somebody quits it. If it ends before that, a small shell puts the old one back,
+  and that build does not come again by itself. So every version has to answer `--try` and `--restore`.
 - The certificates are our own. The Mac keeps its clipboard permission across updates that way, but
   macOS and Windows say once that they do not know the maker. The website explains what to click.
 - **Google Play** gets its own build, `bundlePlay`: Play updates the app itself and forbids an app to

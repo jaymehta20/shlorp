@@ -29,7 +29,8 @@ struct Peek: Equatable {
             let start = String(all.prefix(20_000))  // nobody reads on in here
             let lines = NSMutableParagraphStyle()
             lines.lineSpacing = Self.gap
-            let tall = (start as NSString).boundingRect(
+            // the height ends at `tallest`, and this much always reaches it
+            let tall = (String(start.prefix(4_000)) as NSString).boundingRect(
                 with: CGSize(width: Self.inside - 24, height: 10_000),
                 options: .usesLineFragmentOrigin,
                 attributes: [.font: NSFont.shlorp(Self.letters), .paragraphStyle: lines]

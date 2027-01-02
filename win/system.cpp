@@ -53,19 +53,27 @@ Wide folder() {
   CreateDirectoryW(f.c_str(), nullptr);
   return f;
 }
-bool writeFile(const Wide &path, const Bytes &b) {
+bool writeFile(const Wide &path, const Bytes &b, bool flush) {
   Wide next = path + L".new";
   HANDLE h = CreateFileW(next.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
   if (h == INVALID_HANDLE_VALUE) return false;
   DWORD n = 0;
-  bool ok =
-      WriteFile(h, b.data(), DWORD(b.size()), &n, nullptr) && n == b.size() && FlushFileBuffers(h);
+  bool ok = WriteFile(h, b.data(), DWORD(b.size()), &n, nullptr) && n == b.size() &&
+            (!flush || FlushFileBuffers(h));
+  DWORD why = ok ? 0 : GetLastError();
   CloseHandle(h);
-  return ok && MoveFileExW(next.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+  if (ok) {
+    if (MoveFileExW(next.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+    why = GetLastError();
+  }
+  DeleteFileW(next.c_str());  // no half of it stays
+  SetLastError(why);          // for who asks why
+  return false;
 }
 std::optional<Bytes> readFile(const Wide &path, size_t most) {
-  HANDLE h =
-      CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                         OPEN_EXISTING, 0, nullptr);
   if (h == INVALID_HANDLE_VALUE) return {};
   LARGE_INTEGER s{};
   GetFileSizeEx(h, &s);

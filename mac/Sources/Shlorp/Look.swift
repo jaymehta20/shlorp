@@ -59,7 +59,11 @@ extension Font {
     }
 }
 extension NSFont {
+    /// NSCache is safe from any thread.
+    private nonisolated(unsafe) static let made = NSCache<NSString, NSFont>()
     static func shlorp(_ size: CGFloat, _ weight: CGFloat = 400) -> NSFont {
+        let key = "\(size) \(weight)" as NSString
+        if let ready = made.object(forKey: key) { return ready }
         let tag = { (s: String) in s.utf8.reduce(0) { $0 << 8 | Int($1) } }
         let d = CTFontDescriptorCreateWithAttributes(
             [
@@ -71,7 +75,9 @@ extension NSFont {
                     [kCTFontOpenTypeFeatureTag: "tnum", kCTFontOpenTypeFeatureValue: 1]
                 ],
             ] as CFDictionary)
-        return CTFontCreateWithFontDescriptor(d, size, nil)
+        let font: NSFont = CTFontCreateWithFontDescriptor(d, size, nil)
+        made.setObject(font, forKey: key)
+        return font
     }
 }
 

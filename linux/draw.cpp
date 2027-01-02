@@ -1,11 +1,13 @@
 // Drawing with Cairo, and text with Pango.
 #include "linux.h"
+#include <array>
 #include <cmath>
 #include <fontconfig/fontconfig.h>
 #include <pango/pangofc-fontmap.h>
 #include <pango/pangocairo.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 
 struct Canvas::Tools {
   cairo_surface_t *surface = nullptr;
@@ -13,6 +15,12 @@ struct Canvas::Tools {
   PangoContext *words = nullptr;
   std::vector<float> clips;  // what is open: how visible, or -1 when it is only a clip
   std::map<std::pair<int, int>, PangoFontDescription *> fonts;
+  cairo_surface_t *shade = nullptr;  // the black shape and its shadow, while they stay the same
+  std::array<float, 7> last{};       // what they were made of the last time
+  void forgetShade() {
+    if (shade) cairo_surface_destroy(shade);
+    shade = nullptr;
+  }
   void ink(Color k) { cairo_set_source_rgba(c, k.r, k.g, k.b, k.a); }
   void rounded(Box, double k);
   void shape(Box, bool under);
@@ -76,6 +84,7 @@ bool Canvas::end() {
 void Canvas::release() {
   if (tools->surface) cairo_surface_destroy(tools->surface);
   tools->surface = nullptr;
+  tools->forgetShade();
 }
 cairo_surface_t *drawn(const Canvas &c) {
   return c.tools->surface;
@@ -128,15 +137,50 @@ void Canvas::Tools::shape(Box b, bool under) {
   cairo_close_path(c);
 }
 void Canvas::body(Box b, bool under, float opacity) {
-  for (int i = 12; i--;) {  // a soft shadow, a little lower than the shape
-    float d = float(i) * 1.7f;
-    Box s{b.x - d + 3, b.y + (under ? 10 - d : -30), b.w + 2 * d - 6,
-          b.h + (under ? 2 * d - 6 : 30 + 6 + d)};
-    round(s, 20 + d, {0, 0, 0, .034f * opacity});
+  auto &t = *tools;
+  auto paint = [&] {
+    cairo_save(tools->c);  // the shadow only outside the shape: the rest would be covered
+    tools->shape(b, under);
+    cairo_rectangle(tools->c, b.x - 100, b.y - 100, b.w + 200, b.h + 200);
+    cairo_set_fill_rule(tools->c, CAIRO_FILL_RULE_EVEN_ODD);
+    cairo_clip(tools->c);
+    for (int i = 12; i--;) {  // a soft shadow, a little lower than the shape
+      float d = float(i) * 1.7f;
+      Box s{b.x - d + 3, b.y + (under ? 10 - d : -30), b.w + 2 * d - 6,
+            b.h + (under ? 2 * d - 6 : 30 + 6 + d)};
+      round(s, 20 + d, {0, 0, 0, .034f * opacity});
+    }
+    cairo_restore(tools->c);
+    tools->ink({0, 0, 0, 1});
+    tools->shape(b, under);
+    cairo_fill(tools->c);
+  };
+  // while it moves, every frame is another one: drawn straight away
+  std::array<float, 7> now{b.x, b.y, b.w, b.h, float(under), opacity, scale};
+  if (std::exchange(t.last, now) != now) {
+    t.forgetShade();
+    return paint();
   }
-  tools->ink({0, 0, 0, 1});
-  tools->shape(b, under);
-  cairo_fill(tools->c);
+  // whole pixels around it, so that the copy is the same as drawing it here
+  int x = std::max(0, int(std::floor((b.x - 20) * scale))),
+      y = std::max(0, int(std::floor((b.y - 12) * scale)));
+  if (!t.shade) {
+    int right = std::min(cairo_image_surface_get_width(t.surface),
+                         int(std::ceil((b.right() + 20) * scale))),
+        bottom = std::min(cairo_image_surface_get_height(t.surface),
+                          int(std::ceil((b.bottom() + 28) * scale)));
+    t.shade = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, right - x, bottom - y);
+    cairo_t *whole = std::exchange(t.c, cairo_create(t.shade));
+    cairo_translate(t.c, -x, -y);
+    cairo_scale(t.c, scale, scale);
+    paint();
+    cairo_destroy(std::exchange(t.c, whole));
+  }
+  cairo_save(t.c);
+  cairo_identity_matrix(t.c);
+  cairo_set_source_surface(t.c, t.shade, x, y);
+  cairo_paint(t.c);
+  cairo_restore(t.c);
 }
 void Canvas::clipBody(Box b, bool under, float opacity) {
   cairo_save(tools->c);

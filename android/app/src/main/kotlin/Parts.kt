@@ -60,23 +60,23 @@ import kotlinx.coroutines.launch
 /** "Mac B", or "2 devices". */
 fun names(all: List<Device>) = all.singleOrNull()?.name ?: "${all.size} devices"
 
-/** The new version is here already; a tap puts it in place. */
+/** A new version: `here`, and a tap puts it in place; or else a tap gets it. */
 @Composable
-fun LazyItemScope.Fresh(version: String, install: () -> Unit) {
+fun LazyItemScope.Fresh(version: String, here: Boolean = true, tap: () -> Unit) {
     val c = Now.current
     Row(
         Modifier.animateItem()
             .padding(bottom = 8.dp)
             .fillMaxWidth()
             .height(56.dp)
-            .press("Update", .985f, install)
+            .press("Update", .985f, tap)
             .background(c.fill, RoundedCornerShape(16.dp))
             .padding(horizontal = 16.dp),
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
-        Say("Shlorp $version is ready", 16, lines = 1)
-        Say("Update", 16, color = c.go, weight = 500)
+        Say("Shlorp $version is ${if (here) "ready" else "out"}", 16, lines = 1)
+        Say(if (here) "Update" else "Get", 16, color = c.go, weight = 500)
     }
 }
 
@@ -199,7 +199,7 @@ fun LazyItemScope.Line(clip: Clip, now: Long, choose: () -> Unit, pick: () -> Un
         Say(
             if (waits) "Waiting"
             else if (clip.moving != null) "${(clip.moving!!.part * 100).toInt()}%"
-            else if (clip.flash) "Sent" else ago(now - clip.at),
+            else if (clip.flash && clip.left.isEmpty()) "Sent" else ago(now - clip.at),
             13,
             color = if (waits) c.wait else c.soft,
             digits = true,
@@ -543,6 +543,8 @@ fun BoxScope.Chooser(
     close: () -> Unit,
     m: Model,
     delete: ((Clip) -> Unit)? = null,
+    /** Opens before there is a `clip`: the devices show, and a tap waits for it. */
+    loading: Boolean = false,
     send: (Clip, to: List<Device>, before: List<Device>) -> Unit,
 ) {
     val feel = LocalHapticFeedback.current
@@ -550,7 +552,9 @@ fun BoxScope.Chooser(
     var sent by remember { mutableStateOf(emptyList<Device>()) }
     // who is near comes first, and nobody moves while you aim
     val all =
-        remember(clip != null, m.link.devices.size) { m.link.devices.sortedBy { !it.near } }
+        remember(clip != null || loading, m.link.devices.size) {
+            m.link.devices.sortedBy { !it.near }
+        }
     LaunchedEffect(clip) {
         if (clip == null) return@LaunchedEffect
         last = clip
@@ -569,9 +573,10 @@ fun BoxScope.Chooser(
         sent = sent + new
         feel.performHapticFeedback(HapticFeedbackType.Confirm)
     }
-    Sheet(clip != null, close) {
-        val it = last ?: return@Sheet
-        Title("Send to", it.title)
+    Sheet(clip != null || loading, close) {
+        val it = clip ?: last
+        if (it == null && !loading) return@Sheet
+        Title("Send to", it?.title ?: "Getting it ready…")
         if (all.size > 1)
             Choice({ go(all) }, 68) {
                 Box(Modifier.size(40.dp).background(Green, CircleShape), Alignment.Center) {
@@ -581,17 +586,25 @@ fun BoxScope.Chooser(
             }
         for (d in all) Choice({ go(listOf(d)) }, 68) {
             val has = d in sent
-            Who(d, if (!has) status(d) else if (d.near) "Sent" else "It goes when it’s back")
+            // "Sent" only once it has said so
+            val there = d.near && it != null && d !in it.left
+            Who(
+                d,
+                if (!has) status(d)
+                else if (there) "Sent"
+                else if (d.near) "Sending…"
+                else "It goes when it’s back",
+            )
             if (has)
                 Glyph(
-                    if (d.near) R.drawable.ic_check else R.drawable.ic_clock,
-                    if (d.near) Now.current.go else Now.current.wait,
+                    if (there) R.drawable.ic_check else R.drawable.ic_clock,
+                    if (there) Now.current.go else Now.current.wait,
                 )
         }
         if (delete != null)
             Choice({
                 close()
-                delete(it)
+                it?.let(delete)
             }) {
                 Say("Delete", 17, Modifier.padding(start = 54.dp), color = Now.current.wait)
             }

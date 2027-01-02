@@ -20,8 +20,9 @@
 static const int waiter = epoll_create1(EPOLL_CLOEXEC),
                  bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 static std::map<int, Do> readers;
-static std::mutex door;
-static std::vector<Do> posted;
+// never destroyed: a thread can still hand something over while we exit
+static std::mutex &door = *new std::mutex;
+static std::vector<Do> &posted = *new std::vector<Do>;
 static bool over = false;
 
 static void add(int file, uint32_t events) {

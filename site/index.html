@@ -54,7 +54,13 @@
         ]
       }
     </script>
-    <link rel="preload" href="/google-sans-flex.woff2" as="font" type="font/woff2" crossorigin />
+    <link
+      rel="preload"
+      href="/src/google-sans-flex.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
   </head>
   <body>
     <div id="notch"></div>
@@ -102,6 +108,7 @@
             >Android</a
           >
         </div>
+        <p class="needs">The Mac app needs macOS&nbsp;14 on Apple silicon.</p>
         <div class="how" role="status"><div></div></div>
         <div
           id="hero"
@@ -437,6 +444,34 @@
         if (mine === 'Windows' || mine === 'Linux')
           document.querySelectorAll('kbd').forEach((key, i) => {
             key.textContent = [mine === 'Windows' ? 'Win' : 'Super', 'Alt', 'V'][i]
+          })
+        // an iPad says it is a Mac, but a Mac has no touch screen
+        if (/iPhone|iPad/.test(a) || (/Macintosh/.test(a) && navigator.maxTouchPoints > 1))
+          document.querySelector('.needs').textContent =
+            'On an iPhone or iPad? Open this page on your computer.'
+      }
+      // Computers warn about apps they don't know, and a Mac even offers to throw them away. So the
+      // page says what to do at the moment it matters, also before the big script is there.
+      {
+        const settings =
+          'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security'
+        const how = {
+          Mac: `<ol>
+            <li>Drag Shlorp to Applications.</li>
+            <li>Open it. macOS doesn’t know us yet, so press <b>Done</b>.</li>
+            <li>In <a href="${settings}">Privacy &amp; Security</a>, scroll down and press <b>Open Anyway</b>.</li>
+            </ol><p>Only this once. Updates come by themselves.</p>`,
+          Windows:
+            '<p>If Windows doesn’t know us yet, choose <b>More info</b>, then <b>Run anyway</b>. Only this once.</p>',
+          Linux:
+            '<p>Open the file and press <b>Install</b>, then find Shlorp in your apps. This one is for Ubuntu, Mint and Debian, on Intel or AMD. On Fedora or openSUSE, <a href="/Shlorp.rpm" download>take this one</a>.</p>',
+          Android: '<p>If your phone asks, let your browser install apps. Only this once.</p>',
+        }
+        for (const link of document.querySelectorAll('[data-for]'))
+          link.addEventListener('click', () => {
+            const note = link.closest('section').querySelector('.how')
+            note.firstElementChild.innerHTML = how[link.dataset.for]
+            note.dataset.open = ''
           })
       }
     </script>

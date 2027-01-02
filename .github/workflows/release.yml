@@ -108,8 +108,14 @@ jobs:
           cp made/* site/public/
           kind=()
           [[ $version == *-* ]] && kind=(--prerelease)
-          gh release create "v$version" out/* --verify-tag --title "Shlorp $version" --generate-notes \
-            ${kind[@]+"${kind[@]}"}
+          # this can be run again after a failed deploy: then the release is there, or a draft of it
+          if [ "$(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            gh release upload "v$version" out/* --clobber
+          else
+            gh release delete "v$version" --yes 2>/dev/null || true
+            gh release create "v$version" out/* --verify-tag --title "Shlorp $version" --generate-notes \
+              ${kind[@]+"${kind[@]}"}
+          fi
       - run: npm install --global vercel@69.12.0
       - name: Put it online
         env: # only here: nothing that is installed above can read it

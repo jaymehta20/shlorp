@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.net.Socket
 import java.nio.ByteBuffer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -38,6 +39,10 @@ class Device(
     internal val waiting = ArrayDeque<Parcel>()
     internal var session: Session? = null
     internal var job: Job? = null
+    /** A call that has not got through yet. */
+    internal var dialing: Socket? = null
+    /** A call made while the session before it was still there. */
+    internal var redial: Job? = null
     internal val nudge = Channel<Unit>(Channel.CONFLATED)
 
     /** Does its version know this kind of copy? */
@@ -155,4 +160,20 @@ private fun Int.two() = ByteBuffer.allocate(2).putShort(toShort()).array()
 
 private fun ByteArray.port() = ByteBuffer.wrap(this).short.toInt() and 0xFFFF
 
-private fun ByteArray.tidy() = decodeToString().filter { it >= ' ' }.take(40).ifBlank { "Device" }
+// it goes into notifications and logs: nothing that breaks a line or turns the writing around
+private fun ByteArray.tidy(): String {
+    val name =
+        decodeToString()
+            .dropLastWhile { it == '\uFFFD' } // cut in the middle of a letter
+            .filterNot {
+                it.isISOControl() ||
+                    it in '\u2028'..'\u202E' ||
+                    it in '\u2066'..'\u2069' ||
+                    it == '\u200E' ||
+                    it == '\u200F' ||
+                    it == '\u061C'
+            }
+            .trim()
+    val end = name.offsetByCodePoints(0, minOf(40, name.codePointCount(0, name.length)))
+    return name.take(end).ifBlank { "Device" }
+}

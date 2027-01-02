@@ -1,7 +1,9 @@
 // Finding devices with the Bonjour that is built into Windows, and downloads for updates.
 #include "win.h"
+#include <ws2tcpip.h>
 #include <windns.h>
 #include <winhttp.h>
+#include <algorithm>
 static Wide service() {
 #ifdef DEBUG
   wchar_t s[64];
@@ -25,7 +27,7 @@ static uintptr_t round_ = 0;
 static void report() {
   std::map<Bytes, Found> all;
   for (auto &[n, f] : seen)
-    all[f.id] = f;
+    add(all, f);
   if (tell) tell(std::move(all));
 }
 
@@ -33,10 +35,40 @@ static void report() {
 struct Asked {
   Wide name;
   uintptr_t round;
+  bool twice;
 };
 static std::map<uintptr_t, Asked> asked;
+static void resolve(const Wide &name, uintptr_t round, bool twice);
+/// A lookup that fails is tried once more.
+static void missed(uintptr_t ticket) {
+  auto a = asked.extract(ticket);
+  if (!a || a.mapped().twice) return;
+  after(1000, [was = a.mapped()] {
+    if (was.round == round_) resolve(was.name, was.round, true);
+  });
+}
+/// Adds every other address that the computer has: it may be on two networks. This can take a
+/// while, so not on the main thread, and only after the first one is told.
+static std::vector<Bytes> addresses(const wchar_t *name, std::vector<Bytes> all) {
+  auto one = [&](const void *a) {
+    char s[INET_ADDRSTRLEN];
+    if (inet_ntop(AF_INET, a, s, sizeof s) && all.size() < 8 &&
+        std::find(all.begin(), all.end(), Bytes(s)) == all.end())
+      all.push_back(s);
+  };
+  ADDRINFOW want{}, *list = nullptr;
+  want.ai_family = AF_INET;
+  want.ai_socktype = SOCK_STREAM;
+  if (name && !GetAddrInfoW(name, nullptr, &want, &list)) {
+    for (auto *a = list; a; a = a->ai_next)
+      one(&((sockaddr_in *)a->ai_addr)->sin_addr);
+    FreeAddrInfoW(list);
+  }
+  std::sort(all.begin(), all.end());  // another order is not news
+  return all;
+}
 static void WINAPI resolved(DWORD status, void *ctx, DNS_SERVICE_INSTANCE *i) {
-  if (status || !i) return post([ticket = uintptr_t(ctx)] { asked.erase(ticket); });
+  if (status || !i) return post([ticket = uintptr_t(ctx)] { missed(ticket); });
   Found f{};
   bool v2 = false;
   for (DWORD k = 0; k < i->dwPropertyCount; k++) {
@@ -45,24 +77,41 @@ static void WINAPI resolved(DWORD status, void *ctx, DNS_SERVICE_INSTANCE *i) {
     if (key == "id") f.id = unhex(value);
     if (key == "k" && value.size() == 1) f.kind = Kind(value[0] - '0');
   }
-  if (i->ip4Address) {
-    auto b = (const uint8_t *)i->ip4Address;
-    char s[16];
-    wsprintfA(s, "%d.%d.%d.%d", b[0], b[1], b[2], b[3]);
-    f.host = s;
-  }
+  char first[INET_ADDRSTRLEN];
+  if (i->ip4Address && inet_ntop(AF_INET, i->ip4Address, first, sizeof first)) f.hosts = {first};
   f.port = i->wPort;
-  DnsServiceFreeInstance(i);
-  if (v2 && f.id.size() == 16 && f.kind >= mac && f.kind <= phone && !f.host.empty() && f.port)
+  if (v2 && f.id.size() == 16 && f.kind >= mac && f.kind <= phone && !f.hosts.empty() && f.port) {
     post([f, ticket = uintptr_t(ctx)]() mutable {
       auto a = asked.extract(ticket);
       if (!a || a.mapped().round != round_) return;
       Wide n = a.mapped().name;
       f.name =
           tidy(narrow(n.substr(0, n.size() - std::min(n.size(), service().size() + 1)).c_str()));
-      seen[n] = f;
+      auto &was = seen[n];
+      if (was.id == f.id && std::ranges::count(was.hosts, f.hosts[0])) f.hosts = was.hosts;
+      was = f;
       report();
     });
+    post([id = f.id, port = f.port, all = addresses(i->pszHostName, f.hosts)] {
+      for (auto &[n, was] : seen)
+        if (was.id == id && was.port == port && was.hosts != all) {
+          was.hosts = all;
+          report();
+        }
+    });
+  }
+  DnsServiceFreeInstance(i);
+}
+static void resolve(const Wide &name, uintptr_t round, bool twice) {
+  static uintptr_t ticket = 0;
+  auto &a = asked[++ticket] = {name, round, twice};
+  DNS_SERVICE_RESOLVE_REQUEST q{};
+  static DNS_SERVICE_CANCEL c;
+  q.Version = DNS_QUERY_REQUEST_VERSION1;
+  q.QueryName = a.name.data();
+  q.pResolveCompletionCallback = resolved;
+  q.pQueryContext = (void *)ticket;
+  if (DnsServiceResolve(&q, &c) != DNS_REQUEST_PENDING) missed(ticket);
 }
 static void WINAPI browsed(DWORD status, void *ctx, DNS_RECORD *list) {
   if (status) return;
@@ -78,15 +127,7 @@ static void WINAPI browsed(DWORD status, void *ctx, DNS_RECORD *list) {
         if (seen.erase(name)) report();
         continue;
       }
-      static uintptr_t ticket = 0;
-      auto &a = asked[++ticket] = {name, r};
-      DNS_SERVICE_RESOLVE_REQUEST q{};
-      static DNS_SERVICE_CANCEL c;
-      q.Version = DNS_QUERY_REQUEST_VERSION1;
-      q.QueryName = a.name.data();
-      q.pResolveCompletionCallback = resolved;
-      q.pQueryContext = (void *)ticket;
-      if (DnsServiceResolve(&q, &c) != DNS_REQUEST_PENDING) asked.erase(ticket);
+      resolve(name, r, false);
     }
   });
 }

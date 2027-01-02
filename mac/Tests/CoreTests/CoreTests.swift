@@ -103,6 +103,15 @@ import XCTest
         XCTAssertNil(answer)
     }
 
+    func testNamesAreTidy() {
+        XCTAssertEqual("a\u{7F}b\u{85}c\u{2028}d\u{202E}e\u{2066}f".tidy, "abcdef")
+        let face = "\u{1F600}"
+        XCTAssertEqual(String(repeating: face, count: 50).tidy, String(repeating: face, count: 30))
+        XCTAssertEqual(
+            ("ab" + String(repeating: face, count: 30)).tidy,
+            "ab" + String(repeating: face, count: 29))
+    }
+
     func testNameInTheAir() {
         let id = Data(0..<16)
         XCTAssertEqual(
@@ -119,7 +128,7 @@ import XCTest
         try await online(p)
         await until("all five") { p.got.count == 5 }
         XCTAssertEqual(
-            p.got.map { String(decoding: $0.2, as: UTF8.self) }, ["1", "2", "3", "4", "5"])
+            p.got.map { String(decoding: $0.2, as: UTF8.self) }, ["5", "4", "3", "2", "1"])
         await until("none waiting") { !self.link.isWaiting(list[4]) }
     }
 
@@ -443,6 +452,18 @@ import XCTest
         again.finish()
         XCTAssertEqual(try onDisk().count, 2)
 
+        // who still waits for which, and nothing after it was damaged
+        let queue = [me.id: [clips[0].id]]
+        again.keep(waiting: queue, me)
+        again.finish()
+        let second = Shelf(folder, me)
+        _ = await second.load()
+        let read = await second.waiting()
+        XCTAssertEqual(read, queue)
+        try Data([1, 2, 3]).write(to: folder.appending(path: "waiting"))
+        let damaged = await Shelf(folder, me).waiting()
+        XCTAssertEqual(damaged, [:])
+
         // one that was damaged, and one under the name of another
         let names = try onDisk()
         try Data([1, 2, 3]).write(to: names[0])
@@ -494,6 +515,11 @@ import XCTest
         XCTAssertEqual(h.clips.count, 2)
         h.add(Clip(.image(Data(count: 500))))
         XCTAssertEqual(h.clips.count, 1, "one big photo is still kept")
+        h = History(maxCount: 3, maxBytes: 100)
+        h.add(Clip(.text("old")))
+        h.add(Clip(.image(Data(count: 60))))
+        h.add(Clip(.image(Data(count: 61))))
+        XCTAssertEqual(h.clips.map(\.size), [61, 3], "only what does not fit leaves")
         h.add(Clip(.text("https://www.Example.com/x")))
         XCTAssertEqual(h.search("example").first?.title, "Example.com/x")
     }

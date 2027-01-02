@@ -36,6 +36,7 @@ mkdirSync(data)
 mkdirSync(place)
 run('ditto', macApp, installed)
 
+const badApp = makeNewApp('9.9.1', '100', true)
 const newApp = makeNewApp('9.9', '99')
 const almostNew = makeNewApp('9.8', '98')
 const { key, list } = updates('mac', 'zip')
@@ -55,16 +56,19 @@ const app = mac(
   installed,
 )
 
-function makeNewApp(version: string, build: string) {
+function makeNewApp(version: string, build: string, exits = false) {
   const copy = temp + '/new/Shlorp.app'
   const plist = copy + '/Contents/Info.plist'
+  rmSync(copy, { recursive: true, force: true })
   run('ditto', macApp, copy)
   run('plutil', '-replace', 'CFBundleVersion', '-string', build, plist)
   run('plutil', '-replace', 'CFBundleShortVersionString', '-string', version, plist)
+  if (exits) run('plutil', '-insert', 'ShlorpTestExit', '-bool', 'true', plist)
   run('codesign', '--force', '-s', '-', copy)
   run('ditto', '-c', '-k', '--keepParent', copy, temp + '/Shlorp.zip')
   return readFileSync(temp + '/Shlorp.zip')
 }
+const kept = place + '/.Shlorp.app.kept'
 /** The disk image it came in, mounted. */
 async function diskImage() {
   const image = data + '/Shlorp-9.9.dmg'
@@ -130,6 +134,9 @@ await test(
     ok('and runs again by itself', state.includes('state |'), state)
     console.log('     back after', Date.now() - clicked, 'ms')
     run('codesign', '-v', installed)
+    // killed before that, it would count as a version that does not work
+    const gone = await poll(async () => String(!existsSync(kept)), /true/, 15000)
+    ok('it ran well, so the old one is gone', gone === 'true')
     Bun.spawnSync(['pkill', '-f', installed])
     await sleep(300)
 
@@ -140,6 +147,30 @@ await test(
     await app.quit()
     ok('never clicked: quitting puts it in place', build() === '99')
     await diskImage()
+
+    rmSync(installed, { recursive: true })
+    run('ditto', macApp, installed)
+    const before = build()
+    site.served.file = badApp
+    site.served.list = list(badApp, 100, '9.9.1')
+    writeFileSync(temp + '/out', '')
+    app.start()
+    await app.until(/update 9\.9\.1/, 'a version that ends at launch is ready')
+    app.tell('install')
+    await app.exited()
+    const back = await poll(async () => build(), new RegExp(`^${before}\\s*$`), 15000)
+    ok('it is put back', back.trim() === before.trim() && !existsSync(kept), back)
+    const old = openSync(temp + '/in', constants.O_RDWR)
+    await sleep(1000)
+    writeSync(old, 'state\n')
+    const again = await poll(async () => output(), /state \|/, 5000)
+    ok('the old one runs and says so', /news.*did not work/.test(again), again)
+    Bun.spawnSync(['pkill', '-f', installed])
+    await sleep(300)
+    app.start()
+    await sleep(1500)
+    ok('and does not try that one again', /update -/.test(await app.say()))
+    await app.quit()
   },
   () => {
     app.kill()

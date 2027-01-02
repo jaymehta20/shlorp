@@ -89,6 +89,7 @@ public struct Clip: Identifiable, Equatable, Sendable {
     }
     /// Is that this one, on its way? Also when a picture left as a file.
     func isSame(as o: Clip) -> Bool {
+        if id == o.id { return true }  // without reading all of a big one
         if case .image(let data) = body, case .file(_, let sent) = o.body {
             return source != nil && data == sent
         }
@@ -107,6 +108,17 @@ public struct Clip: Identifiable, Equatable, Sendable {
         case .image(let d), .file(_, let d): d.count
         case .files(let all): all.reduce(0) { $0 + $1.data.count }
         case .big: 1  // it is not in the history itself
+        }
+    }
+
+    /// How long `wire` is with all of it in there, without making it.
+    var wireSize: Int {
+        let head = 21  // id, age, type
+        return switch body {
+        case .text, .image: head + size
+        case .file(let name, _): head + 1 + name.utf8.count + size
+        case .files(let all): head + all.reduce(0) { $0 + 5 + $1.name.utf8.count } + size
+        case .big: head  // only the offer
         }
     }
 
@@ -286,12 +298,15 @@ public struct History {
     public mutating func add(_ clip: Clip) {
         clips.removeAll { $0.id == clip.id || $0.body == clip.body || $0.isOffer(of: clip) }
         clips.insert(clip, at: clips.firstIndex { $0.date <= clip.date } ?? clips.count)
-        var bytes = 0
-        let keep = clips.prefix(maxCount).prefix {
-            bytes += $0.size
-            return bytes <= maxBytes
-        }.count
-        clips.removeLast(clips.count - max(1, keep))
+        // what does not fit leaves, and what is older and smaller stays; the newest always does
+        var (bytes, count) = (0, 0)
+        clips = clips.filter {
+            guard count == 0 || count < maxCount && bytes + $0.size <= maxBytes else {
+                return false
+            }
+            (bytes, count) = (bytes + $0.size, count + 1)
+            return true
+        }
     }
     /// What was there before a restart. Something copied since then is newer.
     public mutating func add(old: [Clip]) {
@@ -316,7 +331,8 @@ public struct History {
         if q.isEmpty { return clips }
         return clips.filter {
             if case .text(let t) = $0.body, $0.look != .secret {
-                return t.localizedCaseInsensitiveContains(q)
+                // shortcut: a very long text is only searched at its start, or every key waits
+                return t.prefix(100_000).localizedCaseInsensitiveContains(q)
             }
             return $0.title.localizedCaseInsensitiveContains(q)
                 || inside[$0.id]?.localizedCaseInsensitiveContains(q) == true

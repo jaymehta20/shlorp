@@ -36,6 +36,7 @@ void App::todo(Box b, const Bytes &what, const Bytes &how, Do act) {
   hits.push_back({b, std::move(act)});
 }
 void App::husky(float x, float y, float s) {
+  dogShown = true;
   canvas.pic(blink ? dogBlink : dog, {x, y, s, s}, 0, true);
 }
 void App::glyph(const Clip &c, float x, float y) {
@@ -77,6 +78,7 @@ Bytes App::status() const {
              : std::to_string(nearby) + " of " + std::to_string(all.size()) + " near";
 }
 void App::paint(Box b) {
+  dogShown = false;
   switch (face) {
     case Face::idle:
       break;
@@ -357,6 +359,7 @@ void App::startBlinking() {
   if (face == Face::idle || wantsNoMotion()) return;
   after(900 + int(uint8_t(randomBytes(1)[0])) * 10, [this, turn] {
     if (turn != blinkTurn) return;
+    if (!dogShown) return startBlinking();  // nothing to repaint
     blink = dirty = true;
     after(130, [this, turn] {
       if (turn == blinkTurn) {

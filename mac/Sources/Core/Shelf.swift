@@ -11,6 +11,10 @@ public final class Shelf: @unchecked Sendable {
     private var key: SymmetricKey
     private var owner: Data
     private var kept: Set<Data> = []
+    private var queued: [Data: [Data]] = [:]
+    /// Next to the copies: which of them still wait for which device.
+    private var list: URL { folder.appending(path: "waiting") }
+    private static let listName = Data("waiting".utf8)
 
     public init(_ folder: URL, _ me: Identity) {
         (self.folder, key, owner) = (folder, me.shelfKey, me.id)
@@ -24,7 +28,7 @@ public final class Shelf: @unchecked Sendable {
         var clips: [Clip] = []
         let all = try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: nil)
-        for file in all ?? [] {
+        for file in all ?? [] where file.lastPathComponent != list.lastPathComponent {
             autoreleasepool {
                 if let id = Data(hex: file.lastPathComponent),
                     let sealed = try? Data(contentsOf: file),
@@ -42,10 +46,48 @@ public final class Shelf: @unchecked Sendable {
         return clips.sorted { $0.date > $1.date }
     }
 
+    /// Empty when there is none, or it cannot be read.
+    public func waiting() async -> [Data: [Data]] {
+        await withCheckedContinuation { go in
+            queue.async { [self] in
+                if let sealed = try? Data(contentsOf: list),
+                    let box = try? AES.GCM.SealedBox(combined: sealed),
+                    let plain = try? AES.GCM.open(box, using: key, authenticating: Self.listName),
+                    let all = try? JSONDecoder().decode([Data: [Data]].self, from: plain)
+                {
+                    queued = all
+                } else {
+                    try? FileManager.default.removeItem(at: list)
+                }
+                go.resume(returning: queued)
+            }
+        }
+    }
+    public func keep(waiting: [Data: [Data]], _ me: Identity) {
+        queue.async { [self] in
+            own(me)
+            guard waiting != queued else { return }
+            do {
+                if waiting.isEmpty {
+                    try FileManager.default.removeItem(at: list)
+                } else {
+                    try makeFolder()
+                    let box = try AES.GCM.seal(
+                        JSONEncoder().encode(waiting), using: key, authenticating: Self.listName)
+                    try box.combined!.write(to: list, options: .atomic)
+                }
+                queued = waiting
+            } catch {}  // a full disk: next time
+        }
+    }
+    private func own(_ me: Identity) {
+        if owner != me.id { (key, owner, kept, queued) = (me.shelfKey, me.id, [], [:]) }
+    }
+
     /// Makes the disk the same as this. `me` is somebody new after another device removed us.
     public func keep(_ clips: [Clip], _ me: Identity) {
         queue.async { [self] in
-            if owner != me.id { (key, owner, kept) = (me.shelfKey, me.id, []) }
+            own(me)
             let ids = Set(clips.map(\.id))
             for id in kept where !ids.contains(id) {
                 try? FileManager.default.removeItem(at: file(id))
@@ -59,7 +101,7 @@ public final class Shelf: @unchecked Sendable {
         }
     }
     private func file(_ id: Data) -> URL { folder.appending(path: id.hex) }
-    private func write(_ clip: Clip) throws {
+    private func makeFolder() throws {
         if !FileManager.default.fileExists(atPath: folder.path) {
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true,
@@ -69,6 +111,9 @@ public final class Shelf: @unchecked Sendable {
             var folder = folder
             try? folder.setResourceValues(values)
         }
+    }
+    private func write(_ clip: Clip) throws {
+        try makeFolder()
         let box = try AES.GCM.seal(clip.saved, using: key, authenticating: clip.id)
         try box.combined!.write(to: file(clip.id), options: .atomic)
     }

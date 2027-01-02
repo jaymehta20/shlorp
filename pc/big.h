@@ -53,7 +53,9 @@ class Source {
  private:
   std::mutex door;
   uint64_t next, gone;
+  const uint64_t begun;  // what the other side had already
   std::map<size_t, std::shared_ptr<DiskFile>> open;
+  std::map<size_t, uint64_t> unread;  // what each file has still to give, in any order
 };
 
 /// Writes the pieces where they belong, in whatever order they come.

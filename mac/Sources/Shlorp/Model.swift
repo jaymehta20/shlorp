@@ -49,6 +49,7 @@ struct News: Equatable {
     var query = "" {
         didSet {
             if query != oldValue {
+                if peek != nil { shownHeight = 0 }  // or the shape could stay as big as that
                 (peek, browsing) = (nil, false)
                 refresh(animated: false)  // typing is never made to wait for a movement
                 select(rows.first?.id)
@@ -68,6 +69,7 @@ struct News: Equatable {
     @ObservationIgnored let shelf: Shelf
     /// What was there before a restart is back, so from now on the disk follows the list.
     @ObservationIgnored private var isLoaded = false
+    @ObservationIgnored private(set) var loading: Task<Void, Never>?
     /// Secrets and login codes: they leave by themselves, and never go on the disk.
     @ObservationIgnored private var brief: Set<Data> = []
     /// The arrow keys were used last, so Space does not belong to the search.
@@ -75,6 +77,8 @@ struct News: Equatable {
     /// Opened from the menu bar: then it hangs under the icon and leaves the notch alone.
     @ObservationIgnored private(set) var underIcon = false
     @ObservationIgnored private var isOpen = false
+    /// "Add a device" was chosen, so setup may take the keyboard. By itself it never does.
+    @ObservationIgnored private(set) var choseToAdd = false
     @ObservationIgnored private var shownHeight: CGFloat = 0
     @ObservationIgnored private var lostFocus = ContinuousClock.now - .seconds(9)
     @ObservationIgnored private var askAllow = false
@@ -83,6 +87,7 @@ struct News: Equatable {
     /// The words in the pictures that were read.
     @ObservationIgnored private var words: [Data: String] = [:]
     @ObservationIgnored private var reader: Task<Void, Never>?
+    @ObservationIgnored private var decoding: Task<CGImage?, Never>?
     @ObservationIgnored var forgetAfter = Duration.seconds(600)
     @ObservationIgnored private var carrySince = ContinuousClock.now
     /// Something big that is coming because somebody pressed Get in this list.
@@ -118,10 +123,12 @@ struct News: Equatable {
         }
         updater.found = { [unowned self] in looked($0, asked: $1) }
         linkChanged()
-        Task {
+        loading = Task {
             let old = await shelf.load()
             history.add(old: old)
+            let queued = await shelf.waiting()
             isLoaded = true
+            link.restore(queued, from: old)
             refresh()
             if selected == nil { selected = rows.first?.id }
             tidy()
@@ -139,18 +146,34 @@ struct News: Equatable {
             tell(News(title: "Shlorp \(version) is ready", detail: "Click to update"))
         case .newest where asked:
             tell(News(title: "Shlorp \(Self.version)", detail: "You have the newest version"))
+        case .stuck(let version) where asked:
+            tell(
+                News(
+                    title: "Shlorp \(version) cannot install here",
+                    detail: "Move Shlorp to your Applications folder"))
         case .failed where asked:
             tell(News(title: "Could not look for updates", detail: "Is this Mac online?"))
         default: break
         }
     }
+    func checkForUpdates() {
+        tell(News(title: "Looking for updates", detail: "One moment"))
+        updater.check(asked: true)
+    }
     func installUpdate() {
-        guard !updater.restart() else { return }
+        let isIn = updater.swap()
+        if isIn, updater.relaunch() { return }
         update = nil
-        tell(News(title: "The update did not work", detail: "Shlorp tries again later"))
+        tell(
+            isIn
+                ? News(title: "Shlorp is updated", detail: "Quit it and open it again")
+                : News(title: "The update did not work", detail: "Shlorp tries again later"))
     }
     func updated() {
         tell(News(title: "Shlorp \(Self.version)", detail: "Up to date"))
+    }
+    func undone() {
+        tell(News(title: "The update did not work", detail: "Shlorp \(Self.version) is back"))
     }
     static let version =
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -224,7 +247,10 @@ struct News: Equatable {
     }
     private func moved() {
         if progress.isEmpty { carrySince = .now }
-        progress = history.clips.reduce(into: [:]) { $0[$1.id] = link.progress(of: $1.id) }
+        let next: [Data: Carried] = history.clips.reduce(into: [:]) {
+            $0[$1.id] = link.progress(of: $1.id)
+        }
+        if next != progress { progress = next }
         update()
     }
     private func ended(_ id: Data, _ how: Ended) {
@@ -256,8 +282,12 @@ struct News: Equatable {
         case .noRoom: troubles[id] = "Not enough room"
         case .failed: troubles[id] = "Could not be saved"
         }
-        if let trouble = troubles[id], !isOpen {
-            tell(News(title: clip.title, detail: trouble))
+        if let trouble = troubles[id] {
+            if isOpen {
+                announce("\(clip.title). \(trouble)")
+            } else {
+                tell(News(title: clip.title, detail: trouble))
+            }
         }
     }
 
@@ -293,18 +323,23 @@ struct News: Equatable {
     private func tidy() {
         let ids = Set(history.clips.map(\.id))
         brief.formIntersection(ids)
-        if isLoaded {
-            shelf.keep(
-                history.clips.filter {
-                    if case .big = $0.body { false } else { !brief.contains($0.id) }
-                }, link.circle.me)
-        }
+        if isLoaded { shelf.keep(stored, link.circle.me) }
         thumbs = thumbs.filter { ids.contains($0.key) }
         offers = offers.filter { ids.contains($0.key) }
         words = words.filter { ids.contains($0.key) }
         troubles = troubles.filter { ids.contains($0.key) }
         clipboard.tidy(keeping: ids)
         link.keepWaiting(history.clips)
+        keepQueue()
+    }
+    /// What goes on the disk.
+    private var stored: [Clip] {
+        history.clips.filter {
+            if case .big = $0.body { false } else { !brief.contains($0.id) }
+        }
+    }
+    private func keepQueue() {
+        if isLoaded { shelf.keep(waiting: link.queued(of: stored), link.circle.me) }
     }
     /// Only from this list. What the clipboard has stays there.
     func remove(_ id: Data) {
@@ -357,8 +392,9 @@ struct News: Equatable {
         justCopied = id
         Task {
             try? await Task.sleep(for: .milliseconds(320))
+            guard justCopied == id else { return }  // the list was opened again meanwhile
             justCopied = nil
-            close()
+            if isOpen { close() }
         }
     }
 
@@ -378,6 +414,7 @@ struct News: Equatable {
     }
     private func say(_ what: String, on id: Data) {
         note = (id, what)
+        announce(what)
         Task {
             try? await Task.sleep(for: .seconds(1.2))
             if note?.id == id { note = nil }
@@ -428,13 +465,20 @@ struct News: Equatable {
     }
     func look() {
         guard let clip = rows.first(where: { $0.id == selected }) else { return stopLooking() }
-        let next = Peek(clip)
+        var next = Peek(clip)
+        decoding?.cancel()
         if case .image(let data) = clip.body {
+            next.what = .picture(thumbs[clip.id])  // the small one, until the big one is ready
+            let work = Task.detached(priority: .userInitiated) { () -> CGImage? in
+                // one that the arrows only pass by is not decoded
+                try? await Task.sleep(for: .milliseconds(60))
+                return Task.isCancelled ? nil : thumbnail(data, most: Int(Peek.width * 2))
+            }
+            decoding = work
             Task {
-                let big = await Task.detached(priority: .userInitiated) {
-                    thumbnail(data, most: Int(Peek.width * 2))
-                }.value
-                if peek?.clip.id == clip.id { peek?.what = .picture(big) }
+                if let big = await work.value, peek?.clip.id == clip.id {
+                    peek?.what = .picture(big)
+                }
             }
         }
         show(.list, underIcon, true) { peek = next }
@@ -467,9 +511,12 @@ struct News: Equatable {
     private var pictures: [(id: Data, picture: Data)] {
         history.clips.compactMap { if case .image(let d) = $0.body { ($0.id, d) } else { nil } }
     }
+    static let reading = "Reading"
     func copyWords(in clip: Clip) {
         Task {
             if words[clip.id] == nil {
+                note = (clip.id, Self.reading)
+                announce(Self.reading)
                 for await (id, text) in Reader.words(in: pictures.filter({ $0.id == clip.id })) {
                     words[id] = text
                 }
@@ -492,6 +539,7 @@ struct News: Equatable {
         let at = rows.firstIndex { $0.id == selected } ?? 0
         selected = rows[min(rows.count - 1, max(0, at + by))].id
         scrollTo = selected
+        if let clip = rows.first(where: { $0.id == selected }) { announce(clip.title) }
         if peek != nil { look() }
     }
 
@@ -515,6 +563,7 @@ struct News: Equatable {
         let place = underIcon
         close(animated: false)
         underIcon = place
+        choseToAdd = true
         link.startPairing()
     }
 
@@ -525,7 +574,8 @@ struct News: Equatable {
         link.check()
         allowed = clipboard.allowed
         (isOpen, query, arrivedID, scrollTo) = (true, "", nil, nil)
-        (peek, browsing, asked) = (nil, false, nil)
+        if peek != nil { shownHeight = 0 }
+        (peek, browsing, asked, justCopied) = (nil, false, nil, nil)
         refresh()
         selected = rows.first?.id
         // opening the list always wins over a setup message that is still up
@@ -566,12 +616,7 @@ struct News: Equatable {
         news = n
         reading = false
         update()
-        NSAccessibility.post(
-            element: NSApp as Any, notification: .announcementRequested,
-            userInfo: [
-                .announcement: "\(n.title). \(n.detail)",
-                .priority: NSAccessibilityPriorityLevel.high.rawValue,
-            ])
+        announce("\(n.title). \(n.detail)")
         Task {
             try? await Task.sleep(for: .seconds(3))
             while reading, news == n { try? await Task.sleep(for: .milliseconds(400)) }
@@ -585,15 +630,25 @@ struct News: Equatable {
         }
     }
 
+    private func announce(_ words: String) {
+        NSAccessibility.post(
+            element: NSApp as Any, notification: .announcementRequested,
+            userInfo: [
+                .announcement: words, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ])
+    }
+
     private func linkChanged() {
         devices = link.devices.map { ($0.name, link.isNear($0)) }
         waiting = Set(history.clips.filter(link.isWaiting).map(\.id))
+        keepQueue()
         if link.pairing != .off { news = nil }
         update()
         fit()
     }
 
     private func update(animated: Bool = true) {
+        if link.pairing == .off { choseToAdd = false }
         let next: Face =
             switch link.pairing {
             case .looking: .looking(link.found, asking: nil)

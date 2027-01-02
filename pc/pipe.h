@@ -3,6 +3,7 @@
 #include "core.h"
 #include <algorithm>
 #include <cstring>
+#include <deque>
 #include <utility>
 #ifdef _WIN32
 #include <ws2tcpip.h>
@@ -86,10 +87,12 @@ struct Pipe : std::enable_shared_from_this<Pipe> {
   size_t sentTo = 0, limit = maxHandshake;
   int64_t heard = steadyMs(), next = 0,
           began = 0;  // when the coming message, and the one just read, started to come in
+  int64_t wrote = 0;  // when the socket last took some of it
+  bool watched = false;
   bool closed = false, last = false;
   bool greeted = false;  // it has said HELLO, so it has the keys it says it has
   std::function<void(const Bytes &)> got;
-  Do gone;
+  Do gone, opened;  // opened: our call got through
   inline static std::map<Sock, P> all;
 
   static P adopt(Sock s, Bytes host) {
@@ -118,6 +121,26 @@ struct Pipe : std::enable_shared_from_this<Pipe> {
     if (closed) return;
     out += be(body.size(), 4) + body;
     push();
+    if (!watched && out.size() - sentTo > 256 << 10) {
+      watched = true;
+      wrote = steadyMs();
+      watchSending();
+    }
+  }
+  /// A lot is on its way out and nothing moves either way for 10 seconds: nobody is there.
+  void watchSending() {
+    after(1000, [w = weak_from_this()] {
+      auto p = w.lock();
+      if (!p || p->closed) return;
+      p->push();  // takes what room there is, long before the system would say that it is ready
+      if (p->closed) return;
+      if (p->out.empty())
+        p->watched = false;
+      else if (steadyMs() - std::max(p->wrote, p->heard) > 10'000)
+        p->close();
+      else
+        p->watchSending();
+    });
   }
   /// A last word before hanging up.
   void sayLast(const Bytes &body) {
@@ -126,12 +149,25 @@ struct Pipe : std::enable_shared_from_this<Pipe> {
     write(body);
   }
   void push() {
+    if (opened) {
+      fd_set out;
+      FD_ZERO(&out);
+      FD_SET(s, &out);
+      timeval now{};
+      if (select(int(s) + 1, nullptr, &out, nullptr, &now) < 1) return;  // not yet
+      int error = 0;
+      socklen_t n = sizeof error;
+      if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&error, &n) || error) return close();
+      std::exchange(opened, nullptr)();
+    }
     while (!closed && sentTo < out.size()) {
+      // small pieces: Windows takes a whole one, and then nothing until nearly all of it is gone
       auto n =
-          ::send(s, out.data() + sentTo, int(std::min<size_t>(out.size() - sentTo, 1 << 20)), 0);
-      if (n > 0)
+          ::send(s, out.data() + sentTo, int(std::min<size_t>(out.size() - sentTo, 64 << 10)), 0);
+      if (n > 0) {
         sentTo += size_t(n);
-      else {
+        wrote = steadyMs();
+      } else {
         if (!wouldBlock()) close();
         return;
       }
@@ -194,7 +230,7 @@ struct Pipe : std::enable_shared_from_this<Pipe> {
     auto f = std::move(gone);
     auto g = std::move(got);
     got = nullptr;
-    gone = nullptr;
+    gone = opened = nullptr;
     all.erase(s);
     closeSock(s);
     if (f) f();
@@ -203,7 +239,7 @@ struct Pipe : std::enable_shared_from_this<Pipe> {
   std::pair<Sock, Bytes> letGo() {
     closed = true;
     got = nullptr;
-    gone = nullptr;
+    gone = opened = nullptr;
     all.erase(s);
     unwatch(s);
     blocking(s);
@@ -222,7 +258,70 @@ struct Pipe : std::enable_shared_from_this<Pipe> {
     closeAfter(5000, [this] { return greeted; });
   }
 };
-struct Session {
+/// One call to a device with several addresses. The next address joins when those before it had
+/// 250 ms. The first that gets through is the call, and the others are closed before a word is
+/// said.
+struct Race : std::enable_shared_from_this<Race> {
+  const std::vector<Bytes> hosts;
+  const uint16_t port;
+  std::function<void(Pipe::P)> won;
+  Do lost;
+  Pipe::P winner;
+  std::vector<Pipe::P> trying;
+  size_t next = 0;
+  bool over = false;
+  const int64_t until = steadyMs() + 5000;  // for all of it, up to HELLO
+
+  Race(
+      std::vector<Bytes> hosts, uint16_t port, std::function<void(Pipe::P)> won, Do lost = [] {})
+      : hosts(std::move(hosts)), port(port), won(std::move(won)), lost(std::move(lost)) {}
+  void step() {
+    if (over) return;
+    while (next < hosts.size()) {
+      auto p = Pipe::call(hosts[next++], port);
+      if (!p) continue;
+      auto me = shared_from_this();
+      trying.push_back(p);
+      p->closeAfter(until - steadyMs(), [q = p.get()] { return q->greeted; });
+      p->opened = [me, q = p.get()] { me->win(q->shared_from_this()); };
+      p->gone = [me, q = p.get()] {
+        std::erase_if(me->trying, [q](auto &t) { return t.get() == q; });
+        if (me->trying.empty()) me->step();
+      };
+      if (next < hosts.size())
+        after(250, [me, n = next] {
+          if (me->next == n) me->step();
+        });
+      return;
+    }
+    if (trying.empty()) close();
+  }
+  void win(Pipe::P p) {
+    over = true;
+    winner = p;
+    p->gone = nullptr;
+    for (auto &q : std::exchange(trying, {}))
+      if (q != p) {
+        q->gone = nullptr;
+        q->close();
+      }
+    std::exchange(won, nullptr)(p);
+  }
+  void close() {
+    if (winner) return winner->close();
+    if (over) return;
+    over = true;
+    won = nullptr;
+    for (auto &q : std::exchange(trying, {})) {
+      q->gone = nullptr;
+      q->close();
+    }
+    std::exchange(lost, nullptr)();
+  }
+};
+void work(std::function<Do()>);  // carry.cpp: on another thread, and what it gives back is posted
+
+struct Session : std::enable_shared_from_this<Session> {
   std::shared_ptr<Pipe> pipe;
   Bytes sendKey, receiveKey, sending;
   uint64_t sent = 0, received = 0;
@@ -231,6 +330,9 @@ struct Session {
   bool takesBig = false;
   bool hasSaid = false;  // it has answered, so it has also said what it takes
   bool weCalled = false;
+  int call = 0;  // which of our calls it came through
+  /// Behind something that is still being sealed. An empty one is not done yet.
+  std::deque<std::shared_ptr<Bytes>> later;
   bool isUsed = false;  // somebody looks at that phone
   bool talks = false;
   int64_t talksUntil = 0;
@@ -242,8 +344,27 @@ struct Session {
     sendKey = called ? out : in;
     receiveKey = called ? in : out;
   }
+  /// Sealing something large takes a moment, so another thread does it. The numbers, and with
+  /// them the order, are given out here.
   void post(Msg kind, const Bytes &body = "") {
-    pipe->write(aesSeal(sendKey, sent++, char(kind) + body));
+    if (body.size() <= 256 << 10) {
+      Bytes sealed = aesSeal(sendKey, sent++, char(kind) + body);
+      if (later.empty()) return pipe->write(sealed);
+      later.push_back(std::make_shared<Bytes>(std::move(sealed)));
+      return;
+    }
+    auto slot = std::make_shared<Bytes>();
+    later.push_back(slot);
+    work([me = shared_from_this(), slot, key = sendKey, n = sent++,
+          plain = char(kind) + body]() -> Do {
+      return [me, slot, sealed = aesSeal(key, n, plain)] {
+        *slot = sealed;
+        while (!me->later.empty() && !me->later.front()->empty()) {
+          me->pipe->write(*me->later.front());
+          me->later.pop_front();
+        }
+      };
+    });
   }
   std::pair<Msg, Bytes> open(const Bytes &b) {
     Bytes p = aesOpen(receiveKey, received++, b);

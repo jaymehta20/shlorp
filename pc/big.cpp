@@ -102,7 +102,8 @@ std::vector<Tree::Part> Tree::parts(uint64_t n) const {
 Source::Source(Tree t, uint64_t from)
     : tree(std::move(t)),
       next(std::min(from, tree.pieces())),
-      gone(std::min(tree.size, next * Tree::piece)) {}
+      gone(std::min(tree.size, next * Tree::piece)),
+      begun(gone) {}
 std::optional<uint64_t> Source::take() {
   std::lock_guard lock(door);
   if (next >= tree.pieces()) return {};
@@ -125,23 +126,23 @@ Bytes Source::read(uint64_t piece) {
   for (auto &p : tree.parts(piece)) {
     auto &e = tree.entries[p.entry];
     std::shared_ptr<DiskFile> file;
-    bool isLast = p.at + p.count == e.size;
     {
       std::lock_guard lock(door);
-      if (auto i = open.find(p.entry); i != open.end()) {
-        file = i->second;
-        if (isLast) open.erase(i);
-      }
+      if (auto i = open.find(p.entry); i != open.end()) file = i->second;
     }
     if (!file) {
       file = std::make_shared<DiskFile>(e.from, false);
       std::lock_guard lock(door);
-      if (!isLast) open[p.entry] = file;
+      file = open.try_emplace(p.entry, file).first->second;
     }
     file->read(p.at, out.data() + p.from, p.count);
     // after reading: somebody can be saving it right now
     Info now = file->info();
     if (now.size != e.size || now.changed != e.changed) throw Bad("changed");
+    std::lock_guard lock(door);
+    uint64_t had = begun - std::min(begun, tree.starts[p.entry]);
+    auto left = unread.try_emplace(p.entry, e.size - std::min(had, e.size)).first;
+    if (!(left->second -= p.count)) open.erase(p.entry);
   }
   return out;
 }

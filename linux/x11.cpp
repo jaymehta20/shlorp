@@ -1,5 +1,6 @@
 // The clipboard of X11, through GTK, which also cuts big copies in pieces.
 #include "linux.h"
+#include <algorithm>
 #include <gtk/gtk.h>
 
 struct X11 : Clipboard {
@@ -39,7 +40,8 @@ struct X11 : Clipboard {
         },
         new std::function<void(Bytes)>(std::move(act)));
   }
-  void offer(const Types &types) override {
+  void store() override { gtk_clipboard_store(it); }  // does nothing when it is not ours
+  bool offer(const Types &types) override {
     std::vector<GtkTargetEntry> all;
     for (auto &t : types)
       all.push_back({const_cast<char *>(t.c_str()), 0, 0});
@@ -55,6 +57,10 @@ struct X11 : Clipboard {
           g_free(name);
         },
         [](GtkClipboard *, void *) {}, this);
+    // a password must not stay with a clipboard manager
+    if (std::find(types.begin(), types.end(), "x-kde-passwordManagerHint") == types.end())
+      gtk_clipboard_set_can_store(it, all.data(), gint(all.size()));
+    return true;
   }
 };
 std::unique_ptr<Clipboard> x11(Board &b) {

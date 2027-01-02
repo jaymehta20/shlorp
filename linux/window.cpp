@@ -16,13 +16,15 @@ static constexpr float wide = 560, tall = windowTall;
 static GtkWidget *window;
 static GtkIMContext *letters;            // what is typed, in any language
 static std::vector<GtkWidget *> around;  // Wayland: these get the clicks next to the list
+static bool surrounded;                  // they are on screen; hidden ones are kept
 static bool onWayland, focused, ticking;
 // GNOME: we are an X11 app there, but only a real window gets the keyboard, and never over the
 // panel
 static bool onGnome;
 static float text = 1;  // bigger when someone asked the desktop for bigger letters
-static int64_t lastFrame;
-static Box body;  // in the window, both without the size of the letters
+static int64_t lastFrame, frameAsked;
+static int openings;  // of the list, with the keyboard
+static Box body;      // in the window, both without the size of the letters
 static std::pair<float, float> mouse;
 static std::pair<int, int> icon;  // where the one next to the clock was clicked
 static bool low;                  // it is at the bottom, so the list opens above it
@@ -148,25 +150,23 @@ void present(App &, const Spot &spot) {
   if (!onWayland) cutOut(w);
   gtk_widget_queue_draw(window);
 }
+/// Every frame on the clock of the screen, which only runs while there is something to draw.
 int64_t drawIfNeeded() {
-  if (app->face == Face::idle && !app->moving) return -1;
-  if (!app->moving) {
-    if (app->dirty) app->frame();
-    return -1;
-  }
+  if (!app->moving && (app->face == Face::idle || !app->dirty)) return -1;
   if (!ticking) {
     ticking = true;
+    frameAsked = steadyMs();
     gtk_widget_add_tick_callback(
         window,
         [](GtkWidget *, GdkFrameClock *, void *) -> gboolean {
-          app->frame();
+          if (app->moving || app->dirty) app->frame();
           ticking = app->moving;
           return ticking;
         },
         nullptr, nullptr);
   }
   // a screen that is off has no frames, and the movement still has to end
-  if (steadyMs() - lastFrame > 100) app->frame();
+  if (steadyMs() - std::max(lastFrame, frameAsked) > 100) app->frame();
   return 100;
 }
 
@@ -200,19 +200,15 @@ static void bare(GtkWindow *w) {
   gtk_window_stick(w);
 }
 /// Clear windows next to the list, because Wayland says nothing about a click elsewhere.
-static void surround() {
+static void makeAround() {
   GdkDisplay *d = gdk_display_get_default();
   for (int i = 0; i < gdk_display_get_n_monitors(d); i++) {
     GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_widget_set_app_paintable(w, TRUE);
     gtk_widget_set_visual(w, gdk_screen_get_rgba_visual(gdk_screen_get_default()));
     if (onGnome) {
-      GdkRectangle r;
-      gdk_monitor_get_workarea(gdk_display_get_monitor(d, i), &r);
       bare(GTK_WINDOW(w));
       gtk_window_set_accept_focus(GTK_WINDOW(w), FALSE);
-      gtk_window_move(GTK_WINDOW(w), r.x, r.y);
-      gtk_widget_set_size_request(w, r.width, r.height);
     } else {
       gtk_layer_init_for_window(GTK_WINDOW(w));
       gtk_layer_set_namespace(GTK_WINDOW(w), "shlorp-around");
@@ -231,19 +227,42 @@ static void surround() {
                        return TRUE;
                      }),
                      nullptr);
-    gtk_widget_show(w);
     around.push_back(w);
   }
 }
+static void surround() {
+  if (around.empty()) makeAround();
+  GdkDisplay *d = gdk_display_get_default();
+  for (size_t i = 0; i < around.size(); i++) {
+    if (onGnome) {
+      GdkRectangle r;
+      gdk_monitor_get_workarea(gdk_display_get_monitor(d, int(i)), &r);
+      gtk_window_move(GTK_WINDOW(around[i]), r.x, r.y);
+      gtk_widget_set_size_request(around[i], r.width, r.height);
+    }
+    gtk_widget_show(around[i]);
+  }
+  surrounded = true;
+}
 static void openAround() {
+  if (!std::exchange(surrounded, false)) return;
+  post([] {  // not while it is telling us about a click
+    if (!surrounded)
+      for (auto *w : around)
+        gtk_widget_hide(w);
+  });
+}
+/// A screen came or went: they are made again for the ones there are.
+static void newScreens() {
   for (auto *w : std::exchange(around, {}))
-    post([w] { gtk_widget_destroy(w); });  // not while it is telling us about a click
+    gtk_widget_destroy(w);
+  if (std::exchange(surrounded, false)) surround();
 }
 void showWindow(bool focus) {
   closeMenu();
   if (!wantsKeys())
     openAround();
-  else if ((onWayland || onGnome) && around.empty())
+  else if ((onWayland || onGnome) && !surrounded)
     surround();
   if (onWayland) {
     // with a number to compare, Esc works after a click; news never takes the keyboard
@@ -258,6 +277,7 @@ void showWindow(bool focus) {
     gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
   gtk_widget_show(window);
   if (!focus) return;
+  openings++;
   gtk_im_context_reset(letters);
   gtk_im_context_focus_in(letters);
   if (onGnome) {
@@ -336,13 +356,29 @@ static gboolean released(GtkWidget *, GdkEventButton *e, void *) {
   if (e->button == 1) app->mouseUp(x, y);
   return TRUE;
 }
+static float toGo;  // of a notch of the wheel
+static void glide() {
+  if (app->face != Face::list) toGo = 0;
+  float step = std::abs(toGo) < 2 ? toGo : toGo * .35f;
+  toGo -= step;
+  app->scrollBy(step);
+  if (toGo) after(15, glide);
+}
 static gboolean scrolled(GtkWidget *, GdkEventScroll *e, void *) {
   double by = e->direction == GDK_SCROLL_UP ? -1 : e->direction == GDK_SCROLL_DOWN ? 1 : 0;
   if (e->direction == GDK_SCROLL_SMOOTH) by = e->delta_y;
   GdkDevice *from = gdk_event_get_source_device(reinterpret_cast<GdkEvent *>(e));
   bool fingers = from && gdk_device_get_source(from) == GDK_SOURCE_TOUCHPAD;
   if (menuIsOpen()) return TRUE;
-  app->scrollBy(float(by) * (fingers ? 15 : 88));
+  float points = float(by) * (fingers ? 15 : 88);
+  // a touchpad sends many small ones, which are smooth as they are
+  if (fingers || std::abs(by) < 1 || wantsNoMotion()) {
+    app->scrollBy(points);
+    return TRUE;
+  }
+  bool still = !toGo;
+  toGo += points;
+  if (still) glide();
   return TRUE;
 }
 /// The key as it is on a keyboard with Latin letters, for shortcuts.
@@ -490,8 +526,10 @@ void makeWindow() {
      }));
   on("focus-out-event", G_CALLBACK(+[]() -> gboolean {
        focused = false;
-       after(60, [] {  // sometimes it goes away and comes back at once
-         if (!focused && (onWayland || onGnome) && wantsKeys()) leave();
+       if (!wantsKeys()) return FALSE;   // we gave it up ourselves
+       after(60, [opening = openings] {  // sometimes it goes away and comes back at once
+         // not the list that lost it when it was closed and opened again since
+         if (opening == openings && !focused && (onWayland || onGnome) && wantsKeys()) leave();
        });
        return FALSE;
      }));
@@ -500,6 +538,8 @@ void makeWindow() {
        app->canvas.scale = screenScale() * text;
        app->dirty = true;
      }));
+  for (auto *screens : {"monitor-added", "monitor-removed"})
+    g_signal_connect(gdk_display_get_default(), screens, G_CALLBACK(newScreens), nullptr);
   gtk_widget_realize(window);
   letters = gtk_im_multicontext_new();
   gtk_im_context_set_client_window(letters, gtk_widget_get_window(window));

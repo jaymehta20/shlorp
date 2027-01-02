@@ -35,12 +35,15 @@ private val FOLLOWS =
         "igshid", "mc_cid", "mc_eid", "_ga", "ref_src",
     )
 
+/** In bytes of UTF-8, as the other apps count it. */
+private fun String.fits(bytes: Int) = length <= bytes && toByteArray().size <= bytes
+
 /** What the list shows instead of a key or a card number, or null when it is neither. */
 fun hidden(text: String): String? {
     KEYS.find(text.take(16384))?.let { // more than that is a document
         return if (it.value.startsWith("-")) "Private key" else "•••• " + it.value.takeLast(4)
     }
-    val card = text.takeIf { it.length <= 40 }?.trim() ?: return null
+    val card = text.takeIf { it.fits(40) }?.trim() ?: return null
     if (!CARD.matches(card)) return null
     val digits = card.filter { it in '0'..'9' }
     if (if (SIXTEEN.matches(digits)) digits.length != 16 else !FIFTEEN.matches(digits)) return null
@@ -53,7 +56,7 @@ fun hidden(text: String): String? {
 
 /** A link without the parts that only tell its owner where you came from. */
 fun clean(text: String): String {
-    if (text.length > 8192) return text
+    if (!text.fits(8192)) return text
     val link = text.trim()
     val ask = link.indexOf('?')
     val host = HOST.matchEntire(link)?.groupValues?.get(1)?.lowercase()
@@ -75,7 +78,7 @@ fun clean(text: String): String {
 /** The page or the email that a copy is the address of. */
 val Clip.opens: String?
     get() {
-        if (file != null || text.length > 8192) return null
+        if (file != null || !text.fits(8192)) return null
         val t = text.trim()
         return if (look == Clip.Look.Link) if (HOST.matches(t)) t else "https://$t"
         else if (MAIL.matches(t)) "mailto:$t" else null
@@ -84,7 +87,7 @@ val Clip.opens: String?
 /** The number, when this is one to call and not one of an order, an address or a clock. */
 val Clip.calls: String?
     get() {
-        val t = text.takeIf { look == Clip.Look.Text && it.length <= 40 }?.trim() ?: return null
+        val t = text.takeIf { look == Clip.Look.Text && it.fits(40) }?.trim() ?: return null
         if (!PHONE_LIKE.matches(t)) return null
         return t.filter { it == '+' || it in '0'..'9' }.takeIf(NUMBER::matches)
     }

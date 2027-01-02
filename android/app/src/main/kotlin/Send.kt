@@ -36,6 +36,8 @@ open class Send : ComponentActivity() {
     private var clip by mutableStateOf<Clip?>(null)
     /** The copy in the sheet that asks who gets it. */
     private var choosing by mutableStateOf<Clip?>(null)
+    /** The sheet is up, and what it will send is still being read. */
+    private var loading by mutableStateOf(false)
     private val isShared
         get() =
             !fromClipboard &&
@@ -58,7 +60,7 @@ open class Send : ComponentActivity() {
         setContent {
             CompositionLocalProvider(Now provides if (isSystemInDarkTheme()) Dark else Light) {
                 Box(Modifier.fillMaxSize()) {
-                    Chooser(choosing, ::chosen, model) { c, to, before ->
+                    Chooser(choosing, ::chosen, model, loading = loading) { c, to, before ->
                         if (before.isEmpty()) model.send(c, to) else model.sendRow(c, to, before)
                     }
                 }
@@ -85,15 +87,19 @@ open class Send : ComponentActivity() {
                 .filter { it.scheme == "content" }
         when {
             saved != null -> finish()
-            fromClipboard -> window.decorView.postDelayed({ if (clip == null) finish() }, 8000)
+            // only for a focus that never comes: reading may take longer
+            fromClipboard -> window.decorView.postDelayed({ if (!asked) finish() }, 8000)
             uris.isNotEmpty() -> {
-                model.load(uris, ::go)
-                window.decorView.postDelayed(
-                    { if (clip == null && choosing == null) finish() },
-                    8000,
-                )
+                // no time limit: the right to read these addresses ends with this activity
+                val asks = asksWho
+                loading = asks
+                model.load(uris, ::finish) {
+                    if (asks && !loading) return@load it.discard() // the sheet was closed
+                    loading = false
+                    go(it)
+                }
             }
-            !text.isNullOrBlank() -> go(Clip.of(text))
+            !text.isNullOrBlank() -> model.whenLoaded { go(Clip.of(text)) }
             else -> finish()
         }
     }
@@ -116,14 +122,16 @@ open class Send : ComponentActivity() {
 
     /** The sheet is closed: by itself after the last tap, or without one. */
     private fun chosen() {
-        val c = choosing ?: return
-        val to = c.sent
+        val c = choosing
+        if (c == null && !loading) return
+        val to = c?.sent.orEmpty()
         choosing = null
+        loading = false
         letGo()
         lifecycleScope.launch {
             delay(240) // it slides out first
-            if (to.isNotEmpty()) return@launch sent(c, to)
-            if (c !in model.clips) c.discard()
+            if (c != null && to.isNotEmpty()) return@launch sent(c, to)
+            if (c != null && c !in model.clips) c.discard()
             finish()
         }
     }

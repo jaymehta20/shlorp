@@ -70,12 +70,19 @@ import UniformTypeIdentifiers
             guard event.modifierFlags.contains(.command) else { return }
             MainActor.assumeIsolated { self?.lookClosely() }
         }
+        // a copy from a menu comes right after the button goes up
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp, .rightMouseUp]) {
+            [weak self] _ in MainActor.assumeIsolated { self?.lookClosely(for: .milliseconds(300)) }
+        }
         tick()
     }
 
     func lookClosely() {
-        closelyUntil = .now + .seconds(1.5)
-        soon()
+        soon()  // not for the mouse: a click would wake the phone all day
+        lookClosely(for: .seconds(1.5))
+    }
+    private func lookClosely(for time: Duration) {
+        closelyUntil = max(closelyUntil, .now + time)
         tick()
     }
 

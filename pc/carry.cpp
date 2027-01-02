@@ -8,7 +8,7 @@
 constexpr int lanesEach = 4;  // a single one often does not fill a Wi-Fi
 
 /// Somewhere else, and what it returns on the main thread.
-static void work(std::function<Do()> act) {
+void work(std::function<Do()> act) {
   std::thread([act = std::move(act)] { post(act()); }).detach();
 }
 
@@ -272,6 +272,9 @@ void Link::finish(G g, Ended how, std::vector<Bytes> paths) {
       s != sessions.end() && !g->ticket.empty() && how != Ended::gone)
     s->second->post(End, g->ticket + char(how != Ended::here));
   g->hangUp();
+  // Removing half a big folder takes a while. At quit it has to be done before we go.
+  if (g->sink && how != Ended::here && !leaving)
+    work([sink = std::move(g->sink)]() -> Do { return [] {}; });
   getting.erase(g->clip);
   if (how == Ended::gone) offered.erase(g->clip);
   ended(Bytes(g->clip), how, std::move(paths));

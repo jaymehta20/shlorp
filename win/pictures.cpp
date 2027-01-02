@@ -45,6 +45,18 @@ static Com<IWICBitmapSource> open(const char *data, size_t size) {
   }
   return out;
 }
+/// Only the start of it is read.
+bool readable(const char *data, size_t size) {
+  Com<IWICStream> s;
+  Com<IWICBitmapDecoder> d;
+  Com<IWICBitmapFrameDecode> f;
+  auto w = wic();
+  return w && SUCCEEDED(w->CreateStream(&s)) &&
+         SUCCEEDED(s->InitializeFromMemory((BYTE *)data, DWORD(size))) &&
+         SUCCEEDED(
+             w->CreateDecoderFromStream(s.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &d)) &&
+         SUCCEEDED(d->GetFrame(0, &f));
+}
 static Pic pixels(IWICBitmapSource *s, REFWICPixelFormatGUID format) {
   Com<IWICFormatConverter> c;
   UINT w, h;

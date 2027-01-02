@@ -11,7 +11,7 @@ static Pic picture(int id) {
 
 App::App(Circle c, Bytes name_)
     : name(tidy(name_)),
-      link(std::move(c), name_, windows),
+      link(std::move(c), tidy(name_), windows),
       dog(picture(1)),
       dogBlink(picture(2)),
       qr(picture(4)) {
@@ -20,6 +20,7 @@ App::App(Circle c, Bytes name_)
   link.changed = [this] {
     if (link.pairing != Link::off) news.reset();
     refreshFace();
+    keepQueue();
   };
   link.arrived = [this](const Clip &c) { arrived(c); };
   link.moved = [this] { dirty |= face == Face::list || face == Face::news; };
@@ -78,11 +79,15 @@ void App::arrived(const Clip &c) {
   }
   // it waited too long, or while something newer was copied
   if (history.clips[0].id != c.id || c.late) return;
-  bool put = board.put(c);
-  if (open) return;
-  if (!put) return tell(c.title, "It is in the list, the clipboard is busy", c.id);
   bool several = link.circle.devices.size() > 1;
-  tell(c.title, several ? "Ready to paste, from " + c.from : "Ready to paste", c.id);
+  board.put(
+      c, [this, title = c.title, id = c.id, wasOpen = open,
+          say = several ? "Ready to paste, from " + c.from : Bytes("Ready to paste")](bool there) {
+        if (!there) {
+          if (!open) tell(title, "It is in the list, the clipboard is busy", id);
+        } else if (!wasOpen)
+          tell(title, say, id);
+      });
 }
 void App::get(const Clip &c) {
   troubles.erase(c.id);
@@ -99,13 +104,16 @@ void App::ended(const Bytes &id, Ended how, std::vector<Bytes> paths) {
   if (how == Ended::here) {
     c->big->paths = std::move(paths);
     // unless something was copied while it came
-    bool isReady = c == history.clips.begin() && board.put(*c);
-    Bytes title = c->title;
+    bool isNewest = c == history.clips.begin();
+    Clip it = *c;
     refresh();
-    if (open && isReady && asked == id && selected == id && !peek)
-      return closeSoon();  // that was Enter, and now it can be pasted
-    if (!open) tell(title, isReady ? "Ready to paste" : "Saved in Downloads", id);
-    return;
+    auto say = [this, id = it.id, title = it.title](bool there) {
+      if (open && there && asked == id && selected == id && !peek)
+        return closeSoon();  // that was Enter, and now it can be pasted
+      if (!open) tell(title, there ? "Ready to paste" : "Saved in Downloads", id);
+    };
+    if (isNewest) return board.put(it, say);
+    return say(false);
   }
   troubles[id] = how == Ended::gone     ? "Not there any more"
                  : how == Ended::noRoom ? "Not enough room"
@@ -129,13 +137,13 @@ void App::makeThumbs(std::vector<Clip> clips) {
   std::erase_if(clips, [](auto &c) { return !c.image; });
   if (clips.empty()) return;
   background([this, clips]() -> Do {
-    std::map<Bytes, Pic> made;
     for (auto &c : clips)
-      if (Pic p = decode(c.body->data, c.body->size, 84); p.w) made[c.id] = std::move(p);
-    return [this, made]() mutable {
-      thumbs.merge(made);
-      dirty = true;
-    };
+      if (Pic p = decode(c.body->data, c.body->size, 84); p.w)
+        post([this, id = c.id, p = std::move(p)] {
+          thumbs.try_emplace(id, p);
+          dirty = true;
+        });
+    return [] {};
   });
 }
 /// What is not in the history any more leaves nothing behind.
@@ -149,6 +157,7 @@ void App::tidyUp() {
   std::erase_if(troubles, [&](auto &t) { return gone(t.first); });
   keepHistory();
   link.keepWaiting(history.clips);
+  keepQueue();
   board.tidy(history.clips);
 }
 /// What the clipboard has stays there.
@@ -196,10 +205,14 @@ void App::copySelected(bool byKeyboard) {
     }
     return;
   }
-  if (!board.put(rows[size_t(i)])) return tell("The clipboard is busy", "Try again in a moment");
-  speak("Copied");
-  if (byKeyboard) return close(false);
-  closeSoon();
+  board.put(rows[size_t(i)], [this, byKeyboard, id = rows[size_t(i)].id](bool there) {
+    if (!there) return tell("The clipboard is busy", "Try again in a moment");
+    int now = at();
+    if (!open || now < 0 || rows[size_t(now)].id != id) return;  // it took a while: moved on
+    speak("Copied");
+    if (byKeyboard) return close(false);
+    closeSoon();
+  });
 }
 /// Long enough to see it happened.
 void App::closeSoon() {

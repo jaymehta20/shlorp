@@ -17,6 +17,21 @@ static void mouseMoved(LPARAM l) {
   TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, window, 0};
   TrackMouseEvent(&t);
 }
+static float toGo;  // of a notch of the wheel
+static void glide() {
+  float step = std::abs(toGo) < 2 ? toGo : toGo * .35f;
+  toGo -= step;
+  app->scrollBy(step);
+  if (toGo) after(15, glide);
+}
+static void wheel(int turned) {
+  float points = -float(turned) / WHEEL_DELTA * 88;
+  // a touchpad sends many small ones, which are smooth as they are
+  if (std::abs(turned) < WHEEL_DELTA || wantsNoMotion()) return app->scrollBy(points);
+  bool still = !toGo;
+  toGo += points;
+  if (still) glide();
+}
 static void paste() {
   if (!OpenClipboard(window)) return;
   Bytes t;
@@ -86,7 +101,7 @@ bool input(UINT m, WPARAM wp, LPARAM lp) {
       app->rowMenu(x, y);
       return true;
     case WM_MOUSEWHEEL:
-      app->scrollBy(-float(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA * 88);
+      wheel(GET_WHEEL_DELTA_WPARAM(wp));
       return true;
     case WM_KEYDOWN:
       return key(wp);

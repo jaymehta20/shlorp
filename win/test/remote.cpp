@@ -75,7 +75,11 @@ static void obey(const Bytes &line) {
     s >> id >> host >> port >> kind;
     std::getline(s >> std::ws, name);
     id = unhex(id);
-    nearby[id] = {id, name, Kind(kind), host, uint16_t(port)};
+    std::vector<Bytes> hosts;  // several with commas between
+    std::istringstream list(host);
+    for (Bytes one; std::getline(list, one, ',');)
+      hosts.push_back(one);
+    nearby[id] = {id, name, Kind(kind), hosts, uint16_t(port)};
     link.around(nearby);
   }
   if (word == "open") app->openUp(false);

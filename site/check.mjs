@@ -98,6 +98,7 @@ assert.equal((await q.evaluate(() => window.wrote)).length, 1, 'a tap copies')
 
 const d = await open({ viewport: { width: 1440, height: 860 } })
 await d.locator('#devices').scrollIntoViewIfNeeded()
+await d.locator('.dev').first().waitFor() // it starts when it is near
 const tooWide = () =>
   d.locator('.dev').evaluateAll((cards) =>
     cards.flatMap((card) => {

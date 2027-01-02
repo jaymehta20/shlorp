@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -84,11 +85,18 @@ class Updater(private val app: App) {
     var ready by mutableStateOf<String?>(null)
         private set
 
+    /** Newer, but not fetched: on mobile data that takes a tap. */
+    var there by mutableStateOf<String?>(null)
+        private set
+
     private var readyBuild = BuildConfig.VERSION_CODE
-    private val file = File(app.filesDir, "update.apk").apply { delete() }
+    private val file = File(app.filesDir, "update.apk")
+    /** The signed list that `file` came with. */
+    private val signed = File(app.filesDir, "update.txt")
+    private var trusted = KEY
     @Volatile private var checkedAt = 0L
     private var busy = false
-    private var wanted = false
+    @Volatile private var wanted = false
     private var asked = false
 
     /**
@@ -113,13 +121,13 @@ class Updater(private val app: App) {
         val recent = System.currentTimeMillis() - checkedAt < 3600_000
         if (busy || from == LIST && recent && !byHand) return
         busy = true
+        trusted = key
         app.scope.launch {
+            // what an earlier run already got
+            if (ready == null) withContext(IO) { kept(key) }?.let(::offer)
             val found = withContext(IO) { runCatching { look(from, key) } }
             busy = false
-            found.getOrNull()?.let {
-                readyBuild = it.build
-                ready = it.version
-            }
+            found.getOrNull()?.let(::offer)
             if (wanted)
                 app.model.say(
                     if (found.isFailure) "Could not look for updates. Are you online?"
@@ -130,12 +138,41 @@ class Updater(private val app: App) {
         }
     }
 
+    private fun offer(it: Update) {
+        readyBuild = it.build
+        ready = it.version
+        there = null
+    }
+
+    /** What is on the disk, if it is still newer, signed and byte for byte the same. */
+    private fun kept(key: String): Update? {
+        val found = runCatching { verified(file.readBytes(), key) }.getOrNull()
+        if (found == null) forget()
+        return found
+    }
+
+    private fun verified(apk: ByteArray, key: String) =
+        Update.newer(signed.readBytes(), "android", BuildConfig.VERSION_CODE, key)?.takeIf {
+            it.matches(apk)
+        }
+
+    private fun forget() {
+        signed.delete()
+        file.delete()
+    }
+
     /** The one that is ready now, or null when there is nothing newer than what already waits. */
     private fun look(from: String, key: String): Update? {
         val list = get(from, 64 shl 10)
         val new = Update.newer(list, "android", readyBuild, key)
         if (new == null) {
             checkedAt = System.currentTimeMillis()
+            return null
+        }
+        // not on mobile data, unless you asked
+        val net = app.getSystemService(ConnectivityManager::class.java)
+        if (!wanted && net.isActiveNetworkMetered) {
+            there = new.version
             return null
         }
         val url =
@@ -146,6 +183,7 @@ class Updater(private val app: App) {
         val whole = File(app.filesDir, "update.new")
         whole.writeBytes(apk)
         check(whole.renameTo(file))
+        signed.writeBytes(list)
         checkedAt = System.currentTimeMillis()
         return new
     }
@@ -195,6 +233,9 @@ class Updater(private val app: App) {
         app.scope.launch {
             runCatching {
                 withContext(IO) {
+                    // checked again: it may have been on the disk for a long time
+                    val apk = file.readBytes()
+                    checkNotNull(verified(apk, trusted))
                     val how =
                         PackageInstaller.SessionParams(
                                 PackageInstaller.SessionParams.MODE_FULL_INSTALL,
@@ -207,8 +248,8 @@ class Updater(private val app: App) {
                                     )
                             }
                     installer.openSession(installer.createSession(how)).use { s ->
-                        s.openWrite("app", 0, file.length()).use { out ->
-                            file.inputStream().use { it.copyTo(out) }
+                        s.openWrite("app", 0, apk.size.toLong()).use { out ->
+                            out.write(apk)
                             s.fsync(out)
                         }
                         val flags =
@@ -233,7 +274,7 @@ class Updater(private val app: App) {
     fun failed() {
         ready = null
         readyBuild = BuildConfig.VERSION_CODE
-        file.delete()
+        forget()
         app.model.say("The update did not work. Shlorp tries again later.")
     }
 }

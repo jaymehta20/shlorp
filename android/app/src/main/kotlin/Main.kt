@@ -380,7 +380,10 @@ private fun Home(m: Model, new: Boolean) {
                 )
             else
                 m.gone.let { g ->
+                    // only whether it moves: how far changes many times a second
+                    val moving by remember(g) { derivedStateOf { g?.moving != null } }
                     when {
+                        g == null && !m.loaded -> {}
                         g == null ->
                             Calm(
                                 "Copy something",
@@ -388,7 +391,7 @@ private fun Home(m: Model, new: Boolean) {
                                 else "Then open Shlorp to send it to " +
                                     if (all.size == 1) all[0].name else "your devices",
                             )
-                        g.huge != null && g.moving != null ->
+                        g.huge != null && moving ->
                             Column {
                                 Box(Modifier.weight(1f)) { Calm("On its way", g.title) }
                                 Carrying(m, g)
@@ -465,7 +468,15 @@ private fun Home(m: Model, new: Boolean) {
                     ),
             ) {
                 val version = m.updater.ready
+                val there = m.updater.there
                 if (version != null) item("update") { Fresh(version) { m.updater.install() } }
+                else if (there != null)
+                    item("update") {
+                        Fresh(there, here = false) {
+                            m.say("Getting Shlorp $there…")
+                            m.updater.check(byHand = true)
+                        }
+                    }
                 else m.guide.hint?.let { item(it) { Tip(it, m) } }
                 items(rows, key = { it.id }) {
                     LaunchedEffect(it) { m.preview(it) }

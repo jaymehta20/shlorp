@@ -165,10 +165,12 @@ class SendCode : Send() {
             val message = it.data?.getStringExtra(SmsRetriever.EXTRA_SMS_MESSAGE)
             val code = message?.let(::codeIn)
             if (code != null)
-                go(
-                    Clip.of(code).apply { brief = true },
-                    model.link.targets.filter { d -> d.kind != PHONE },
-                )
+                model.whenLoaded {
+                    go(
+                        Clip.of(code).apply { brief = true },
+                        model.link.targets.filter { d -> d.kind != PHONE },
+                    )
+                }
             else {
                 if (it.resultCode == Activity.RESULT_OK) model.say("No code in this message")
                 finish()

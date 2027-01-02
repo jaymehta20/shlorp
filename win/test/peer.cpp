@@ -181,6 +181,17 @@ static int selfTest() {
   check(look("npm run build") == Look::code && look("if (a) {") == Look::code &&
             look("14 Hill Road") == Look::text && look("") == Look::text,
         "code");
+  // the same device names as in WireTest.kt
+  auto times = [](int n, Bytes s) {
+    Bytes all;
+    while (n--)
+      all += s;
+    return all;
+  };
+  check(tidy("a\u007Fb\u0085c\u2028d\u202Ee\u2066f") == "abcdef", "a hidden name");
+  check(tidy(times(50, "😀")) == times(30, "😀") &&
+            tidy("ab" + times(30, "😀")) == "ab" + times(29, "😀"),
+        "a long name");
   // the same names as in CoreTests.swift and WireTest.kt
   for (auto [name, safe] : std::vector<std::pair<Bytes, Bytes>>{
            {"Tax 2026.pdf", "Tax 2026.pdf"},
@@ -200,6 +211,12 @@ static int selfTest() {
   check(Clip(false, "%PDF", "", "", 0, "a_b.pdf").same(pdf) && !Clip(false, "%PDF").same(pdf),
         "the same file");
   check(Clip(false, "https://www.a.b/c  d\n e").title == "a.b/c d e", "title");
+  History tight;
+  tight.maxBytes = 10;
+  tight.add(Clip(false, "abcd", "", "", 1));
+  tight.add(Clip(false, "ef", "", "", 3));
+  tight.add(Clip(false, "too big to stay", "", "", 2));  // arrives late
+  check(tight.clips.size() == 2 && tight.clips[1].title == "abcd", "only what does not fit leaves");
   History h;
   h.maxCount = 3;
   Clip a(false, "a", "", "", 1), b(false, "b", "", "", 2), c(false, "c", "", "", 3);

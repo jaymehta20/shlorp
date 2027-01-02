@@ -1,9 +1,12 @@
 // What to take from the clipboard, and what to put there.
+#include "app.h"
 #include "linux.h"
 #include <algorithm>
+#include <cerrno>
 #include <fcntl.h>
 #include <gdk/gdkwayland.h>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <utility>
 
@@ -79,17 +82,11 @@ void Board::offered(const Types &types) {
 void Board::gotFiles(const Bytes &list) {
   char **uri = g_uri_list_extract_uris(list.c_str());
   Paths all;
-  uint64_t size = 0;
-  bool good = true, isBig = false;
+  bool good = true;
   for (char **u = uri; *u && good; u++) {
     char *path = g_filename_from_uri(*u, nullptr, nullptr);
-    struct stat s;
-    good = path && !stat(path, &s) && (S_ISREG(s.st_mode) || S_ISDIR(s.st_mode));
-    if (good) {
-      all.push_back(path);
-      isBig |= S_ISDIR(s.st_mode) || all.size() > maxFiles;
-      size += uint64_t(s.st_size);
-    }
+    good = path;
+    if (good) all.push_back(path);
     g_free(path);
   }
   g_strfreev(uri);
@@ -101,11 +98,20 @@ void Board::gotFiles(const Bytes &list) {
     g_free(text);
     return name;
   };
-  if (all.size() > 1)
-    for (auto &path : all)
-      size += nameOf(path).size() + 5;
-  if (isBig || size > maxClip) return offer(all);
-  background([this, all, nameOf, mine = turn]() -> Do {
+  // the disk can be slow, and what is copied next does not drop this: it is sorted by its date
+  background([this, all, nameOf, date = wallMs(), mine = turn]() -> Do {
+    uint64_t size = 0;
+    bool isBig = all.size() > maxFiles;
+    for (auto &path : all) {
+      struct stat s;
+      if (stat(path.c_str(), &s) || !(S_ISREG(s.st_mode) || S_ISDIR(s.st_mode))) return {};
+      isBig |= S_ISDIR(s.st_mode);
+      size += uint64_t(s.st_size);
+    }
+    if (all.size() > 1)
+      for (auto &path : all)
+        size += nameOf(path).size() + 5;
+    if (isBig || size > maxClip) return offer(all, date, mine);
     std::vector<File> files;
     size_t bytes = 0;
     for (auto &path : all) {
@@ -116,38 +122,34 @@ void Board::gotFiles(const Bytes &list) {
     }
     if (!bytes) return {};
     Big source{fileName(files[0].name), bytes, uint16_t(files.size()), false, all};
-    auto got = [this, mine, source](Clip c) -> Do {
+    auto got = [this, source](Clip c) -> Do {
       c.source = source;
-      return [this, mine, c] {
-        if (mine == turn) copied(c);
-      };
+      return [this, c] { copied(c); };
     };
-    if (files.size() > 1) return got(Clip::several(Clip::pack(files)));
+    if (files.size() > 1) return got(Clip::several(Clip::pack(files), "", "", date));
     Bytes ext = all[0].substr(std::min(all[0].size(), all[0].rfind('.')));
     bool picture = false;
     for (auto e : {".png", ".jpg", ".jpeg", ".heic", ".webp"})
       picture |= !g_ascii_strcasecmp(ext.c_str(), e);
-    return got(Clip(picture, std::move(files[0].data), "", "", 0, picture ? "" : files[0].name));
+    return got(Clip(picture, std::move(files[0].data), "", "", date, picture ? "" : files[0].name));
   });
 }
 
-void Board::offer(const Paths &all) {
+Do Board::offer(const Paths &all, int64_t date, int mine) {
   Bytes home = Bytes(g_get_home_dir()) + "/";
   for (auto &path : all)  // nobody means everything there is
-    if (home.starts_with(path == "/" ? path : path + "/")) return;
-  background([this, all, mine = turn]() -> Do {
-    return [this, mine, all, big = Big::of(all)] {
-      if (mine != turn) return;
-      if (big) return copied(Clip::offer(*big));
-      tooBig(all.size() > 1 ? std::to_string(all.size()) + " files"
-                            : all[0].substr(all[0].rfind('/') + 1));
-    };
-  });
+    if (home.starts_with(path == "/" ? path : path + "/")) return {};
+  return [this, mine, date, all, big = Big::of(all)] {
+    if (big) return copied(Clip::offer(*big, "", "", date));
+    if (mine != turn) return;
+    tooBig(all.size() > 1 ? std::to_string(all.size()) + " files"
+                          : all[0].substr(all[0].rfind('/') + 1));
+  };
 }
 
 // ---- somebody pastes
-bool Board::put(const Clip &c) {
-  if (!clipboard) return false;
+void Board::put(const Clip &c, std::function<void(bool)> there) {
+  if (!clipboard) return there(false);
   held = c;
   ours = true;
   tooBig("");
@@ -161,8 +163,13 @@ bool Board::put(const Clip &c) {
     if (c.look == Look::secret) types.push_back(kdeSecret);  // the history of KDE leaves it alone
   } else
     types.insert(types.end(), {uris, gnomeFiles});
-  clipboard->offer(types);
-  return true;
+  png = {};
+  if (c.image && !c.text().starts_with("\x89PNG")) {
+    std::packaged_task<Bytes()> make([c] { return encodePng(c.text()); });
+    png = make.get_future().share();
+    std::thread(std::move(make)).detach();
+  }
+  there(clipboard->offer(types));
 }
 /// Making it can take a moment, so it may run on another thread.
 Do Board::paste(const Bytes &type, std::function<void(const Bytes &)> give) {
@@ -178,9 +185,8 @@ Do Board::paste(const Bytes &type, std::function<void(const Bytes &)> give) {
     }
     return [give, list] { give(list); };
   }
-  return [give, c, type] {
-    Bytes b = c.text();
-    give(type == "image/png" && !b.starts_with("\x89PNG") ? encodePng(b) : b);
+  return [give, c, type, png = png] {
+    give(type == "image/png" && png.valid() ? png.get() : c.text());
   };
 }
 
@@ -191,6 +197,17 @@ static Bytes filesFolder() {
 Board::Paths Board::place(const Clip &c) {
   auto isThere = [](const Bytes &path) { return !access(path.c_str(), F_OK); };
   if (c.big) return c.big->paths;
+  if (c.source) {  // copied here and not changed since: no need to write it all again
+    auto parts = c.files();
+    auto &from = c.source->paths;
+    bool same = from.size() == parts.size();
+    for (size_t i = 0; same && i < from.size(); i++) {
+      struct stat s;
+      same = !stat(from[i].c_str(), &s) && uint64_t(s.st_size) == parts[i].size &&
+             int64_t(s.st_mtim.tv_sec) * 1000 + s.st_mtim.tv_nsec / 1'000'000 <= c.date;
+    }
+    if (same) return from;
+  }
   if (auto i = files.find(c.id);
       i != files.end() && std::all_of(i->second.begin(), i->second.end(), isThere))
     return i->second;
@@ -202,6 +219,8 @@ Board::Paths Board::place(const Clip &c) {
     int f = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     bool ok = f >= 0 && writeAll(f, c.inside(file));
     if (f < 0 || close(f) || !ok) {
+      if (errno == ENOSPC || errno == EDQUOT)
+        post([title = c.title, id = c.id] { app->tell(title, "Not enough room", id); });
       wipe(own);
       return {};
     }

@@ -82,6 +82,15 @@ static void letGo() {
       g_variant_new("(s)", "app.shlorp"), nullptr, G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, nullptr);
   if (answer) g_variant_unref(answer);
 }
+/// The first report can come at launch, and is no news.
+static void noticeNetworks() {
+  static const int64_t began = steadyMs();
+  g_signal_connect(g_network_monitor_get_default(), "network-changed",
+                   G_CALLBACK(+[](GNetworkMonitor *, gboolean, void *) {
+                     if (steadyMs() - began > 3000) app->link.networkChanged();
+                   }),
+                   nullptr);
+}
 static void noticeWakingUp() {
   auto *bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, nullptr);
   if (!bus) return;
@@ -137,6 +146,7 @@ int main(int count, char **words) {
   app->link.start();
   everyTenMinutes();
   noticeWakingUp();
+  noticeNetworks();
   if (!testing() || getenv("DBUS_SESSION_BUS_ADDRESS")) showIcon();
   if (!testing() || getenv("SHLORP_UPDATES"))
     after(testing() ? 0 : 15'000, [] { app->checkForUpdate(); });
@@ -154,6 +164,7 @@ int main(int count, char **words) {
   app->keepHistory(true);
   if (!wantsRestart()) app->swap();  // who never clicks Restart gets the update the next time
   app->link.stop();
+  app->board.store();
   goodbye();
   app->board.tidy({});
   if (!wantsRestart()) return 0;

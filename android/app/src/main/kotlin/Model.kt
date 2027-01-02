@@ -15,6 +15,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.system.ErrnoException
@@ -25,12 +26,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.FileInputStream
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -58,24 +65,46 @@ class Model(private val app: App) {
     private val folder = File(app.filesDir, "copies")
     private val shelf = Shelf(File(app.filesDir, "history"), folder)
     val codes = Codes(app)
-    val link = Link(app, app.scope, folder, ::arrived, codes::listen, ::moved, ::ended)
+    val link = Link(app, app.scope, folder, ::arrived, codes::listen, ::moved, ::ended, ::say)
 
     val updater = Updater(app)
     val guide = Guide(app, link)
     val files = Files(app)
     private val board = app.getSystemService(ClipboardManager::class.java)
 
+    /** The history is here. Until then the list is not empty, it is unknown. */
+    var loaded by mutableStateOf(false)
+        private set
+
     init {
-        clips += shelf.read()
-        clips.forEach { link.seen += it.id }
-        val used = clips.mapNotNull { it.file?.name } + lent
-        folder.listFiles()?.forEach { if (it.name !in used) it.delete() }
         link.changed = {
             if (link.devices.isEmpty()) Stay.stop(app)
             guide.look()
             app.scope.launch { introduce() }
         }
         app.scope.launch { introduce() }
+        // read off the screen: what adds to the history or saves it waits for `link.restored`
+        app.scope.launch {
+            clips +=
+                withContext(IO) {
+                    shelf.read().also { old ->
+                        val used = old.mapNotNull { it.file?.name } + lent
+                        folder.listFiles()?.forEach { if (it.name !in used) it.delete() }
+                    }
+                }
+            clips.forEach { link.seen += it.id }
+            loaded = true
+            link.restore(clips)
+        }
+    }
+
+    /** At once when the history is here, or else as soon as it is, in the order of the calls. */
+    fun whenLoaded(then: () -> Unit) {
+        if (link.restored.isCompleted) return then()
+        app.scope.launch {
+            link.restored.join()
+            then()
+        }
     }
 
     var forgetAfter = 600_000L
@@ -178,13 +207,16 @@ class Model(private val app: App) {
      */
     private fun arrived(clip: Clip) {
         app.scope.launch {
-            preview(clip)
-            if (link.visible) enlarge(clip)
             read() // something copied here a moment ago must not be lost under this one
             add(clip)
-            if (clips.first() === clip && !clip.late) {
-                write(clip)
-                show(clip, fell = link.visible)
+            val newest = clips.firstOrNull() === clip && !clip.late
+            if (newest) write(clip) // ready to paste before the picture for the screen is made
+            val before = shown
+            preview(clip)
+            if (link.visible) enlarge(clip)
+            // while it decoded, something newer may have come
+            if (newest && clips.firstOrNull() === clip) {
+                if (shown === before) show(clip, fell = link.visible)
                 if (guide.lesson == Lesson.Copy) guide.lesson = Lesson.Got
                 // who copies a file often only moves it, so its name alone is no news
                 if (clip.look == Clip.Look.File && clip.huge == null && !link.visible)
@@ -213,7 +245,7 @@ class Model(private val app: App) {
 
     /** Something huge came to an end, on its way here or from here. */
     private fun ended(clip: Clip, how: Ended, there: List<File>) {
-        files.done()
+        files.done(clip)
         when (how) {
             Ended.Here -> {
                 clip.there = there
@@ -248,8 +280,9 @@ class Model(private val app: App) {
         if (clip === shown?.clip) return send(clip, to)
         link.send(clip, to)
         clip.sent = before + to
-        clip.flash = true
+        clip.flash = true // the row says "Sent" once they have it
         app.scope.launch {
+            snapshotFlow { clip.left.isEmpty() }.first { it }
             delay(1500)
             clip.flash = false
         }
@@ -260,7 +293,7 @@ class Model(private val app: App) {
         show(clip)
     }
 
-    fun clear() {
+    fun clear() = whenLoaded {
         link.forgetWaiting()
         clips.toList().forEach(link.carry::stop)
         shown = null
@@ -332,7 +365,7 @@ class Model(private val app: App) {
             .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
 
     fun open(clip: Clip) {
-        files.done()
+        files.done(clip)
         val at =
             if (clip.huge == null) address(clip)
             else
@@ -352,7 +385,7 @@ class Model(private val app: App) {
     }
 
     fun save(clip: Clip) {
-        files.done()
+        files.done(clip)
         app.scope.launch {
             val saved =
                 withContext(IO) {
@@ -393,15 +426,17 @@ class Model(private val app: App) {
         val item = data.getItemAt(0)
         val uri = item.uri
         if (uri?.authority == app.packageName + ".files")
-            return clips
-                .firstOrNull { it.id == uri.lastPathSegment?.substringBefore('.') }
-                ?.let { if (shown?.clip !== it) show(it) } ?: Unit
+            return whenLoaded {
+                clips
+                    .firstOrNull { it.id == uri.lastPathSegment?.substringBefore('.') }
+                    ?.let { if (shown?.clip !== it) show(it) }
+            }
         fun show(new: Clip) {
             new.at = about.timestamp
             copied(new)
         }
         if (uri != null && (about.hasMimeType("image/*") || item.text == null))
-            return load(urisOf(data), ::show)
+            return load(urisOf(data), then = ::show)
         val text = item.text?.toString() ?: return
         if (text.isNotBlank()) show(Clip.of(text))
     }
@@ -425,20 +460,22 @@ class Model(private val app: App) {
         readAt = about.timestamp
         val item = data.getItemAt(0)
         val uri = item.uri
-        clips
-            .firstOrNull {
-                uri?.authority == app.packageName + ".files" &&
-                    it.id == uri.lastPathSegment?.substringBefore('.')
-            }
-            ?.let {
-                return then(it)
-            }
-        if (uri != null && (about.hasMimeType("image/*") || item.text == null))
-            return load(urisOf(data)) { then(it) }
-        then(
-            item.text?.toString()?.takeIf { it.isNotBlank() }?.let(::known)
-                ?: null.also { say("Nothing on the clipboard") },
-        )
+        whenLoaded {
+            clips
+                .firstOrNull {
+                    uri?.authority == app.packageName + ".files" &&
+                        it.id == uri.lastPathSegment?.substringBefore('.')
+                }
+                ?.let {
+                    return@whenLoaded then(it)
+                }
+            if (uri != null && (about.hasMimeType("image/*") || item.text == null))
+                return@whenLoaded load(urisOf(data), { then(null) }) { then(it) }
+            then(
+                item.text?.toString()?.takeIf { it.isNotBlank() }?.let(::known)
+                    ?: null.also { say("Nothing on the clipboard") },
+            )
+        }
     }
 
     /** Copied files come one by one. */
@@ -449,32 +486,44 @@ class Model(private val app: App) {
         Clip.of(text).let { c -> clips.firstOrNull { it.same(c) } ?: c }
 
     /** Something new on the phone's clipboard. It waits on the big card until you send it. */
-    fun copied(new: Clip) {
+    fun copied(new: Clip): Unit = whenLoaded {
         val clip = clips.firstOrNull { it.same(new) } ?: new
         if (clip !== new) new.discard()
-        if (clip === shown?.clip) return
+        if (clip === shown?.clip) return@whenLoaded
         clip.at = maxOf(clip.at, new.at)
         add(clip)
         show(clip)
     }
 
     /** A picture, a file, or several of them. */
-    fun load(uris: List<Uri>, then: (Clip) -> Unit) {
-        if (uris.size > MAX_HELD) return say("Too many to send. $MAX_HELD files is the limit.")
-        app.scope.launch {
-            val clip = runCatching {
-                withContext(IO) {
-                    val big = hold(uris)
-                    if (big != null) Clip.of(big)
-                    else if (uris.size == 1) take(uris[0])
-                    else
-                        Clip.save(
-                            uris.map { nameOf(it) to { app.contentResolver.openInputStream(it)!! } },
-                            folder,
-                        )
+    fun load(uris: List<Uri>, failed: () -> Unit = {}, then: (Clip) -> Unit) {
+        if (uris.size > MAX_HELD) {
+            say("Too many to send. $MAX_HELD files is the limit.")
+            return failed()
+        }
+        // an app that stops giving must not leave an unseen screen open; a slow one goes on
+        val beat = AtomicLong(SystemClock.uptimeMillis())
+        var late = false
+        val watch =
+            app.scope.launch {
+                while (true) {
+                    val left = beat.get() + STUCK - SystemClock.uptimeMillis()
+                    if (left <= 0) break
+                    delay(left)
                 }
+                late = true
+                say("The other app took too long to give it.")
+                failed()
             }
+        app.scope.launch {
+            link.restored.join() // `take` writes into the folder that is cleaned up then
+            beat.set(SystemClock.uptimeMillis())
+            val clip = runCatching {
+                withContext(IO) { take(uris) { beat.set(SystemClock.uptimeMillis()) } }
+            }
+            watch.cancel()
             val got = clip.getOrNull()
+            if (late) return@launch got?.discard() ?: Unit
             got?.let { preview(it) }
             if (got != null && got.size > 0) return@launch then(got)
             got?.file?.delete()
@@ -483,21 +532,35 @@ class Model(private val app: App) {
                 else if (clip.isSuccess) "Too big to send. 64 MB is the limit."
                 else "This could not be opened.",
             )
+            failed()
         }
     }
 
-    /** Null when all of it fits in a message. */
-    private fun hold(uris: List<Uri>): Big? {
+    /** In a message when all of it fits, or else held open until it goes. Null when too big. */
+    private fun take(uris: List<Uri>, beat: () -> Unit): Clip? {
         val open = mutableListOf<ParcelFileDescriptor>()
+        var held = false
         try {
-            uris.mapTo(open, ::open)
+            uris.mapTo(open) { open(it, beat).also { beat() } }
             val size = open.sumOf { it.statSize }
             if (size <= MAX_CLIP && uris.size <= MAX_FILES) {
-                open.forEach { it.close() }
-                return null
+                // from what is open already: some apps give it only once
+                fun from(i: Int) =
+                    Beating(
+                        FileInputStream(open[i].fileDescriptor).apply { channel.position(0) },
+                        beat,
+                    )
+                return if (uris.size == 1) one(uris[0]) { from(0) }
+                else
+                    Clip.save(
+                        uris.mapIndexed { i, uri ->
+                            nameOf(uri).also { beat() } to { from(i) }
+                        },
+                        folder,
+                    )
             }
-            val names = uris.map { nameOf(it).asFileName() }
-            val held =
+            val names = uris.map { nameOf(it).asFileName().also { beat() } }
+            val files =
                 names.zip(open) { name, file ->
                     val channel = ParcelFileDescriptor.AutoCloseInputStream(file).channel
                     Held(name, file.statSize, channel) {
@@ -508,14 +571,15 @@ class Model(private val app: App) {
                         }
                     }
                 }
-            return Big(names[0], size, held.size, held = held)
-        } catch (e: Exception) {
-            open.forEach { it.close() }
-            throw e
+            val big = Clip.of(Big(names[0], size, files.size, held = files))
+            held = true
+            return big
+        } finally {
+            if (!held) open.forEach { it.close() }
         }
     }
 
-    private fun open(uri: Uri): ParcelFileDescriptor {
+    private fun open(uri: Uri, beat: () -> Unit): ParcelFileDescriptor {
         val file = app.contentResolver.openFileDescriptor(uri, "r")!!
         if (file.statSize >= 0) return file
         // a few apps give it as a stream that can be read once
@@ -523,7 +587,7 @@ class Model(private val app: App) {
         folder.mkdirs()
         try {
             ParcelFileDescriptor.AutoCloseInputStream(file).use { from ->
-                copy.outputStream().use(from::copyTo)
+                copy.outputStream().use { Beating(from, beat).copyTo(it) }
             }
             return ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
         } finally {
@@ -532,11 +596,10 @@ class Model(private val app: App) {
     }
 
     /** A picture that every device can read, or else a file with its name. */
-    private fun take(uri: Uri): Clip? {
-        val from = app.contentResolver
-        val type = from.getType(uri)
+    private fun one(uri: Uri, read: () -> InputStream): Clip? {
+        val type = app.contentResolver.getType(uri)
         if (type?.startsWith("image/") != false) {
-            val c = Clip.save(from.openInputStream(uri)!!, folder) ?: return null
+            val c = Clip.save(read(), folder) ?: return null
             if (c.file!!.extension != "bin") return c
             // a GIF, say: the computer gets a PNG
             val png = File(folder, c.id + ".png.tmp")
@@ -550,7 +613,7 @@ class Model(private val app: App) {
                 c.file.delete()
             }
         }
-        return Clip.save(from.openInputStream(uri)!!, folder, nameOf(uri).asFileName())
+        return Clip.save(read(), folder, nameOf(uri).asFileName())
     }
 
     private fun nameOf(uri: Uri): String {
@@ -565,9 +628,17 @@ class Model(private val app: App) {
         return name
     }
 
+    /** Says that it still comes. */
+    private class Beating(from: InputStream, private val beat: () -> Unit) :
+        FilterInputStream(from) {
+        override fun read(b: ByteArray, off: Int, len: Int) =
+            super.read(b, off, len).also { beat() }
+    }
+
     companion object {
         /** Every one of them stays open. */
         private const val MAX_HELD = 2000
+        private const val STUCK = 60_000L
         private const val SENSITIVE = "android.content.extra.IS_SENSITIVE"
         var trialBoard = ""
         var trialLight by mutableStateOf(false)

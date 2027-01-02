@@ -16,7 +16,7 @@ Bytes narrow(const wchar_t *, int n = -1);
 extern HWND window;
 Wide known(REFKNOWNFOLDERID);  // one of the folders of Windows
 Wide folder();                 // where this app keeps its things
-bool writeFile(const Wide &path, const Bytes &);
+bool writeFile(const Wide &path, const Bytes &, bool flush = true);
 std::optional<Bytes> readFile(const Wide &path, size_t most = maxClip);
 /// Folders end with a backslash here.
 void each(const Wide &folder, const std::function<void(const WIN32_FIND_DATAW &)> &);
@@ -28,6 +28,7 @@ void markAsDownload(const Wide &path);
 Bytes encodePng(const Bytes &anyImage);  // empty when Windows cannot read it
 Bytes encodePng(const Pic &);
 Bytes asDib(const Bytes &image);  // what a paste of CF_DIB wants
+bool readable(const char *data, size_t size);
 
 // draw.cpp
 SIZE drawn(const Canvas &);  // in pixels

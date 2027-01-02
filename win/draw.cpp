@@ -1,6 +1,7 @@
 // Drawing into a see-through window, without the graphics card: a few MB instead of the 40 it costs
 // to wake that up.
 #include "win.h"
+#include <array>
 #include <cmath>
 #include <d2d1.h>
 #include <d2d1helper.h>
@@ -15,6 +16,8 @@ struct Canvas::Tools {
   Com<ID2D1SolidColorBrush> ink;
   std::map<std::pair<int, int>, Com<IDWriteTextFormat>> formats;
   std::map<Icon, Com<ID2D1PathGeometry>> icons;
+  Com<ID2D1Bitmap> body;  // the black shape and its shadow, once they stay as they are
+  std::array<float, 9> bodyOf{};
   HDC dc = nullptr;
   HBITMAP bitmap = nullptr;
   void *bits = nullptr;
@@ -101,6 +104,7 @@ bool Canvas::end() {
   if (done == HRESULT(D2DERR_RECREATE_TARGET)) {
     tools->t.Reset();
     tools->ink.Reset();
+    tools->body.Reset();
     return false;
   }
   return true;
@@ -116,6 +120,8 @@ void put(const Canvas &c, HWND w, POINT at, float opacity) {
 void Canvas::release() {
   tools->t.Reset();
   tools->ink.Reset();
+  tools->body.Reset();
+  tools->bodyOf = {};
   if (tools->dc) DeleteDC(tools->dc);
   if (tools->bitmap) DeleteObject(tools->bitmap);
   tools->dc = nullptr;
@@ -163,14 +169,61 @@ Com<ID2D1Geometry> Canvas::Tools::shape(Box b, bool under) {
   return g;
 }
 void Canvas::body(Box b, bool under, float opacity) {
-  for (int i = 12; i--;) {  // a soft shadow, a little lower than the shape
-    float d = float(i) * 1.7f;
-    Box s{b.x - d + 3, b.y + (under ? 10 - d : -30), b.w + 2 * d - 6,
-          b.h + (under ? 2 * d - 6 : 30 + 6 + d)};
-    round(s, 20 + d, {0, 0, 0, .034f * opacity});
+  auto paint = [&](ID2D1RenderTarget *t) {
+    auto shadow = [&] {
+      for (int i = 12; i--;) {  // a soft shadow, a little lower than the shape
+        float d = float(i) * 1.7f;
+        Box s{b.x - d + 3, b.y + (under ? 10 - d : -30), b.w + 2 * d - 6,
+              b.h + (under ? 2 * d - 6 : 30 + 6 + d)};
+        tools->ink->SetColor({0, 0, 0, .034f * opacity});
+        t->FillRoundedRectangle({R(s), 20 + d, 20 + d}, tools->ink.Get());
+      }
+    };
+    // the black covers the middle, so the shadow is only drawn around it: without a GPU that counts
+    constexpr float k = 26, away = 10000;  // k: the widest corner of the shape
+    float l = b.x + k, r = b.right() - k, top = b.y + k, z = b.bottom() - k;
+    if (l < r && top < z)
+      for (D2D1_RECT_F part :
+           {D2D1_RECT_F{-away, -away, away, top}, D2D1_RECT_F{-away, z, away, away},
+            D2D1_RECT_F{-away, top, l, z}, D2D1_RECT_F{r, top, away, z}}) {
+        t->PushAxisAlignedClip(part, D2D1_ANTIALIAS_MODE_ALIASED);
+        shadow();
+        t->PopAxisAlignedClip();
+      }
+    else
+      shadow();
+    tools->ink->SetColor({0, 0, 0, 1});
+    t->FillGeometry(tools->shape(b, under).Get(), tools->ink.Get());
+  };
+  // On its way it is another one every time, and is drawn straight away. The second time it is the
+  // same, it is kept as a picture.
+  std::array<float, 9> of{b.x,
+                          b.y,
+                          b.w,
+                          b.h,
+                          float(under),
+                          opacity,
+                          scale,
+                          float(tools->size.cx),
+                          float(tools->size.cy)};
+  if (of != tools->bodyOf) {
+    tools->bodyOf = of;
+    tools->body.Reset();
+    return paint(tools->t.Get());
   }
-  tools->ink->SetColor({0, 0, 0, 1});
-  tools->t->FillGeometry(tools->shape(b, under).Get(), tools->ink.Get());
+  if (!tools->body) {
+    Com<ID2D1BitmapRenderTarget> own;
+    if (SUCCEEDED(tools->t->CreateCompatibleRenderTarget(&own))) {
+      own->BeginDraw();
+      own->Clear(D2D1::ColorF(0, 0));
+      paint(own.Get());
+      if (SUCCEEDED(own->EndDraw())) own->GetBitmap(&tools->body);
+    }
+    if (!tools->body) return paint(tools->t.Get());
+  }
+  auto size = tools->body->GetSize();
+  tools->t->DrawBitmap(tools->body.Get(), {0, 0, size.width, size.height}, 1,
+                       D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
 }
 void Canvas::clipBody(Box b, bool under, float opacity) {
   auto g = tools->shape(b, under);

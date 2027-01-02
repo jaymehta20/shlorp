@@ -17,6 +17,7 @@ internal fun Main.obey(i: Intent) {
     val word = say.substringBefore(' ')
     val rest = say.substringAfter(' ', "")
     val m = model
+    if (!m.loaded) return m.whenLoaded { obey(i) }
     /** Copied, and sent with the button. */
     fun sent(clip: Clip) {
         m.copied(clip)
@@ -56,7 +57,7 @@ internal fun Main.obey(i: Intent) {
         "copy" -> sent(Clip.of(rest))
         "board" -> Model.trialBoard = rest
         // a picture or any other file, or several: a|b
-        "load" -> m.load(rest.split('|').map { Uri.fromFile(File(it)) }, ::sent)
+        "load" -> m.load(rest.split('|').map { Uri.fromFile(File(it)) }, then = ::sent)
         "get" -> m.clips.first { it.huge != null }.let(m.link.carry::get)
         "stop" -> m.clips.first { it.moving != null }.let(m.link.carry::stop)
         "light" -> Model.trialLight = rest == "on"

@@ -63,6 +63,9 @@ private class Meter {
 /** More than one, because a single one often does not fill a Wi-Fi. */
 private const val LANES = 4
 
+/** No ticket is good for more. */
+private const val MOST_LANES = 16
+
 private sealed interface Event {
     class Files(val port: Int, val list: ByteArray) : Event
 
@@ -230,6 +233,7 @@ class Carry internal constructor(
             )
             val lanes = CoroutineScope(currentCoroutineContext() + Job())
             val waiting = mutableListOf<Event.Lane>()
+            var came = 0
             fun fill(wire: Wire, over: CompletableDeferred<Unit>) {
                 val sink = g.sink!!
                 lanes.launch {
@@ -295,7 +299,8 @@ class Carry internal constructor(
                             }
                     }
                     is Event.Lane ->
-                        if (g.ready) fill(event.wire, event.over) else waiting += event
+                        if (++came > MOST_LANES) event.over.complete(Unit)
+                        else if (g.ready) fill(event.wire, event.over) else waiting += event
                     Event.Full -> {
                         val all =
                             try {
@@ -379,7 +384,7 @@ class Carry internal constructor(
             g.events.trySend(lane)
             return lane.over.await()
         }
-        val give = giving[ticket] ?: return
+        val give = giving[ticket]?.takeIf { it.wires.size < MOST_LANES } ?: return
         wire.greeted = true
         give.wires += wire
         give.scope.launch { empty(wire, give) }.join()
@@ -501,19 +506,14 @@ class Carry internal constructor(
     private fun watch() {
         if (watcher?.isActive == true) return
         watcher = scope.launch {
-            wifi.acquire()
             var turn = 0
             try {
                 while (getting.isNotEmpty() || giving.isNotEmpty()) {
-                    // one that waits for a device that is away must not keep the phone awake
-                    if (getting.values.all { it.clip.moving?.waits == true } && giving.isEmpty())
-                        power.release()
-                    else power.acquire(60_000)
                     for (g in getting.values.toList()) {
                         val sink = g.sink
                         val done = sink?.received ?: 0
                         val speed = g.meter.read(done)
-                        val waits = g.from.session == null
+                        val waits = g.from.session?.wire?.slow != false
                         g.clip.moving =
                             Progress(done, sink?.tree?.size ?: g.clip.huge!!.size, speed, waits)
                         // nothing came for a while: the line is dead, even if nobody said so.
@@ -534,11 +534,21 @@ class Carry internal constructor(
                                 Progress(source.sent, source.tree.size, speed, leaves = true)
                         if (g.meter.quietFor(20)) letGo(ticket)
                     }
-                    if (turn++ % 10 == 0)
+                    // one that waits for a device that is away must not keep the phone awake
+                    val idle =
+                        giving.isEmpty() && getting.values.all { it.clip.moving?.waits == true }
+                    if (idle) {
+                        power.release()
+                        wifi.release()
+                    } else {
+                        power.acquire(60_000)
+                        wifi.acquire()
+                    }
+                    if (turn++ % (if (idle) 1 else 10) == 0)
                         (getting.values.map { it.clip } + giving.values.map { it.clip })
                             .distinct()
                             .forEach(moved)
-                    delay(100)
+                    delay(if (idle) 1000 else 100)
                 }
             } finally {
                 wifi.release()

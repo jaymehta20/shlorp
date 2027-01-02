@@ -135,7 +135,8 @@ struct Tree: Equatable, Sendable {
             let changed = Int64(bitPattern: try r.number(8))
             var names = raw.split(separator: "/").map(String.init)
             let file = raw.hasSuffix("/") ? nil : names.popLast()
-            guard file != nil || !names.isEmpty, file != nil || size == 0, names.count < 200
+            guard file != nil || !names.isEmpty, file != nil || size == 0,
+                names.count + (file == nil ? 0 : 1) <= 200
             else { throw WireError.badMessage }
             var at = ""
             var key = ""

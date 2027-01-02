@@ -66,10 +66,17 @@ public struct Channel {
     }
 
     public mutating func seal(_ kind: Kind, _ body: Data = Data()) throws -> Data {
-        let box = try AES.GCM.seal(
-            Data([kind.rawValue]) + body, using: sendKey, nonce: Self.nonce(sent))
+        try sealLater(kind, body)()
+    }
+
+    /// Takes the next number now, for work that can be done anywhere. Send in the same order.
+    mutating func sealLater(_ kind: Kind, _ body: Data) -> @Sendable () throws -> Data {
+        let (key, n, type) = (sendKey, sent, kind.rawValue)
         sent += 1
-        return box.ciphertext + box.tag
+        return {
+            let box = try AES.GCM.seal(Data([type]) + body, using: key, nonce: Self.nonce(n))
+            return box.ciphertext + box.tag
+        }
     }
 
     public mutating func open(_ data: Data) throws -> (Kind, Data) {

@@ -54,18 +54,27 @@ struct Wayland : Clipboard {
     wl_registry_add_listener(registry, &found, this);
     wl_display_roundtrip(display);
     if (!manager) return false;
-    device = ext_data_control_manager_v1_get_data_device(
-        manager, gdk_wayland_seat_get_wl_seat(gdk_display_get_default_seat(d)));
+    listen();
+    return true;
+  }
+  void listen() {
+    GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
+    if (!seat) return after(1000, [this] { listen(); });
+    first = true;
+    device =
+        ext_data_control_manager_v1_get_data_device(manager, gdk_wayland_seat_get_wl_seat(seat));
     static const ext_data_control_device_v1_listener events{
         [](void *me, DataDevice *, DataOffer *o) { static_cast<Wayland *>(me)->appears(o); },
         [](void *me, DataDevice *, DataOffer *o) { static_cast<Wayland *>(me)->selected(o); },
         [](void *me, DataDevice *d) {
+          auto *w = static_cast<Wayland *>(me);
           ext_data_control_device_v1_destroy(d);
-          static_cast<Wayland *>(me)->device = nullptr;
+          w->device = nullptr;
+          w->drop(std::exchange(w->now, nullptr));
+          after(1000, [w] { w->listen(); });
         },
         [](void *me, DataDevice *, DataOffer *o) { static_cast<Wayland *>(me)->drop(o); }};
     ext_data_control_device_v1_add_listener(device, &events, this);
-    return true;
   }
 
   // ---- somebody copied
@@ -115,14 +124,15 @@ struct Wayland : Clipboard {
   }
 
   // ---- somebody pastes
-  void offer(const Types &types) override {
-    if (!device) return;
+  bool offer(const Types &types) override {
+    if (!device) return false;
     DataSource *s = ext_data_control_manager_v1_create_data_source(manager);
     static const ext_data_control_source_v1_listener events{
         [](void *me, DataSource *, const char *type, int file) {
           // whoever pastes reads as slowly as they like
           background([file, work = static_cast<Wayland *>(me)->board.paste(
                                 type, [file](const Bytes &b) { writeAll(file, b); })]() -> Do {
+            fcntl(file, F_SETFL, fcntl(file, F_GETFL) & ~O_NONBLOCK);  // or a big one is cut
             work();
             close(file);
             return [] {};
@@ -134,6 +144,7 @@ struct Wayland : Clipboard {
       ext_data_control_source_v1_offer(s, t.c_str());
     ext_data_control_device_v1_set_selection(device, s);
     wl_display_flush(gdk_wayland_display_get_wl_display(gdk_display_get_default()));
+    return true;
   }
 };
 std::unique_ptr<Clipboard> wayland(Board &b) {

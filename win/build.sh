@@ -19,7 +19,7 @@ link=(
 )
 libs=(
   d2d1 dwrite ole32 oleaut32 windowscodecs shlwapi bcrypt crypt32 dnsapi winhttp ws2_32
-  dwmapi shcore uiautomationcore gdi32 shell32 uuid advapi32
+  dwmapi shcore uiautomationcore gdi32 shell32 uuid advapi32 iphlpapi
 )
 if [ "$kind" = debug ]; then
   flags+=(-DDEBUG -O1 -g)

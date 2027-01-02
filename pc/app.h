@@ -76,6 +76,7 @@ struct App {
 
   // shelf.cpp
   void keepHistory(bool now = false);
+  void keepQueue(bool now = false);
 
   // peek.cpp
   std::optional<Peek> peek;
@@ -170,7 +171,7 @@ struct App {
 
   // view.cpp
   Pic dog, dogBlink, qr;
-  bool blink = false;
+  bool blink = false, dogShown = false;  // whether the last painting had the dog in it
   int blinkTurn = 0;
   Box listBox() const;
   float aboveList() const;

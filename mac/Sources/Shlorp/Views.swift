@@ -279,6 +279,7 @@ private struct ListView: View {
     let notch: CGSize
     let menu: (NSView) -> Void
     @FocusState private var searching: Bool
+    private var lessMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -394,6 +395,7 @@ private struct ListView: View {
                             age: age(clip.date),
                             offer: clip.id == model.selected
                                 ? model.offer(for: clip.id)?.name : nil,
+                            action: model.offer(for: clip.id)?.name,
                             take: { model.takeOffer(of: clip) }
                         )
                         .equatable()
@@ -425,14 +427,16 @@ private struct ListView: View {
                             Button("Delete") { model.remove(clip.id) }
                         }
                         .transition(
-                            clip.id == model.arrivedID
+                            clip.id == model.arrivedID && !lessMotion
                                 ? .opacity.combined(with: .offset(y: -12)) : .identity)
                     }
                 }
                 .padding(.horizontal, 7).padding(.top, 4).padding(
                     .bottom, model.listScrolls ? 24 : 12
                 )
-                .animation(.timingCurve(0.23, 1, 0.32, 1, duration: 0.28), value: model.arrivedID)
+                .animation(
+                    lessMotion ? nil : .timingCurve(0.23, 1, 0.32, 1, duration: 0.28),
+                    value: model.arrivedID)
             }
             .scrollIndicators(.never)
             .mask(
@@ -482,12 +486,12 @@ private struct Row: View, Equatable {
     let clip: Clip, thumb: CGImage?
     let selected: Bool, done: String?, waiting: Bool
     let progress: Carried?, trouble: String?, isFar: Bool, age: String
-    let offer: String?, take: () -> Void
+    let offer: String?, action: String?, take: () -> Void
     nonisolated static func == (a: Row, b: Row) -> Bool {
         a.clip.id == b.clip.id && a.thumb === b.thumb && a.selected == b.selected
             && a.done == b.done && a.waiting == b.waiting && a.age == b.age
             && a.offer == b.offer && a.progress == b.progress && a.trouble == b.trouble
-            && a.isFar == b.isFar
+            && a.isFar == b.isFar && a.action == b.action
     }
     var body: some View {
         HStack(spacing: 11) {
@@ -497,7 +501,7 @@ private struct Row: View, Equatable {
             Group {
                 if let done {
                     HStack(spacing: 5) {
-                        Icon.check.view(14)
+                        if done != Model.reading { Icon.check.view(14) }
                         Text(done)
                     }
                 } else if let progress {
@@ -542,7 +546,8 @@ private struct Row: View, Equatable {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(clip.title)
-        .accessibilityValue(progress?.words ?? (waiting ? "waiting" : age))
+        .accessibilityValue(progress?.words ?? done ?? trouble ?? (waiting ? "waiting" : age))
+        .accessibilityActions { if let action { Button(action, action: take) } }
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
     private func button(_ name: String) -> some View {
@@ -663,7 +668,8 @@ private struct Choice: View {
 }
 private struct Press: ButtonStyle {
     func makeBody(configuration c: Configuration) -> some View {
-        c.label.scaleEffect(c.isPressed ? 0.97 : 1).animation(
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        return c.label.scaleEffect(c.isPressed && !still ? 0.97 : 1).animation(
             .timingCurve(0.23, 1, 0.32, 1, duration: 0.14), value: c.isPressed)
     }
 }

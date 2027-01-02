@@ -75,7 +75,11 @@ struct Door {
     std::getline(s >> std::ws, name);
     id = unhex(id);
     std::erase_if(near, [&](auto &f) { return f.second.name == name; });  // it has a new id
-    near[id] = {id, name, Kind(kind), host, uint16_t(port)};
+    std::vector<Bytes> hosts;  // several with commas between
+    std::stringstream list(host);
+    for (Bytes one; std::getline(list, one, ',');)
+      hosts.push_back(one);
+    near[id] = {id, name, Kind(kind), hosts, uint16_t(port)};
     link.around(near);
   }
   void obey(const Bytes &line) {

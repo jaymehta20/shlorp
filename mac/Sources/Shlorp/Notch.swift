@@ -27,7 +27,7 @@ import SwiftUI
     private let canvas = CGSize(width: 500, height: 620)
     /// Where the menu bar icon is on screen.
     var icon: () -> NSRect? = { nil }
-    private var under = false, builtUnder = false
+    private var under = false, builtUnder = false, keyedForSetup = false
     private var inset: CGFloat { under ? 24 : 0 }  // room for the shadow above the drop-down
 
     init(model: Model, menu: @escaping (NSView) -> Void) {
@@ -79,7 +79,8 @@ import SwiftUI
             case 49 where model.face == .list && e.modifierFlags.isDisjoint(with: .command):
                 return e.isARepeat && model.peek != nil || model.space()
             case 53 where model.peek != nil: model.stopLooking()
-            case 53: model.query.isEmpty ? model.close(animated: false) : (model.query = "")
+            case 53 where model.face == .list && !model.query.isEmpty: model.query = ""
+            case 53: model.close(animated: false)
             default: return false
             }
             return true
@@ -222,14 +223,21 @@ import SwiftUI
     }
 
     private func focus(_ next: Face) {
-        if next == .list {
+        let setup =
+            switch next {
+            case .looking, .code: model.choseToAdd
+            default: false
+            }
+        if next == .list || setup {
             panel.makeKeyAndOrderFront(nil)
-        } else if next != .idle, next != .carrying || !panel.isKeyWindow {
-            panel.orderFrontRegardless()
-        } else if panel.isKeyWindow {  // hands the keyboard straight back to the app you were in
+        } else if panel.isKeyWindow, keyedForSetup || next == .idle || next == .carrying {
+            // hands the keyboard straight back to the app you were in
             panel.orderOut(nil)
             panel.orderFrontRegardless()
+        } else if next != .idle {
+            panel.orderFrontRegardless()
         }
+        keyedForSetup = setup
     }
 
     /// Under the menu bar icon it behaves like a menu: a quick fade out of the icon, nothing

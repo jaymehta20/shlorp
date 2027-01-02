@@ -64,14 +64,16 @@ public struct Found: Identifiable, Equatable, Sendable {
     /// The last one we asked: a firewall there may be in the way.
     public private(set) var unanswered = false
     private var air: Air?
+    private let network = NWPathMonitor()
+    private var changes = 0
 
     public init(
         _ circle: Circle, name: String, kind: DeviceKind = .mac, service: String? = "_shlorp._tcp"
     ) {
-        (self.circle, self.name, self.kind, self.service) = (circle, name, kind, service)
+        (self.circle, self.name, self.kind, self.service) = (circle, name.tidy, kind, service)
     }
 
-    final class Session {
+    @MainActor final class Session {
         let pipe: Wire
         var channel: Channel
         var sending: Data?
@@ -87,11 +89,27 @@ public struct Found: Identifiable, Equatable, Sendable {
         var isUsed = false
         var talksUntil = ContinuousClock.now, talks = false
         init(_ pipe: Wire, _ channel: Channel) { (self.pipe, self.channel) = (pipe, channel) }
-        @MainActor func post(_ kind: Kind, _ body: Data = Data()) {
-            guard let sealed = try? channel.seal(kind, body) else { return pipe.close() }
-            pipe.write(sealed)
+        /// Set while something big is sealed in the background: what comes after it waits for it.
+        private var last: Task<Void, Never>?
+        private var behind = 0
+        func post(_ kind: Kind, _ body: Data = Data()) {
+            let seal = channel.sealLater(kind, body)
+            if last == nil, body.count < 1 << 20 {
+                guard let sealed = try? seal() else { return pipe.close() }
+                return pipe.write(sealed)
+            }
+            behind += 1
+            last = Task { [before = last] in
+                await before?.value
+                let sealed = await Task.detached(priority: .userInitiated) {
+                    try? frame(seal())
+                }.value
+                if let sealed { pipe.push(sealed) } else { pipe.close() }
+                behind -= 1
+                if behind == 0 { last = nil }
+            }
         }
-        @MainActor func next() async throws -> (Kind, Data) {
+        func next() async throws -> (Kind, Data) {
             try channel.open(try await pipe.read())
         }
     }
@@ -102,6 +120,21 @@ public struct Found: Identifiable, Equatable, Sendable {
         listen()
         browse()
         for d in devices { keep(d.id) }
+        network.pathUpdateHandler = { [weak self] _ in
+            MainActor.assumeIsolated { self?.networkChanged() }
+        }
+        network.start(queue: .main)
+    }
+
+    /// The first report only says how it is now. Then it waits until the network holds still.
+    private func networkChanged() {
+        changes += 1
+        let change = changes
+        guard change > 1 else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if let self, self.changes == change { self.check() }
+        }
     }
 
     private func listen() {
@@ -228,7 +261,7 @@ public struct Found: Identifiable, Equatable, Sendable {
                         hurry.insert(id)
                         old.close(after: .milliseconds(300)) { self.calling[id] !== old }
                     } else if let s = sessions[id] {
-                        ping(s)  // it lost this one, and we did not notice
+                        ping(s, id)  // it lost this one, and we did not notice
                     } else {
                         wake(id)
                     }
@@ -489,7 +522,8 @@ public struct Found: Identifiable, Equatable, Sendable {
         else { return }
         startCalling(id)
     }
-    private func startCalling(_ id: Data) {
+    /// `silent`: when a PING went out that the session there is has not answered.
+    private func startCalling(_ id: Data, silent: ContinuousClock.Instant? = nil) {
         callers[id] = Task { [weak self] in
             var tries = 0
             while !Task.isCancelled {
@@ -499,16 +533,17 @@ public struct Found: Identifiable, Equatable, Sendable {
                     self.callers[id] = nil
                     return
                 }
-                if let to = self.around[id]?.endpoint ?? d.endpoint {
+                if self.isFree(id, silent), let to = self.around[id]?.endpoint ?? d.endpoint {
                     let pipe = Wire(NWConnection(to: to, using: Wire.calling))
                     pipe.close(after: .seconds(5)) { pipe.greeted }
                     self.calling[id] = pipe
-                    try? await self.call(pipe, d) {
+                    try? await self.call(pipe, d, silent) {
                         tries = 0
                         self.calling[id] = nil
                         self.hurry.remove(id)
                     }
-                    self.calling[id] = nil
+                    // another loop may have taken over, with a call of its own
+                    if self.calling[id] === pipe { self.calling[id] = nil }
                     pipe.close()
                 }
                 if Task.isCancelled { return }
@@ -533,19 +568,31 @@ public struct Found: Identifiable, Equatable, Sendable {
             try? await Task.sleep(for: .seconds(3))
             self?.callBack(id)
         }
-        guard let to = around[id]?.endpoint ?? d.endpoint else { return }
+        ask(d)
+    }
+    private func ask(_ d: Device) {
+        guard let to = around[d.id]?.endpoint ?? d.endpoint else { return }
         let pipe = Wire(NWConnection(to: to, using: Wire.calling))
         let me = circle.me.id
         pipe.close(after: .seconds(5)) { false }
         Task { await pipe.say(last: [0x13] + me) }
     }
 
-    private func call(_ pipe: Wire, _ d: Device, known: () -> Void) async throws {
+    /// No session that works would be lost: there is none, it is over Bluetooth, or it is silent.
+    private func isFree(_ id: Data, _ silent: ContinuousClock.Instant?) -> Bool {
+        guard let s = sessions[id], !s.pipe.slow else { return true }
+        return silent.map { s.pipe.lastHeard <= $0 } ?? false
+    }
+
+    private func call(
+        _ pipe: Wire, _ d: Device, _ silent: ContinuousClock.Instant?, known: () -> Void
+    ) async throws {
         let key = P256.KeyAgreement.PrivateKey()
         let pub = key.publicKey.x963Representation
         pipe.write([0x12] + circle.me.id + pub)
         let theirs = try await pipe.read()
-        guard theirs.count == 65, callers[d.id] != nil  // or it got through by itself
+        // or it got through by itself, or the old session has answered after all
+        guard theirs.count == 65, callers[d.id] != nil, isFree(d.id, silent)
         else { throw WireError.refused }
         let secret = hkdf(
             try ecdh(circle.me.key, d.key), salt: circle.me.id + d.id, info: "shlorp2 pair")
@@ -602,6 +649,7 @@ public struct Found: Identifiable, Equatable, Sendable {
             if sessions[id] === s {
                 log.notice("\(who, privacy: .public) left")
                 sessions[id] = nil
+                naps[id]?.cancel()  // a loop that stood by for this one
                 tuneAir()
                 changed()
             }
@@ -694,6 +742,26 @@ public struct Found: Identifiable, Equatable, Sendable {
         changed()
     }
 
+    /// Who still waits for which of these copies, to be saved. Never an offer.
+    public func queued(of kept: [Clip]) -> [Data: [Data]] {
+        waiting.mapValues { clips in
+            clips.compactMap { c in
+                if case .big = c.body { return nil }
+                return c.source == nil ? kept.first { $0.isSame(as: c) }?.id : nil
+            }
+        }.filter { !$0.value.isEmpty }
+    }
+    /// After a restart. What is older than a day is not waited for any more.
+    public func restore(_ queued: [Data: [Data]], from kept: [Clip]) {
+        let fresh = kept.filter { $0.date > .now - 86400 }
+        for d in devices {
+            let ids = Set(queued[d.id] ?? []).subtracting(waiting[d.id, default: []].map(\.id))
+            waiting[d.id, default: []] += fresh.filter { ids.contains($0.id) }
+            flush(d.id)
+        }
+        changed()
+    }
+
     /// Only what is still in the history can still leave.
     public func keepWaiting(_ kept: [Clip]) {
         for (id, clips) in waiting {
@@ -707,9 +775,15 @@ public struct Found: Identifiable, Equatable, Sendable {
         offered = offered.filter { offer in kept.contains { $0.id == offer.key } }
     }
 
+    /// What is small goes first, so a text never waits behind photos. The newest of each first.
     private func flush(_ id: Data) {
-        guard let s = sessions[id], s.sending == nil,
-            let clip = waiting[id]?.first(where: { fits($0, s) })
+        guard let s = sessions[id], s.sending == nil else { return }
+        func rank(_ c: Clip) -> (Int, Date) {
+            let isOffer = s.takesBig && c.source != nil
+            return (isOffer || c.wireSize <= 256 << 10 ? 1 : 0, c.date)
+        }
+        guard
+            let clip = waiting[id]?.filter({ fits($0, s) }).max(by: { rank($0) < rank($1) })
         else { return }
         s.sending = clip.id
         let wire = clip.wire(offered: s.takesBig)
@@ -751,17 +825,36 @@ public struct Found: Identifiable, Equatable, Sendable {
 
     /// Notice a device that left without saying so, and look again for the ones that are away.
     public func check() {
-        sessions.values.forEach(ping)
+        for (id, s) in sessions { ping(s, id) }
         devices.forEach { wake($0.id) }
     }
-    private func ping(_ s: Session) {
+    private func ping(_ s: Session, _ id: Data) {
         let asked = ContinuousClock.now
         s.post(.ping)
+        // most likely dead: get the next one going while this one still has its three seconds
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard let self, self.sessions[id] === s, !s.pipe.closed, !s.pipe.slow,
+                s.sending == nil, s.pipe.lastHeard <= asked
+            else { return }
+            self.redial(id, silent: asked)
+        }
         s.pipe.close(after: .seconds(3)) { s.pipe.lastHeard > asked || s.sending != nil }
+    }
+
+    private func redial(_ id: Data, silent: ContinuousClock.Instant) {
+        guard let d = devices.first(where: { $0.id == id }), calling[id] == nil else { return }
+        guard weCall(d) || callers[id] != nil else { return ask(d) }
+        // the loop is inside the old session: a new one takes its place
+        callers[id]?.cancel()
+        naps[id]?.cancel()
+        startCalling(id, silent: silent)
     }
 
     /// Quitting: tell the others, or they think we are still there.
     public func stop() {
+        network.cancel()
+        changes += 1
         callers.values.forEach { $0.cancel() }
         browser?.cancel()
         browser = nil

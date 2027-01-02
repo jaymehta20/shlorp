@@ -66,10 +66,25 @@ static Bytes firstLetters(const char *s, size_t n, size_t most) {
   }
   return Bytes(s, i);
 }
+/// Breaks a line or turns the writing around: a control character, U+2028, U+2029 or a
+/// direction mark. Not the joiner that emoji are made with.
+static bool isHidden(const char *s, size_t k) {
+  uint8_t a = uint8_t(s[0]), b = k > 1 ? uint8_t(s[1]) : 0, c = k > 2 ? uint8_t(s[2]) : 0;
+  if (k == 1) return a < 32 || a == 127;
+  if (k == 2) return (a == 0xC2 && b < 0xA0) || (a == 0xD8 && b == 0x9C);
+  return k == 3 && a == 0xE2 &&
+         ((b == 0x80 && (c == 0x8E || c == 0x8F || (c >= 0xA8 && c <= 0xAE))) ||
+          (b == 0x81 && c >= 0xA6 && c <= 0xA9));
+}
+/// A device name, which goes into notifications and logs.
 Bytes tidy(Bytes s) {
-  std::erase_if(s, [](char c) { return c == '\n' || c == '\r'; });
-  s = firstLetters(s.data(), s.size(), 40);
-  return s.empty() ? "Device" : s;
+  Bytes name;
+  for (size_t i = 0, k; i < s.size() && (k = letter(s.data() + i, s.size() - i)); i += k)
+    if (!isHidden(s.data() + i, k)) name.append(s, i, k);
+  name.erase(0, name.find_first_not_of(' '));
+  name.erase(name.find_last_not_of(' ') + 1);
+  name = firstLetters(name.data(), std::min<size_t>(name.size(), 120), 40);
+  return name.empty() ? "Device" : name;
 }
 Bytes fileName(const Bytes &s) {
   Bytes name;
@@ -368,10 +383,14 @@ void History::add(const Clip &c) {
   std::erase_if(clips, [&](auto &o) { return o.id == c.id || o.same(c) || o.isOffer(c); });
   clips.insert(std::find_if(clips.begin(), clips.end(), [&](auto &o) { return o.date <= c.date; }),
                c);
+  // the newest stays whatever its size, and after it everything that still fits
   size_t bytes = 0, n = 0;
-  while (n < clips.size() && n < maxCount && (bytes += clips[n].body->size) <= maxBytes)
+  std::erase_if(clips, [&](auto &o) {
+    if (n && (n >= maxCount || bytes + o.body->size > maxBytes)) return true;
+    bytes += o.body->size;
     n++;
-  clips.resize(std::max<size_t>(1, n));
+    return false;
+  });
 }
 void History::remove(const Bytes &id) {
   std::erase_if(clips, [&](auto &c) { return c.id == id; });
@@ -381,10 +400,14 @@ std::vector<Clip> History::search(const Bytes &words) const {
   if (a == Bytes::npos) return clips;
   Bytes q = words.substr(a, z - a + 1);
   std::vector<Clip> out;
-  for (auto &c : clips)
-    if (containsText(c.image || c.look == Look::secret || c.look == Look::file ? c.title : c.text(),
-                     q))
-      out.push_back(c);
+  for (auto &c : clips) {
+    bool byTitle = c.image || c.look == Look::secret || c.look == Look::file;
+    // shortcut: only the start of a very long text is searched, so that each key stays quick
+    size_t n = byTitle ? 0 : std::min<size_t>(c.body->size, 100'000);
+    while (n && n < c.body->size && (uint8_t(c.body->data[n]) & 0xC0) == 0x80)
+      n--;  // not in the middle of a letter
+    if (containsText(byTitle ? c.title : Bytes(c.body->data, n), q)) out.push_back(c);
+  }
   return out;
 }
 
@@ -563,21 +586,31 @@ void Link::accept(Sock s) {
       if (hi[0] == 0x13 && hi.size() == 17) {
         Bytes id = hi.substr(1);
         auto c = callers.find(id);
-        if (c != callers.end() && c->second.pipe) {
+        if (c != callers.end() && c->second.race) {
           c->second.hurry = true;
-          c->second.pipe->closeAfter(300, [this, id, old = c->second.pipe.get()] {
+          after(300, [this, id, old = c->second.race] {
             auto c = callers.find(id);
-            return c == callers.end() || c->second.pipe.get() != old;
+            if (c != callers.end() && c->second.race == old) old->close();
           });
         }  // it is back, and a call from just before that is never answered
         else if (auto old = sessions.find(id); old != sessions.end())
-          ping(old->second);  // it lost this one, and we did not notice
+          ping(id, old->second);  // it lost this one, and we did not notice
         else
           wake(id);
       }
       p->close();
     }
   };
+}
+void add(std::map<Bytes, Found> &all, const Found &f) {
+  auto [i, fresh] = all.emplace(f.id, f);
+  if (fresh) return;
+  auto hosts = std::move(i->second.hosts);
+  for (auto &h : f.hosts)
+    if (hosts.size() < 8 && std::find(hosts.begin(), hosts.end(), h) == hosts.end())
+      hosts.push_back(h);
+  i->second = f;
+  i->second.hosts = std::move(hosts);
 }
 void Link::around(std::map<Bytes, Found> all) {
   all.erase(circle.id);
@@ -586,8 +619,16 @@ void Link::around(std::map<Bytes, Found> all) {
     if (auto o = nearby.find(id); o == nearby.end() || o->second != f) news.push_back(id);
   bool same = all == nearby;
   nearby = std::move(all);
-  for (auto &id : news)
+  for (auto &id : news) {
+    // A call that is still trying the old address would only run into its time limit.
+    if (auto i = callers.find(id); i != callers.end() && i->second.race) {
+      auto &r = *i->second.race;
+      auto at = where(id).first;
+      if (r.winner ? std::find(at.begin(), at.end(), r.winner->host) == at.end() : r.hosts != at)
+        again(id);
+    }
     wake(id);
+  }
   if (!same) changed();
 }
 std::vector<Found> Link::found() const {
@@ -644,37 +685,38 @@ void Link::ask(Found f, int turn) {
     unanswered = !*answered;
     if (pairing != off) set(looking);
   };
-  auto p = Pipe::call(f.host, f.port);
-  if (!p) return over();
-  std::weak_ptr<Pipe> w = p;
-  p->hurryUp();
-  p->gone = [this, w, over] {
-    if (pairingPipe && pairingPipe->closed) {
-      pairingPipe = nullptr;
-      agree = nullptr;
-    }
-    over();
-  };
-  auto key = std::make_shared<Key>(newKey());
-  Bytes mine = key->pub + randomBytes(16);
-  p->write('\x11' + circle.id);
-  p->got = [this, w, key, mine, f, refused, answered, turn](const Bytes &commit) {
-    auto p = w.lock();
-    *answered = true;
-    if (commit.size() != 32) {
-      *refused = true;
-      return p->close();
-    }
-    p->write(mine);
-    p->got = [this, w, key, mine, f, commit, turn](const Bytes &theirs) {
-      if (turn != askTurn) throw Bad("late");
-      if (theirs.size() != 97 || theirs.substr(0, 16) != f.id ||
-          sha256(theirs.substr(16)) != commit)
-        throw Bad("commitment");
-      compare(w.lock(), f.id, ecdh(*key, theirs.substr(16, 65)),
-              sha256(circle.id + commit + mine + theirs), false);
+  auto talk = [this, f, turn, refused, answered, over](P p) {
+    if (turn != askTurn) return p->close();
+    std::weak_ptr<Pipe> w = p;
+    p->gone = [this, w, over] {
+      if (pairingPipe && pairingPipe->closed) {
+        pairingPipe = nullptr;
+        agree = nullptr;
+      }
+      over();
+    };
+    auto key = std::make_shared<Key>(newKey());
+    Bytes mine = key->pub + randomBytes(16);
+    p->write('\x11' + circle.id);
+    p->got = [this, w, key, mine, f, refused, answered, turn](const Bytes &commit) {
+      auto p = w.lock();
+      *answered = true;
+      if (commit.size() != 32) {
+        *refused = true;
+        return p->close();
+      }
+      p->write(mine);
+      p->got = [this, w, key, mine, f, commit, turn](const Bytes &theirs) {
+        if (turn != askTurn) throw Bad("late");
+        if (theirs.size() != 97 || theirs.substr(0, 16) != f.id ||
+            sha256(theirs.substr(16)) != commit)
+          throw Bad("commitment");
+        compare(w.lock(), f.id, ecdh(*key, theirs.substr(16, 65)),
+                sha256(circle.id + commit + mine + theirs), false);
+      };
     };
   };
+  std::make_shared<Race>(f.hosts, f.port, talk, over)->step();
 }
 void Link::answerPair(P p, Bytes id) {
   // both people tapped each other: the lower id is the one that asks
@@ -838,11 +880,17 @@ void Link::heard(const Bytes &roster) {
 bool Link::weCall(const Device &d) const {
   return (kind == phone) == (d.kind == phone) ? circle.id < d.id : kind == phone;
 }
-std::optional<std::pair<Bytes, uint16_t>> Link::where(const Bytes &id) const {
-  if (auto f = nearby.find(id); f != nearby.end()) return {{f->second.host, f->second.port}};
+/// The addresses, the one that worked last first. None: nowhere to call.
+std::pair<std::vector<Bytes>, uint16_t> Link::where(const Bytes &id) const {
   auto d = circle.find(id);
+  if (auto f = nearby.find(id); f != nearby.end()) {
+    auto hosts = f->second.hosts;
+    if (auto i = d ? std::find(hosts.begin(), hosts.end(), d->host) : hosts.end(); i != hosts.end())
+      std::rotate(hosts.begin(), i, i + 1);
+    return {hosts, f->second.port};
+  }
   if (!d || d->host.empty() || !d->port) return {};
-  return {{d->host, d->port}};
+  return {{d->host}, d->port};
 }
 /// One caller per device that we have to call. It never gives up, only waits longer.
 void Link::keep(const Bytes &id) {
@@ -851,9 +899,9 @@ void Link::keep(const Bytes &id) {
   callers[id];
   call(id);
 }
-void Link::nap(const Bytes &id) {
+void Link::nap(const Bytes &id, int call) {
   auto i = callers.find(id);
-  if (i == callers.end()) return;
+  if (i == callers.end() || i->second.call != call) return;
   // it can be in our place only while that device is around
   if (auto d = circle.find(id); !d || (!weCall(*d) && !nearby.count(id))) {
     callers.erase(i);
@@ -861,15 +909,21 @@ void Link::nap(const Bytes &id) {
   }
   auto &c = i->second;
   c.busy = false;
-  c.pipe = nullptr;
+  c.race = nullptr;
   if (std::exchange(c.hurry, false)) {
     c.turn++;
-    return after(0, [this, id] { call(id); });
+    return after(0, [this, id] { this->call(id); });
+  }
+  // the session that this was to replace is still there, and its end comes back here
+  if (auto s = sessions.find(id); s != sessions.end() && s->second->weCalled) {
+    c.busy = true;
+    c.call = s->second->call;
+    return;
   }
   static const int waits[] = {1, 2, 4, 8, 15, 30, 60};
   int wait = waits[std::min(c.tries++, 6)], turn = ++c.turn;
   after(wait * 1000, [this, id, turn] {
-    if (auto i = callers.find(id); i != callers.end() && i->second.turn == turn) call(id);
+    if (auto i = callers.find(id); i != callers.end() && i->second.turn == turn) this->call(id);
   });
 }
 void Link::call(const Bytes &idRef) {
@@ -877,33 +931,44 @@ void Link::call(const Bytes &idRef) {
   auto d = circle.find(id);
   auto i = callers.find(id);
   if (!d || i == callers.end() || i->second.busy) return;
-  auto to = where(id);
-  P p = to ? Pipe::call(to->first, to->second) : nullptr;
-  if (!p) return nap(id);
-  i->second.busy = true;
-  i->second.pipe = p;
-  i->second.turn++;
-  p->hurryUp();
-  p->gone = [this, id] { nap(id); };
-  auto mine = std::make_shared<Key>(newKey());
-  p->write('\x12' + circle.id + mine->pub);
-  std::weak_ptr<Pipe> w = p;
-  Bytes key = d->key;
-  p->got = [this, w, mine, id, key](const Bytes &theirs) {
-    if (theirs.size() != 65) throw Bad("refused");
-    if (!callers.count(id)) throw Bad("it got through by itself");
-    Bytes secret = hkdf(ecdh(circle.key, key), circle.id + id, "shlorp2 pair");
-    auto s = std::make_shared<Session>(w.lock(), ecdh(*mine, theirs), secret,
-                                       sha256(circle.id + mine->pub + id + theirs), false);
-    s->weCalled = true;
-    run(s, id, key, [this, id] {
-      if (auto i = callers.find(id); i != callers.end()) {
-        i->second.tries = 0;
-        i->second.pipe = nullptr;
-        i->second.hurry = false;
-      }
-    });
+  auto [hosts, port] = where(id);
+  int n = i->second.call = ++calls;
+  if (hosts.empty()) return nap(id, n);
+  auto talk = [this, id, n, key = d->key](P p) {
+    auto i = callers.find(id);
+    if (i == callers.end() || i->second.call != n) return p->close();
+    p->gone = [this, id, n] { nap(id, n); };
+    auto mine = std::make_shared<Key>(newKey());
+    p->write('\x12' + circle.id + mine->pub);
+    std::weak_ptr<Pipe> w = p;
+    p->got = [this, w, mine, id, key, n](const Bytes &theirs) {
+      if (theirs.size() != 65) throw Bad("refused");
+      auto i = callers.find(id);
+      if (i == callers.end()) throw Bad("it got through by itself");
+      // a healthy session is not replaced
+      if (auto old = sessions.find(id);
+          old != sessions.end() && i->second.doubt && old->second->pipe->heard >= i->second.doubt)
+        throw Bad("not needed");
+      Bytes secret = hkdf(ecdh(circle.key, key), circle.id + id, "shlorp2 pair");
+      auto s = std::make_shared<Session>(w.lock(), ecdh(*mine, theirs), secret,
+                                         sha256(circle.id + mine->pub + id + theirs), false);
+      s->weCalled = true;
+      s->call = n;
+      run(s, id, key, [this, id] {
+        if (auto i = callers.find(id); i != callers.end()) {
+          i->second.tries = 0;
+          i->second.race = nullptr;
+          i->second.hurry = false;
+        }
+      });
+    };
   };
+  auto r = std::make_shared<Race>(hosts, port, talk, [this, id, n] { nap(id, n); });
+  i->second.doubt = 0;
+  i->second.busy = true;
+  i->second.race = r;
+  i->second.turn++;
+  r->step();
 }
 /// Try now instead of later. If it is the other side that calls, ask it to.
 void Link::wake(const Bytes &idRef) {
@@ -912,12 +977,30 @@ void Link::wake(const Bytes &idRef) {
   if (sessions.count(id) || !d) return;
   if (weCall(*d) || callers.count(id)) return call(id);
   after(3000, [this, id] { callBack(id); });
-  auto to = where(id);
-  if (!to) return;
-  if (auto p = Pipe::call(to->first, to->second)) {
-    p->closeAfter(5000, [] { return false; });
-    p->sayLast('\x13' + circle.id);
+  askCall(id);
+}
+void Link::askCall(const Bytes &id) {
+  auto [hosts, port] = where(id);
+  std::make_shared<Race>(hosts, port, [this](P p) { p->sayLast('\x13' + circle.id); })->step();
+}
+/// The network, or its address, is another one: a call that is still under way leads nowhere.
+void Link::again(const Bytes &id) {
+  auto i = callers.find(id);
+  if (i == callers.end()) return;
+  i->second.tries = 0;
+  if (auto r = i->second.race; r && !(r->winner && r->winner->greeted)) {
+    i->second.hurry = true;
+    r->close();
   }
+}
+/// Nothing came back: the connection is likely dead. A new one, while the old one still stands.
+void Link::redial(const Bytes &id, int64_t asked) {
+  auto i = callers.find(id);
+  if (i == callers.end()) return askCall(id);
+  if (i->second.race) return;  // one is on its way already
+  i->second.busy = false;
+  call(id);
+  if (i = callers.find(id); i != callers.end() && i->second.race) i->second.doubt = asked;
 }
 /// It should have called by now. A firewall on this computer keeps calls out, but lets ours
 /// through.
@@ -1094,8 +1177,15 @@ void Link::flush(const Bytes &id) {
   auto &line = waiting[id];
   if (i == sessions.end() || !i->second->sending.empty()) return;
   S s = i->second;
-  auto next = std::find_if(line.begin(), line.end(), [&](auto &w) { return fits(w, *s); });
-  if (next == line.end()) return;
+  // small ones first, so that a text does not wait behind photos; the newest first in both
+  auto rank = [&](const Clip &c) {
+    bool isOffer = c.big || (c.source && s->takesBig);
+    size_t size = 21 + (c.name.empty() ? 0 : 1 + c.name.size()) + (isOffer ? 0 : c.body->size);
+    return std::tuple(!fits(c, *s), !isOffer && size > 256 << 10, -c.date);
+  };
+  auto next = std::min_element(line.begin(), line.end(),
+                               [&](auto &a, auto &b) { return rank(a) < rank(b); });
+  if (next == line.end() || !fits(*next, *s)) return;
   Clip c = *next;
   s->sending = c.id;
   Bytes wire = c.wire(s->takesBig);
@@ -1129,11 +1219,19 @@ void Link::wakePhones() {
 /// Notice a device that left without saying so, and look again for the ones that are away.
 void Link::check() {
   for (auto &[id, s] : std::map(sessions))
-    ping(s);
+    ping(id, s);
   for (auto &d : std::vector(circle.devices))
     wake(d.id);
 }
-void Link::ping(S s) {
+void Link::networkChanged() {
+  after(1000, [this, n = ++changes] {
+    if (n != changes || listener == Sock(-1)) return;
+    for (auto &d : std::vector(circle.devices))
+      again(d.id);
+    check();
+  });
+}
+void Link::ping(const Bytes &id, S s) {
   int64_t asked = steadyMs();
   std::weak_ptr<Session> w = s;
   s->pipe->heard = asked - 1;
@@ -1142,9 +1240,16 @@ void Link::ping(S s) {
     auto s = w.lock();
     return !s || s->pipe->heard >= asked || !s->sending.empty();
   });
+  after(700, [this, id, w, asked] {
+    auto s = w.lock();
+    auto i = sessions.find(id);
+    if (s && i != sessions.end() && i->second == s && s->pipe->heard < asked && s->sending.empty())
+      redial(id, asked);
+  });
 }
 /// Quitting: tell the others, or they think we are still there.
 void Link::stop() {
+  leaving = true;
   callers.clear();
   stopAll();
   if (listener != Sock(-1)) {

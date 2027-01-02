@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Inet4Address
@@ -30,6 +31,8 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.*
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -62,6 +65,15 @@ internal class Parcel(
     val at: Long = System.currentTimeMillis(),
 )
 
+/** Up to this a clip counts as small, and goes before the larger ones. */
+private const val SMALL = 256 shl 10
+
+/** Small ones first, so a text does not wait behind photos, and of each the newest. */
+internal fun Iterable<Parcel>.next(takes: (Clip) -> Boolean) = filter {
+    takes(it.clip)
+}
+    .maxWithOrNull(compareBy({ it.clip.size <= SMALL }, { it.at }))
+
 internal class Session(
     val wire: Wire,
     val channel: Secure,
@@ -91,6 +103,7 @@ class Link(
     private val awaitCode: () -> Boolean,
     moved: (Clip) -> Unit,
     ended: (Clip, Ended, List<File>) -> Unit,
+    private val say: (String) -> Unit,
 ) {
     val carry = Carry(app, this, scope, moved, ended)
 
@@ -145,6 +158,11 @@ class Link(
 
     /** Copies that are here. One that comes again only gets its answer again. */
     internal val seen = ArrayDeque<String>()
+    /** Done once `restore` saw the history. Until then nothing is taken in and no line is saved. */
+    internal val restored = Job()
+    private val saving = Mutex()
+    /** The last one that could not be saved. It comes again, and once is enough to say so. */
+    private var unsaved = ""
     private val strangers = ArrayDeque<Wire>()
     private var guesses = 0
     private var agree = {}
@@ -294,7 +312,7 @@ class Link(
                             .firstOrNull { it.id == hi.copyOfRange(1, 17).hex() }
                             ?.let { d ->
                                 d.tip = wire.host
-                                d.session?.let(::ping) // it lost this one, and we did not notice
+                                ping(d) // it lost this one, and we did not notice
                                 wake(d)
                             }
                     hi[0].toInt() == 0x14 && hi.size == 17 ->
@@ -325,6 +343,15 @@ class Link(
             return
         }
         if (d.host.isEmpty()) return
+        ask(d)
+        scope.launch {
+            delay(3000)
+            callBack(d)
+        }
+    }
+
+    /** Asks the other side to call us. */
+    private fun ask(d: Device) {
         scope.launch {
             try {
                 connect(d.host, d.port) {
@@ -334,6 +361,20 @@ class Link(
                 throw e
             } catch (_: Exception) {}
         }
+    }
+
+    /** It should have called by now. A firewall here keeps calls out, but lets ours leave. */
+    private suspend fun callBack(d: Device) {
+        if (d !in devices || d.near || d.dialing != null || found.none { it.id == d.id }) return
+        try {
+            dial(d, d.host, wanted = { d.session == null })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Refused) {
+            d.forgotten = true
+        } catch (e: Exception) {
+            log(e)
+        } catch (_: OutOfMemoryError) {}
     }
 
     /** Something changed (screen on, new network, app opened). */
@@ -360,6 +401,7 @@ class Link(
         d.job = scope.launch {
             var tries = 0
             while (d in devices) {
+                while (d.redial?.isActive == true) d.redial?.join() // never two calls to one device
                 val host = d.tip ?: d.host
                 // a computer behind a firewall calls us instead
                 if (wifi == null || host.isEmpty() || d.near && !d.air) {
@@ -368,7 +410,7 @@ class Link(
                 }
                 d.tip = null
                 try {
-                    connect(host, d.port) { call(d, it) { tries = 0 } }
+                    dial(d, host) { tries = 0 }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Refused) {
@@ -387,6 +429,32 @@ class Link(
                 if (withTimeoutOrNull(wait * 1000L) { d.nudge.receive() } != null)
                     tries = tries.coerceAtMost(2)
             }
+        }
+    }
+
+    private suspend fun dial(
+        d: Device,
+        host: String,
+        wanted: () -> Boolean = { true },
+        ready: () -> Unit = {},
+    ) {
+        var mine: Socket? = null
+        try {
+            connect(
+                host,
+                d.port,
+                {
+                    mine = it
+                    d.dialing = it
+                },
+            ) { wire ->
+                call(d, wire, wanted) {
+                    d.dialing = null
+                    ready()
+                }
+            }
+        } finally {
+            if (d.dialing === mine) d.dialing = null
         }
     }
 
@@ -412,9 +480,11 @@ class Link(
     internal suspend fun connect(
         host: String,
         port: Int,
+        started: (Socket) -> Unit = {},
         talk: suspend CoroutineScope.(Wire) -> Unit,
     ) =
         Socket().let { socket ->
+            started(socket)
             hold(socket) {
                 talk(
                     withContext(IO) {
@@ -430,7 +500,13 @@ class Link(
             }
         }
 
-    private suspend fun CoroutineScope.call(d: Device, wire: Wire, ready: () -> Unit) {
+    /** `wanted` is asked last: a session that was thought dead may have answered meanwhile. */
+    private suspend fun CoroutineScope.call(
+        d: Device,
+        wire: Wire,
+        wanted: () -> Boolean = { true },
+        ready: () -> Unit,
+    ) {
         val channel =
             withContext(IO) {
                 val key = Key()
@@ -444,6 +520,7 @@ class Link(
                     sha256(circle.id, key.public, them, theirs),
                 )
             }
+        if (!wanted()) return
         talk(d, Session(wire, channel, weCalled = true), ready)
     }
 
@@ -518,40 +595,15 @@ class Link(
             if (awake()) s.post(Kind.PING, byteArrayOf(3))
             flush(d)
             while (true) {
-                // a clip becomes a Clip right there, so the big message is garbage before the next
-                // one is read
-                val (kind, body, clip) =
-                    withContext(IO) {
-                        s.channel.open(wire.read()).let {
-                            if (it.kind != Kind.CLIP) return@let Triple(it.kind, it.body, null)
-                            val id = it.copyOfRange(1, 17)
-                            // nothing may write over the file of one that we have
-                            val known = folder.list().orEmpty().any { f -> f.startsWith(id.hex()) }
-                            val clip =
-                                if (known) null
-                                else Clip.fromMessage(it, folder, hi.name, wire.began)
-                            Triple(it.kind, id, clip)
-                        }
-                    }
+                val m = withContext(IO) { s.channel.open(wire.read()) }
                 if (d.session !== s) return
                 // removed a moment ago: it only still hears so, and cannot bring somebody new
                 if (d !in devices) continue
+                val kind = m.kind
+                // of a clip only its id, so the big message is garbage before the next one is read
+                val body = if (kind == Kind.CLIP) m.copyOfRange(1, 17) else m.body
                 when (kind) {
-                    Kind.CLIP -> {
-                        if (clip != null && clip.id !in seen) {
-                            seen += clip.id
-                            if (seen.size > 200) seen.removeFirst()
-                            // computers send by themselves, people with a phone mean it
-                            clip.late =
-                                d.kind != PHONE && clip.at < System.currentTimeMillis() - 300_000
-                            if (clip.huge != null) carry.offered(clip, d)
-                            arrived(clip)
-                            // somebody shared it on a phone, or pressed Send on a computer
-                            if (clip.huge != null && (d.kind == PHONE || clip.huge.isSent))
-                                carry.get(clip)
-                        }
-                        s.post(Kind.ACK, body)
-                    }
+                    Kind.CLIP -> if (take(d, m, hi.name, wire.began)) s.post(Kind.ACK, body)
                     Kind.ACK ->
                         s.sending
                             ?.takeIf { it.id == body.hex() }
@@ -588,6 +640,48 @@ class Link(
     }
 
     /**
+     * True when the clip is listed or was, and only then may the other side hear that it arrived.
+     * One at a time: an older session of that device can still be saving this very clip.
+     */
+    private suspend fun take(d: Device, m: ByteArray, from: String, began: Long): Boolean =
+        saving.withLock {
+            val id = m.copyOfRange(1, 17).hex()
+            restored.join() // the history knows what is here, and cleans up the folder
+            if (id in seen) return true
+            val clip =
+                try {
+                    withContext(IO) {
+                        // what is left of a try that never got into the list
+                        folder.listFiles().orEmpty().forEach {
+                            if (it.name.startsWith(id)) it.delete()
+                        }
+                        Clip.fromMessage(m, folder, from, began)
+                    }
+                } catch (e: BadMessage) {
+                    throw e
+                } catch (e: IOException) {
+                    log(e)
+                    // no answer: it stays in line there, and comes again later
+                    if (unsaved != id)
+                        say(
+                            if (folder.usableSpace < m.size + (1 shl 20)) "Not enough room"
+                            else "It could not be saved",
+                        )
+                    unsaved = id
+                    return false
+                }
+            seen += id
+            if (seen.size > 200) seen.removeFirst()
+            // computers send by themselves, people with a phone mean it
+            clip.late = d.kind != PHONE && clip.at < System.currentTimeMillis() - 300_000
+            if (clip.huge != null) carry.offered(clip, d)
+            arrived(clip)
+            // somebody shared it on a phone, or pressed Send on a computer
+            if (clip.huge != null && (d.kind == PHONE || clip.huge.isSent)) carry.get(clip)
+            true
+        }
+
+    /**
      * To every device that gets our copies, or only to these. It stays in line until that device
      * says it has it.
      */
@@ -605,13 +699,47 @@ class Link(
 
     private fun tidy(clip: Clip) {
         clip.left = devices.filter { d -> d.waiting.any { it.clip === clip } }
+        saveWaiting()
+    }
+
+    /** Only ids: the copies themselves are in the history. Offers and secrets are not. */
+    private fun saveWaiting() {
+        if (!restored.isCompleted) return // it would forget what still waits
+        val all = JSONObject()
+        for (d in devices) {
+            val ids = d.waiting.filter { !it.clip.brief && it.clip.huge == null }.map { it.clip.id }
+            if (ids.isNotEmpty()) all.put(d.id, JSONArray(ids))
+        }
+        store.edit().putString("waiting", all.toString()).apply()
+    }
+
+    /** What still waited when the app ended, if it is in the history and not over a day old. */
+    fun restore(clips: List<Clip>) {
+        val all =
+            runCatching { JSONObject(store.getString("waiting", "{}")!!) }.getOrNull()
+                ?: JSONObject()
+        val since = System.currentTimeMillis() - 86_400_000
+        val fresh =
+            clips.filter { it.at > since && !it.brief && it.huge == null }.associateBy { it.id }
+        for (d in devices) {
+            val ids = all.optJSONArray(d.id) ?: continue
+            for (i in 0 until ids.length()) fresh[ids.optString(i)]?.let {
+                d.waiting += Parcel(it, at = it.at)
+            }
+        }
+        for (clip in devices.flatMap { d -> d.waiting.map { it.clip } }.distinct()) {
+            tidy(clip)
+            clip.sent = clip.left
+        }
+        devices.forEach(::flush) // one can be connected already
+        restored.complete()
     }
 
     private fun flush(d: Device) {
         val s = d.session ?: return
         if (s.sending != null) return
         d.waiting.removeAll { it.clip.lost }
-        val p = d.waiting.firstOrNull { d.takes(it.clip) } ?: return
+        val p = d.waiting.next(d::takes) ?: return
         s.sending = p
         if (p.clip.huge != null) carry.sending(p.id, p.clip)
         s.out.trySend { p.clip.message(p.id, p.at) }
@@ -624,10 +752,12 @@ class Link(
     }
 
     /** Clearing the history also takes back what has not left yet. */
-    fun forgetWaiting(only: Clip? = null) =
+    fun forgetWaiting(only: Clip? = null) {
         devices.forEach { d ->
             d.waiting.removeAll { it !== d.session?.sending && (only == null || it.clip === only) }
         }
+        saveWaiting()
+    }
 
     /**
      * Somebody looks at this phone, or not any more. Only then do computers keep its Wi-Fi awake
@@ -640,17 +770,48 @@ class Link(
 
     /** Notice a device that left without saying so. */
     fun check() {
-        for (d in devices) d.session?.let(::ping)
+        devices.forEach(::ping)
         nudge()
     }
 
-    private fun ping(s: Session) {
+    private fun ping(d: Device) {
+        val s = d.session ?: return
         val asked = System.nanoTime()
         s.post(Kind.PING)
         scope.launch {
-            delay(3000)
+            delay(700)
+            // while we save something big we do not read, so silence means nothing then
+            if (d.session === s && !s.wire.slow && s.sending == null && !saving.isLocked)
+                if (s.wire.heard < asked) again(d, s, asked)
+            delay(2300)
             if (s.wire.heard < asked && s.sending == null) s.wire.close()
         }
+    }
+
+    /** No answer at once: call while the old session is still there. The new one replaces it. */
+    private fun again(d: Device, old: Session, asked: Long) {
+        if (!weCall(d)) return ask(d)
+        if (d.dialing != null || d.host.isEmpty()) return
+        d.redial =
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    dial(
+                        d,
+                        d.host,
+                        wanted = {
+                            d.session == null || d.session === old && old.wire.heard < asked
+                        },
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Refused) {
+                    d.forgotten = true
+                } catch (e: Exception) {
+                    log(e)
+                } catch (_: OutOfMemoryError) {} finally {
+                    d.nudge.trySend(Unit)
+                }
+            }
     }
 
     // MARK: Bluetooth, when there is no Wi-Fi to share
@@ -660,6 +821,7 @@ class Link(
 
     private var breathed = 0L
     private var breath: Job? = null
+    private var nextBreath: Job? = null
 
     fun useAir(on: Boolean) {
         overAir = on
@@ -675,7 +837,16 @@ class Link(
         if (!overAir || !awake() || breath?.isActive == true) return
         fun away() = devices.filter { it.kind == MAC && !it.near }
         val rest = if (visible || asked) 10_000 else 60_000
-        if (away().isEmpty() || breathed > 0 && now() - breathed < rest) return
+        if (away().isEmpty()) return
+        val early = if (breathed > 0) breathed + rest - now() else 0
+        if (early > 0) { // too soon: look when the rest is over
+            nextBreath?.cancel()
+            nextBreath = scope.launch {
+                delay(early)
+                breathe(asked)
+            }
+            return
+        }
         breathed = now()
         breath = scope.launch {
             if (wifi != null) delay(1500) // the Wi-Fi is better, if it works
@@ -759,6 +930,8 @@ class Link(
 
     private fun drop(d: Device) {
         d.job?.cancel()
+        d.redial?.cancel()
+        d.dialing?.close()
         d.session?.wire?.close()
         devices -= d
         carry.forget(d)
@@ -1010,7 +1183,13 @@ class Link(
             }
         val listener =
             object : NsdManager.RegistrationListener {
-                override fun onRegistrationFailed(s: NsdServiceInfo, code: Int) {}
+                override fun onRegistrationFailed(s: NsdServiceInfo, code: Int) {
+                    val failed = this
+                    scope.launch {
+                        delay(10_000)
+                        if (shownAs === failed) announce()
+                    }
+                }
 
                 override fun onUnregistrationFailed(s: NsdServiceInfo, code: Int) {}
 
@@ -1117,6 +1296,8 @@ class Link(
         found += f
         val d = devices.firstOrNull { it.id == f.id } ?: return
         if (d.near && !d.air) return
+        // a call to the old address would only run out
+        if (d.host != f.host || d.port != f.port) d.dialing?.close()
         d.host = f.host
         d.port = f.port // kept for good once a session proves it is really that device
         wake(d)

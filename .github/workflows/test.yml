@@ -49,6 +49,12 @@ jobs:
       - run: swift test --parallel
         working-directory: mac
       - run: mac/build.sh
+      # a crash at launch stops the updates too, so such a release may never go out
+      - name: The app starts and stays
+        run: |
+          SHLORP_TEST=$(mktemp -d) mac/build/Shlorp.app/Contents/MacOS/Shlorp &
+          sleep 5
+          kill $! # fails when it is gone already
 
   android:
     needs: changed

@@ -122,10 +122,20 @@ enum Saved {
             }
         }
         if !testing { Task.detached(priority: .utility) { DiskImage.putAway() } }
-        if link.devices.isEmpty {
+        if CommandLine.arguments.contains("--undone") {
+            model.undone()
+        } else if link.devices.isEmpty {
             link.startPairing()
         } else if CommandLine.arguments.contains("--updated") {
             model.updated()
+        }
+        if Kept.isOnTrial {  // it has run well once the history is back and it still lives
+            Task {
+                async let enough: Void? = try? Task.sleep(for: .seconds(10))
+                await model.loading?.value
+                _ = await enough
+                Kept.confirm()
+            }
         }
         #if DEBUG
             if testing { remoteControl() }
@@ -140,6 +150,7 @@ enum Saved {
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        Kept.confirm()  // quit the normal way
         _ = model.updater.swap()  // who never clicks Restart gets it the next time
         model.link.stop()
         model.clipboard.tidy(keeping: [])
@@ -214,7 +225,7 @@ enum Saved {
         if let v = model.update {
             add("Restart into \(v)") { [unowned self] in model.installUpdate() }
         } else {
-            add("Check for updates") { [unowned self] in model.updater.check(asked: true) }
+            add("Check for updates") { [unowned self] in model.checkForUpdates() }
         }
         add("Quit Shlorp") { NSApp.terminate(nil) }
         return m
@@ -237,7 +248,21 @@ enum Saved {
     }
 }
 
+switch CommandLine.arguments.dropFirst().first {
+case "--try": exit(0)
+case "--restore": exit(Kept.restore(Array(CommandLine.arguments.dropFirst(2))) ? 0 : 1)
+default: break
+}
 if CommandLine.arguments.contains(Reader.argument) { Reader.run() }
+Kept.check()
+#if DEBUG
+    // a version that ends at launch, for the update test
+    if ProcessInfo.processInfo.environment["SHLORP_TEST"] != nil,
+        Bundle.main.object(forInfoDictionaryKey: "ShlorpTestExit") != nil
+    {
+        exit(1)
+    }
+#endif
 let app = NSApplication.shared
 let delegate = App()
 app.delegate = delegate

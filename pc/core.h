@@ -172,10 +172,12 @@ struct Circle {
 struct Found {
   Bytes id, name;
   Kind kind;
-  Bytes host;
+  std::vector<Bytes> hosts;  // one for every network that it can be reached over
   uint16_t port;
   bool operator==(const Found &) const = default;
 };
+/// A device seen once more, on another card or under another name: its addresses count too.
+void add(std::map<Bytes, Found> &, const Found &);
 
 /// How far something big is.
 struct Progress {
@@ -189,6 +191,7 @@ struct Progress {
 enum class Ended { here, sent, stopped, gone, noRoom, failed };
 
 struct Pipe;
+struct Race;
 struct Session;
 struct Lane;
 /// Finds your devices, pairs with new ones, stays connected to all of them, and makes sure every
@@ -228,6 +231,8 @@ struct Link {
   void send(const Clip &, const std::vector<Bytes> *to = nullptr);
   void keepWaiting(const std::vector<Clip> &kept);
   void check();
+  void networkChanged();  // the system says so: look again once it is quiet
+  std::map<Bytes, std::vector<Clip>> queued() const { return waiting; }
   void wakePhones();
   void keepAwake(int64_t ms);
 
@@ -246,7 +251,9 @@ struct Link {
   struct Caller {
     int tries = 0, turn = 0;
     bool busy = false, hurry = false;
-    P pipe;
+    std::shared_ptr<Race> race;  // the call that is under way
+    int call = 0;                // the newest one: an older one that ends changes nothing
+    int64_t doubt = 0;           // since when the session that this call replaces has been silent
   };
   Bytes name;
   Kind kind;
@@ -257,7 +264,7 @@ struct Link {
   std::map<Bytes, Found> nearby;
   std::vector<Bytes> seen;
   std::vector<P> strangers;
-  int askTurn = 0, guesses = 0;
+  int askTurn = 0, guesses = 0, calls = 0, changes = 0;
   Bytes askingId;
   P pairingPipe;
   Do agree;
@@ -269,14 +276,17 @@ struct Link {
   void compare(P, Bytes id, Bytes shared, Bytes transcript, bool called);
   void keep(const Bytes &id);
   void call(const Bytes &id);
-  void nap(const Bytes &id);
+  void nap(const Bytes &id, int call);
+  void again(const Bytes &id);
+  void redial(const Bytes &id, int64_t asked);
   void wake(const Bytes &id);
+  void askCall(const Bytes &id);
   void callBack(const Bytes &id);
   bool weCall(const Device &) const;
-  std::optional<std::pair<Bytes, uint16_t>> where(const Bytes &id) const;
+  std::pair<std::vector<Bytes>, uint16_t> where(const Bytes &id) const;
   void answerSession(P, Bytes id, Bytes key);
   void run(S, Bytes id, Bytes key, Do known = [] {});
-  void ping(S);
+  void ping(const Bytes &id, S);
   void heard(const Bytes &roster);
   void drop(Bytes id);
   void rosterChanged();
@@ -309,6 +319,7 @@ struct Link {
   void tick();
   void forgetBig(const Bytes &device);
   void stopAll();
+  bool leaving = false;
 };
 Bytes tidy(Bytes name);
 Bytes sameName(Bytes);  // the same for two names that the system cannot tell apart

@@ -29,7 +29,7 @@ async function meet(x: App, y: App, kind: number, host = '127.0.0.1') {
   const { id, port } = await y.about()
   await x.say(`meet ${id} ${host} ${port} ${kind} ${y.name}`)
 }
-const shot = (name: string) => pc.shot(inWine(name + '.png'), 20)
+const shot = (name: string, least = 20) => pc.shot(inWine(name + '.png'), least)
 const code = (state: string) => state.match(/code (\d+)/)![1]
 
 async function pairing() {
@@ -175,7 +175,9 @@ async function lookCloser() {
     for (let i = 0; i < 12 && !what.test(await pc.say(down)); i++);
     await sleep(700)
     ok('the arrows go on to ' + what, what.test(await pc.say()), await pc.say())
-    await shot(/files/.test(String(what)) ? '15-look-files' : '16-look-photo')
+    // the window can still have the height of the one before
+    if (/files/.test(String(what))) await shot('15-look-files', 15)
+    else await shot('16-look-photo')
   }
   await pc.say(escape)
   await pc.until(/list.*peek - /, 'Esc goes back to the list')
